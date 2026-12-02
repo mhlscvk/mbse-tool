@@ -53,7 +53,8 @@ echo -n "PM2 processes ... "
 PM2_COUNT=$(pm2 jlist 2>/dev/null | node -e "
 const d=require('fs').readFileSync('/dev/stdin','utf8');
 const procs=JSON.parse(d);
-const online=procs.filter(p=>p.pm2_env.status==='online').length;
+// Only count Systemodel processes; other apps on this VPS (e.g. ss-realtime) are ignored.
+const online=procs.filter(p=>['api','lsp','diagram'].includes(p.name)&&p.pm2_env.status==='online').length;
 console.log(online);
 ")
 if [ "$PM2_COUNT" = "3" ]; then
