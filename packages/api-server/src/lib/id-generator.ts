@@ -70,3 +70,21 @@ export function generateNotificationDisplayId(): string {
 export function userOwnerRef(userId: string): string {
   return 'U' + userId.slice(-3);
 }
+
+/**
+ * Owner reference used in a project display ID, by project type:
+ * SYSTEM → "0001", STARTUP → short startup name ("ENT-NUMERIC-001" → "NUMERIC"),
+ * USER → {@link userOwnerRef}. Shared by the REST route and project-ops.
+ */
+export function projectOwnerRef(
+  projectType: 'SYSTEM' | 'STARTUP' | 'USER',
+  userId: string,
+  startupId?: string | null,
+): string {
+  if (projectType === 'SYSTEM') return '0001';
+  if (projectType === 'STARTUP' && startupId) {
+    const parts = startupId.split('-');
+    return parts.length >= 2 ? parts[1] : startupId;
+  }
+  return userOwnerRef(userId);
+}

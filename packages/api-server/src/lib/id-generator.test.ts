@@ -6,6 +6,7 @@ import {
   generateElementDisplayId,
   generateNotificationDisplayId,
   userOwnerRef,
+  projectOwnerRef,
 } from './id-generator.js';
 
 describe('ID Generator', () => {
@@ -86,6 +87,20 @@ describe('ID Generator', () => {
 
     it('handles short IDs', () => {
       expect(userOwnerRef('ab')).toBe('Uab');
+    });
+  });
+
+  describe('projectOwnerRef', () => {
+    it('SYSTEM → 0001', () => {
+      expect(projectOwnerRef('SYSTEM', 'clx1234abc')).toBe('0001');
+    });
+    it('STARTUP → short startup name', () => {
+      expect(projectOwnerRef('STARTUP', 'u', 'ENT-NUMERIC-001')).toBe('NUMERIC');
+      expect(projectOwnerRef('STARTUP', 'u', 'single')).toBe('single');
+    });
+    it('USER (or STARTUP without id) → user ref', () => {
+      expect(projectOwnerRef('USER', 'clx1234abc')).toBe('Uabc');
+      expect(projectOwnerRef('STARTUP', 'clx1234abc', null)).toBe('Uabc');
     });
   });
 

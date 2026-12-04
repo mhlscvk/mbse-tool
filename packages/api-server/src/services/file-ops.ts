@@ -8,7 +8,7 @@ import {
   MAX_SEARCH_FILES,
   MAX_LINE_PREVIEW_LENGTH,
 } from '../config/constants.js';
-import { NotFound, BadRequest, PayloadTooLarge } from '../lib/errors.js';
+import { NotFound, BadRequest, PayloadTooLarge, Forbidden, Conflict } from '../lib/errors.js';
 import { generateFileDisplayId } from '../lib/id-generator.js';
 
 // ── Pure business logic — no Express, no MCP SDK ─────────────────────────────
@@ -153,8 +153,40 @@ export async function readFileWithOwnerCheck(fileId: string, userId: string) {
   return readFileWithAccessCheck(fileId, userId);
 }
 
-/** Sources that are restricted from creating files (least-privilege policy). */
-const CREATE_DELETE_BLOCKED_SOURCES: ReadonlySet<string> = new Set(['mcp', 'ai_chat']);
+/**
+ * Least-privilege policy for agent sources.
+ * - Delete: blocked for every agent source (`mcp`, `ai_chat`).
+ * - Create: blocked for `ai_chat`; allowed for `mcp` **only** into a personal
+ *   (USER) project the caller owns, and never over an existing file name.
+ */
+const CREATE_BLOCKED_SOURCES: ReadonlySet<string> = new Set(['ai_chat']);
+const DELETE_BLOCKED_SOURCES: ReadonlySet<string> = new Set(['mcp', 'ai_chat']);
+
+/**
+ * Agent-write ownership rule (MCP): the project must be a personal USER
+ * project owned by the caller. SYSTEM projects (even admin-owned ones) and
+ * STARTUP projects are not writable from MCP. Throws NotFound when the
+ * project is not visible to the caller at all, Forbidden otherwise.
+ */
+export async function assertOwnedPersonalProject(projectId: string, userId: string) {
+  const project = await prisma.project.findUnique({
+    where: { id: projectId },
+    select: { id: true, ownerId: true, isSystem: true, projectType: true },
+  });
+  if (!project) throw NotFound('Project');
+  if (project.ownerId !== userId || project.isSystem || project.projectType !== 'USER') {
+    throw Forbidden('MCP can only write to your own personal projects');
+  }
+  return project;
+}
+
+/** File variant of {@link assertOwnedPersonalProject}. */
+export async function assertOwnedPersonalFile(fileId: string, userId: string) {
+  const file = await prisma.sysMLFile.findUnique({ where: { id: fileId }, select: { id: true, projectId: true } });
+  if (!file) throw NotFound('File');
+  await assertOwnedPersonalProject(file.projectId, userId);
+  return file;
+}
 
 export async function createFile(
   projectId: string,
@@ -163,11 +195,17 @@ export async function createFile(
   userId: string,
   source?: 'mcp' | 'ai_chat' | 'rest',
 ) {
-  if (source && CREATE_DELETE_BLOCKED_SOURCES.has(source)) {
+  if (source && CREATE_BLOCKED_SOURCES.has(source)) {
     throw BadRequest('File creation is not permitted from this context');
   }
   const safeName = sanitizeFileName(name);
   const size = assertContentSize(content);
+  if (source === 'mcp') {
+    // Defense in depth: enforced here, not only in the MCP tool handler.
+    await assertOwnedPersonalProject(projectId, userId);
+    const existing = await prisma.sysMLFile.findFirst({ where: { projectId, name: safeName }, select: { id: true } });
+    if (existing) throw Conflict(`A file named "${safeName}" already exists in this project`);
+  }
   const displayId = generateFileDisplayId();
   const file = await prisma.sysMLFile.create({
     data: { name: safeName, content, size, projectId, displayId },
@@ -209,7 +247,7 @@ export async function renameFile(fileId: string, name: string) {
 }
 
 export async function deleteFile(fileId: string, userId: string, source?: 'mcp' | 'ai_chat' | 'rest') {
-  if (source && CREATE_DELETE_BLOCKED_SOURCES.has(source)) {
+  if (source && DELETE_BLOCKED_SOURCES.has(source)) {
     throw BadRequest('File deletion is not permitted from this context');
   }
   const file = await prisma.sysMLFile.findUnique({ where: { id: fileId } });

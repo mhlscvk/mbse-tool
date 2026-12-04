@@ -163,7 +163,21 @@ function findBlockEnd(src: string, headerEnd: number): number {
 // Types defined in each SysML v2 standard library package.
 // These are registered as virtual nodes when the package is imported.
 
-type StdlibEntry = { kind: SysMLNodeKind; specializes?: string };
+export type StdlibEntry = { kind: SysMLNodeKind; specializes?: string };
+
+/**
+ * Options for {@link parseSysMLText}.
+ *
+ * `externalPackages` exposes packages declared in *other* files of the same
+ * project (top-level package name → definition name → entry). They are looked
+ * up exactly like standard-library packages, so `import PayandaCore::*;` makes
+ * the sibling file's definitions resolvable. Stdlib names always win on a
+ * collision. The editor's single-file WebSocket path passes no options and is
+ * unaffected.
+ */
+export interface ParseOptions {
+  externalPackages?: Record<string, Record<string, StdlibEntry>>;
+}
 
 const STDLIB_PACKAGES: Record<string, Record<string, StdlibEntry>> = {
   ScalarValues: {
@@ -382,7 +396,7 @@ const EXT_KIND_MAP: Record<string, SysMLNodeKind> = {
 
 const MAX_SOURCE_LENGTH = 2_000_000; // 2 MB safety limit
 
-export function parseSysMLText(uri: string, source: string): { model: SysMLModel; diagnostics: DiagramDiagnostic[] } {
+export function parseSysMLText(uri: string, source: string, options: ParseOptions = {}): { model: SysMLModel; diagnostics: DiagramDiagnostic[] } {
   if (!source || source.length === 0) {
     return { model: { uri, nodes: [], connections: [] }, diagnostics: [] };
   }
@@ -434,9 +448,17 @@ export function parseSysMLText(uri: string, source: string): { model: SysMLModel
   // since they reference KerML foundation packages the parser doesn't model
   const isStdlibFile = /\bstandard\s+library\s+package\b/.test(clean);
 
+  // Package lookup: standard library first, then sibling-file packages.
+  const externalPackages = options.externalPackages ?? {};
+  function lookupPackage(pkgName: string): Record<string, StdlibEntry> | undefined {
+    if (Object.prototype.hasOwnProperty.call(STDLIB_PACKAGES, pkgName)) return STDLIB_PACKAGES[pkgName];
+    if (Object.prototype.hasOwnProperty.call(externalPackages, pkgName)) return externalPackages[pkgName];
+    return undefined;
+  }
+
   // ── 0. Always register built-in primitives ───────────────────────────────
   function registerPackage(pkgName: string): void {
-    const pkg = STDLIB_PACKAGES[pkgName];
+    const pkg = lookupPackage(pkgName);
     if (!pkg || importedPackages.has(pkgName)) return;
     importedPackages.add(pkgName);
     for (const [typeName, entry] of Object.entries(pkg)) {
@@ -461,7 +483,7 @@ export function parseSysMLText(uri: string, source: string): { model: SysMLModel
     const [, qualifiedPkg, member] = importMatch;
     // Extract the top-level package name (first segment of qualified path)
     const pkgName = qualifiedPkg.includes('::') ? qualifiedPkg.split('::')[0] : qualifiedPkg;
-    const pkg = STDLIB_PACKAGES[pkgName];
+    const pkg = lookupPackage(pkgName);
     if (!pkg) {
       if (!isStdlibFile) {
         // Point at the package name token, not the whole import statement
@@ -524,7 +546,21 @@ export function parseSysMLText(uri: string, source: string): { model: SysMLModel
     // For qualified names like `Pkg::SubPkg::TypeName`, try the last segment
     if (name.includes('::')) {
       const simple = name.split('::').pop()!;
-      return nodeIndex.get(simple);
+      const local = nodeIndex.get(simple);
+      if (local) return local;
+      // Fully qualified reference into a sibling-file package without an import,
+      // e.g. `attribute s : PayandaCore::LifecycleState;`
+      const top = name.split('::')[0];
+      if (Object.prototype.hasOwnProperty.call(externalPackages, top)) {
+        const entry = externalPackages[top][simple];
+        if (entry) {
+          return {
+            id: makeId('ext', `${top}_${simple}`),
+            kind: entry.kind, name: simple, qualifiedName: `${top}::${simple}`,
+            children: [], attributes: [], connections: [],
+          };
+        }
+      }
     }
     return undefined;
   }

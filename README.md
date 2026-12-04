@@ -547,7 +547,7 @@ External AI clients (Claude Desktop, Cursor, VS Code, Windsurf) connect to syste
 
 - **Endpoint:** `/mcp` (Streamable HTTP transport)
 - **Auth:** JWT or long-lived MCP access tokens (created in Settings)
-- **6 tools:** list_projects, list_files, read_file, update_file, apply_edit, search_files (read + edit only; no create/delete)
+- **10 tools:** list_projects, list_files, read_file, update_file, apply_edit, search_files, get_diagnostics, validate_content, create_project, create_file. Writes only to your own personal projects; no delete. Write tools return a diagnostics summary.
 - **3 prompts:** review-sysml, explain-element, generate-sysml
 - **Resources:** SysML v2 syntax reference, dynamic file resources (subscribable)
 - **Real-time:** file change notifications pushed to connected MCP clients
@@ -688,7 +688,7 @@ Backend responses still ship English `message` fields. The frontend maps the `er
 - [x] Edge click navigation to source code
 - [x] .sysml file upload (button + drag & drop)
 - [x] AI Chat: hybrid free tier (Haiku) + own-key unlimited (Claude/GPT/Gemini), encrypted key storage
-- [x] MCP Server: 6 tools (read + edit only), 3 prompts, real-time subscriptions, Streamable HTTP transport
+- [x] MCP Server: 10 tools (read, edit, diagnostics, create in own projects; no delete), 3 prompts, real-time subscriptions, Streamable HTTP transport
 - [x] MCP access tokens: long-lived, revocable, per-client config generator
 - [x] MCP Desktop integration: Claude Desktop edits trigger real-time diff highlighting, undo/redo, accept/revert in web UI via SSE events with source tracking
 - [x] User auth: email/password + Google OAuth + email verification + forgot password (email reset link)

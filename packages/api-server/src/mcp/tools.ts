@@ -2,10 +2,26 @@ import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
 import { prisma } from '../db.js';
 import * as fileOps from '../services/file-ops.js';
+import * as diagnosticsOps from '../services/diagnostics-ops.js';
+import { createUserProject } from '../services/project-ops.js';
 
 /** Helper to build MCP text content response */
 function mcpText(text: string, isError = false) {
   return { content: [{ type: 'text' as const, text }], ...(isError ? { isError: true } : {}) };
+}
+
+function mcpJson(value: unknown) {
+  return mcpText(JSON.stringify(value, null, 2));
+}
+
+function errorMessage(err: unknown): string {
+  return err instanceof Error ? err.message : String(err);
+}
+
+/** Appended to write-tool responses: post-write summary + first diagnostics. */
+async function diagnosticsBlock(fileId: string, fileName: string, projectId: string): Promise<string> {
+  const block = await diagnosticsOps.writeDiagnosticsSummary(fileId, fileName, projectId);
+  return `\n\nDiagnostics after write:\n${JSON.stringify(block, null, 2)}`;
 }
 
 /**
@@ -77,10 +93,12 @@ export function registerTools(server: McpServer, userId: string, userRole?: stri
     async ({ fileId, content }) => {
       try {
         await fileOps.readFileWithAccessCheck(fileId, userId, userRole);
+        await fileOps.assertOwnedPersonalFile(fileId, userId);
         const updated = await fileOps.updateFileContent(fileId, content, userId, 'mcp');
-        return mcpText(`File "${updated.name}" updated (${updated.size} bytes)`);
+        return mcpText(`File "${updated.name}" updated (${updated.size} bytes)`
+          + await diagnosticsBlock(updated.id, updated.name, updated.projectId));
       } catch (err) {
-        return mcpText(`Error: ${err instanceof Error ? err.message : String(err)}`, true);
+        return mcpText(`Error: ${errorMessage(err)}`, true);
       }
     },
   );
@@ -98,6 +116,13 @@ export function registerTools(server: McpServer, userId: string, userRole?: stri
       newText: z.string().describe('Replacement text (empty string to delete)'),
     },
     async ({ fileId, startLine, startColumn, endLine, endColumn, newText }) => {
+      try {
+        await fileOps.readFileWithAccessCheck(fileId, userId, userRole);
+        await fileOps.assertOwnedPersonalFile(fileId, userId);
+      } catch (err) {
+        const msg = errorMessage(err);
+        return mcpText(msg.includes('not found') ? 'Error: File not found or access denied' : `Error: ${msg}`, true);
+      }
       const { error } = await fileOps.applyEdit(fileId, startLine, startColumn, endLine, endColumn, newText, userId, 'mcp', userRole);
       if (error) return mcpText(error, true);
 
@@ -110,7 +135,8 @@ export function registerTools(server: McpServer, userId: string, userRole?: stri
         const preview = resultLines.slice(previewStart, previewEnd)
           .map((l: string, i: number) => `${String(previewStart + i + 1).padStart(4, ' ')} | ${l}`)
           .join('\n');
-        return mcpText(`Edit applied successfully. Preview around edit:\n\n${preview}`);
+        return mcpText(`Edit applied successfully. Preview around edit:\n\n${preview}`
+          + await diagnosticsBlock(file.id, file.name, file.projectId));
       } catch {
         return mcpText('Edit applied successfully.');
       }
@@ -136,6 +162,89 @@ export function registerTools(server: McpServer, userId: string, userRole?: stri
         `Found ${matches.length} match(es):\n\n` +
         matches.map(r => `${r.fileName}:${r.line} — ${r.text}`).join('\n'),
       );
+    },
+  );
+
+  // ─── get_diagnostics ────────────────────────────────────────────────────────
+  server.tool(
+    'get_diagnostics',
+    'Get the diagnostics (errors, warnings, infos) the Systemodel editor shows for a SysML file. '
+      + 'All files of the project are resolved together, so imports of packages declared in sibling files work. '
+      + 'Positions are 1-based (same as apply_edit). At most 200 diagnostics; "truncated" is true beyond that.',
+    { fileId: z.string().describe('The file ID') },
+    async ({ fileId }) => {
+      try {
+        return mcpJson(await diagnosticsOps.getFileDiagnostics(fileId, userId, userRole));
+      } catch (err) {
+        const msg = errorMessage(err);
+        return mcpText(msg.includes('not found') ? 'Error: File not found or access denied' : `Error: ${msg}`, true);
+      }
+    },
+  );
+
+  // ─── validate_content ───────────────────────────────────────────────────────
+  server.tool(
+    'validate_content',
+    'Check SysML content without saving: the content replaces the file with this name in the project '
+      + '(or is treated as a new file) and is resolved together with the project\'s other files. Nothing is written. '
+      + 'Returns the same shape as get_diagnostics, plus "otherFiles": sibling files that get errors/warnings '
+      + 'with this substitution (cross-file breakage). Optional "overrides" substitute more files in memory.',
+    {
+      projectId: z.string().describe('The project ID'),
+      fileName: z.string().min(1).max(255).describe('File name, e.g. "Model.sysml"'),
+      content: z.string().describe('SysML content to check'),
+      overrides: z.array(z.object({
+        fileName: z.string().min(1).max(255),
+        content: z.string(),
+      })).max(20).optional().describe('Optional: other project files to substitute in memory for this check'),
+    },
+    async ({ projectId, fileName, content, overrides }) => {
+      try {
+        return mcpJson(await diagnosticsOps.validateContent({ projectId, fileName, content, overrides }, userId, userRole));
+      } catch (err) {
+        const msg = errorMessage(err);
+        return mcpText(msg.includes('not found') ? 'Error: Project not found or access denied' : `Error: ${msg}`, true);
+      }
+    },
+  );
+
+  // ─── create_project ─────────────────────────────────────────────────────────
+  server.tool(
+    'create_project',
+    'Create a new top-level personal SysML project owned by you',
+    {
+      name: z.string().trim().min(1).max(200).describe('Project name'),
+      description: z.string().max(1000).optional().describe('Optional description'),
+    },
+    async ({ name, description }) => {
+      try {
+        const project = await createUserProject(userId, name, description);
+        return mcpJson({ id: project.id, displayId: project.displayId, name: project.name });
+      } catch (err) {
+        return mcpText(`Error: ${errorMessage(err)}`, true);
+      }
+    },
+  );
+
+  // ─── create_file ────────────────────────────────────────────────────────────
+  server.tool(
+    'create_file',
+    'Create a new SysML file in one of your own personal projects. The name must end with ".sysml"; '
+      + 'creating a file whose name already exists in the project is an error (nothing is overwritten). '
+      + 'Returns the new file plus a diagnostics summary.',
+    {
+      projectId: z.string().describe('The project ID (must be your own personal project)'),
+      name: z.string().min(1).max(255).regex(/\.sysml$/i, 'File name must end with .sysml').describe('File name ending in .sysml'),
+      content: z.string().describe('SysML content'),
+    },
+    async ({ projectId, name, content }) => {
+      try {
+        const file = await fileOps.createFile(projectId, name, content, userId, 'mcp');
+        const block = await diagnosticsOps.writeDiagnosticsSummary(file.id, file.name, file.projectId);
+        return mcpJson({ id: file.id, displayId: file.displayId, name: file.name, size: file.size, ...block });
+      } catch (err) {
+        return mcpText(`Error: ${errorMessage(err)}`, true);
+      }
     },
   );
 }

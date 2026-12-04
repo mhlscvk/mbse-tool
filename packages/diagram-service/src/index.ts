@@ -7,6 +7,7 @@ import { join } from 'path';
 import { createDiagramWebSocketServer } from './websocket-server.js';
 import { parseSysMLText } from './parser/sysml-text-parser.js';
 import { rendererStats } from './rendering/renderer-stats.js';
+import { diagnoseProject, type ProjectFileInput } from './diagnostics/project-diagnostics.js';
 import { viewRegistry } from './rendering/view-registry.js';
 
 // Phase 1 — register the state-machine renderer. The loader is lazy so the
@@ -70,6 +71,42 @@ app.get('/internal/renderer-stats', (req, res) => {
     return;
   }
   res.json(rendererStats.snapshot());
+});
+
+// MCP/AI diagnostics — called only by api-server (`services/diagnostics-ops.ts`).
+// Defense in depth: loopback callers only, never a request that came through a
+// reverse proxy, and the shared INTERNAL_API_TOKEN when it is configured.
+const DIAG_MAX_FILES = 200;
+const DIAG_MAX_BODY = '25mb';
+app.post('/internal/diagnostics', express.json({ limit: DIAG_MAX_BODY }), (req, res) => {
+  const remote = req.socket.remoteAddress ?? '';
+  const isLoopback = remote === '127.0.0.1' || remote === '::1' || remote === '::ffff:127.0.0.1';
+  const proxied = req.header('x-forwarded-for') !== undefined || req.header('x-real-ip') !== undefined;
+  const expected = process.env.INTERNAL_API_TOKEN;
+  if (!isLoopback || proxied || (expected && req.header('x-internal-token') !== expected)) {
+    res.status(403).json({ error: 'forbidden' });
+    return;
+  }
+
+  const body = req.body as { files?: unknown; targets?: unknown };
+  if (!Array.isArray(body?.files) || body.files.length > DIAG_MAX_FILES
+      || !body.files.every((f: unknown) => typeof (f as ProjectFileInput)?.name === 'string'
+        && typeof (f as ProjectFileInput)?.content === 'string')) {
+    res.status(400).json({ error: 'files must be an array of { name, content } strings' });
+    return;
+  }
+  if (body.targets !== undefined && !(Array.isArray(body.targets) && body.targets.every(t => typeof t === 'string'))) {
+    res.status(400).json({ error: 'targets must be an array of strings' });
+    return;
+  }
+
+  try {
+    const targets = body.targets ? new Set(body.targets as string[]) : undefined;
+    res.json({ files: diagnoseProject(body.files as ProjectFileInput[], targets) });
+  } catch (err) {
+    console.error('[Diagram] /internal/diagnostics failed:', err instanceof Error ? err.message : String(err));
+    res.status(500).json({ error: 'diagnostics failed' });
+  }
 });
 
 app.get('/ready', (_req, res) => {

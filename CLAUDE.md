@@ -33,7 +33,9 @@ src/
 │   ├── startup-ops.ts     # Startup CRUD, member management, access checks
 │   ├── element-lock-ops.ts # Element check-out/check-in with audit logging
 │   ├── notification-ops.ts # Lock request notifications
-│   └── audit-ops.ts       # Audit log queries
+│   ├── audit-ops.ts       # Audit log queries
+│   ├── project-ops.ts     # createUserProject (MCP create_project)
+│   └── diagnostics-ops.ts # MCP diagnostics: calls diagram-service /internal/diagnostics
 ├── middleware/
 │   ├── auth.ts            # requireAuth, requireAdmin (JWT verification)
 │   └── error.ts           # Global error handler (AppError-aware)
@@ -148,19 +150,30 @@ Internal CUIDs remain the primary keys; display IDs are unique secondary identif
 - 3 providers: Anthropic (Claude), OpenAI (GPT), Google (Gemini)
 - Free tier: Claude Haiku, 50 requests/month, 3 tool rounds max
 - Paid tier: User provides API key (encrypted AES-256-GCM), unlimited, 10 tool rounds max
-- 6 tools: list_projects, list_files, read_file, update_file, apply_edit, search_files
-- Least-privilege: create_file and delete_file removed from AI and MCP tools (server-enforced in file-ops.ts)
+- AI chat: 6 tools: list_projects, list_files, read_file, update_file, apply_edit, search_files
+- MCP: the same 6 + get_diagnostics, validate_content, create_project, create_file (see policy below)
+- Least-privilege: delete_file removed from AI and MCP; create_file MCP-only and narrowly scoped (server-enforced in file-ops.ts)
 - Tool name whitelist validation across all providers
 - SSE streaming for chat responses
 
 ## MCP & AI Least-Privilege Policy
 
-MCP and AI chat tools are restricted to **read and update only**:
-- **Allowed**: list_projects, list_files, read_file, update_file, apply_edit, search_files
-- **Blocked**: create_file, delete_file (removed from tool definitions)
-- **Defense-in-depth**: `file-ops.ts` rejects `createFile`/`deleteFile` calls from `mcp` or `ai_chat` source
+MCP and AI chat tools are least-privilege (decision 2026-12-04, `claude_md_files/systemodel-mcp-diagnostics-kararlar.md`):
+- **AI chat allowed**: list_projects, list_files, read_file, update_file, apply_edit, search_files. Create and delete are blocked.
+- **MCP allowed**: the same six plus `get_diagnostics`, `validate_content` (read-only), `create_project`, `create_file`.
+- **create_file exception: MCP only.** Allowed only into a personal (USER) project the caller owns, never over an existing file name (409), `.sysml` name, same 10 MB size limit as update_file. `ai_chat` create stays blocked.
+- **create_project (MCP)**: top-level USER project only, no parent, display ID via the shared `projectOwnerRef()`.
+- **delete_file**: blocked for both `mcp` and `ai_chat`.
+- **MCP writes are owner-scoped**: `update_file`, `apply_edit` and `create_file` from MCP require `ownerId = caller AND projectType = USER AND !isSystem` (`assertOwnedPersonalProject`/`assertOwnedPersonalFile`). This includes admins, so admin-owned SYSTEM projects and STARTUP projects are not writable via MCP. `read_file`, `get_diagnostics` and `validate_content` keep role-based read access. The web UI is unchanged.
+- **Defense-in-depth**: `file-ops.ts` enforces it too: `CREATE_BLOCKED_SOURCES = {ai_chat}`, `DELETE_BLOCKED_SOURCES = {mcp, ai_chat}`, and `createFile(…, 'mcp')` re-checks ownership and duplicate names.
 - **API keys**: AES-256-GCM encrypted at rest, decrypted only in-memory during API call, never logged or sent to clients
-- File creation and deletion remain available via REST API routes only
+- File deletion remains available via REST API routes only
+
+### MCP diagnostics
+- Same engine as the editor: diagram-service's parser (`parseSysMLText`). The `lsp-server` package is not used by the editor (dead code).
+- api-server `services/diagnostics-ops.ts` → diagram-service `POST /internal/diagnostics`. That endpoint is loopback-only, rejects requests carrying `X-Forwarded-For`/`X-Real-IP`, and requires `x-internal-token` when `INTERNAL_API_TOKEN` is set. Env: `DIAGRAM_SERVICE_URL` (default `http://localhost:3002`).
+- Cross-file resolution: `parseSysMLText(uri, src, { externalPackages })`. Definitions in sibling files' top-level packages resolve like stdlib packages (stdlib wins on name collision). The editor's single-file WebSocket path does not pass this yet, so the editor still shows unresolved sibling imports.
+- Limits: 200 diagnostics per file (`truncated`), 15 s timeout, 200 files per project, 20 diagnostics appended to write responses. `Unknown type` is a **warning**, not an error. Metadata usages (`@X`, `#X`) are not checked.
 
 ## Security Highlights
 

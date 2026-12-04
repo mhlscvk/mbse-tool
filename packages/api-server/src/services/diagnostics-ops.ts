@@ -1,0 +1,226 @@
+/**
+ * Diagnostics for MCP tools — the same diagnostics the editor shows, produced
+ * by diagram-service's parser, with every file of the project resolved
+ * together (cross-file `import Pkg::*`).
+ *
+ * diagram-service exposes `POST /internal/diagnostics` (loopback only, plus
+ * INTERNAL_API_TOKEN when configured). Files are sent keyed by their DB id so
+ * duplicate names in a project can't collide.
+ */
+import type { DiagramDiagnostic } from '@systemodel/shared-types';
+import { prisma } from '../db.js';
+import {
+  MAX_DIAGNOSTICS,
+  WRITE_DIAGNOSTICS_PREVIEW,
+  DIAGNOSTICS_TIMEOUT_MS,
+  MAX_DIAGNOSTICS_PROJECT_FILES,
+  MAX_VALIDATE_OVERRIDES,
+} from '../config/constants.js';
+import { NotFound, BadRequest, ServiceUnavailable } from '../lib/errors.js';
+import { readFileWithAccessCheck, sanitizeFileName, assertContentSize } from './file-ops.js';
+
+export const DIAGNOSTICS_SOURCE = 'Systemodel';
+
+export interface DiagnosticItem {
+  severity: 'error' | 'warning' | 'info';
+  line: number;
+  column: number;
+  endLine: number;
+  endColumn: number;
+  message: string;
+  source: string;
+  fixes?: { title: string; newText: string }[];
+}
+
+export interface DiagnosticsSummary { errors: number; warnings: number; infos: number }
+
+export interface DiagnosticsResult {
+  fileId: string | null;
+  fileName: string;
+  summary: DiagnosticsSummary;
+  diagnostics: DiagnosticItem[];
+  truncated: boolean;
+}
+
+export interface ValidateResult extends DiagnosticsResult {
+  /** Other project files that have errors or warnings once the substitution is applied. */
+  otherFiles: DiagnosticsResult[];
+}
+
+interface WireFile { name: string; content: string }
+
+// ── Transport ────────────────────────────────────────────────────────────────
+
+function diagramServiceUrl(): string {
+  return (process.env.DIAGRAM_SERVICE_URL ?? 'http://localhost:3002').replace(/\/+$/, '');
+}
+
+/** POST files to diagram-service; returns key → raw diagnostics. */
+export async function requestDiagnostics(files: WireFile[], targets?: string[]): Promise<Map<string, DiagramDiagnostic[]>> {
+  const headers: Record<string, string> = { 'content-type': 'application/json' };
+  const token = process.env.INTERNAL_API_TOKEN;
+  if (token) headers['x-internal-token'] = token;
+
+  let res: Response;
+  try {
+    res = await fetch(`${diagramServiceUrl()}/internal/diagnostics`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({ files, targets }),
+      signal: AbortSignal.timeout(DIAGNOSTICS_TIMEOUT_MS),
+    });
+  } catch (err) {
+    const timedOut = err instanceof Error && (err.name === 'TimeoutError' || err.name === 'AbortError');
+    throw ServiceUnavailable(timedOut
+      ? `Diagnostics timed out after ${DIAGNOSTICS_TIMEOUT_MS / 1000}s`
+      : 'Diagnostics service unavailable');
+  }
+  if (!res.ok) throw ServiceUnavailable(`Diagnostics service returned HTTP ${res.status}`);
+
+  const body = await res.json() as { files?: { name: string; diagnostics: DiagramDiagnostic[] }[] };
+  const out = new Map<string, DiagramDiagnostic[]>();
+  for (const f of body.files ?? []) out.set(f.name, Array.isArray(f.diagnostics) ? f.diagnostics : []);
+  return out;
+}
+
+// ── Formatting ───────────────────────────────────────────────────────────────
+
+export function formatDiagnostics(
+  raw: DiagramDiagnostic[],
+  fileId: string | null,
+  fileName: string,
+  limit: number = MAX_DIAGNOSTICS,
+): DiagnosticsResult {
+  const order = { error: 0, warning: 1, info: 2 } as const;
+  const sorted = [...raw].sort((a, b) =>
+    (order[a.severity] ?? 3) - (order[b.severity] ?? 3) || a.line - b.line || a.column - b.column);
+
+  const summary: DiagnosticsSummary = { errors: 0, warnings: 0, infos: 0 };
+  for (const d of raw) {
+    if (d.severity === 'error') summary.errors++;
+    else if (d.severity === 'warning') summary.warnings++;
+    else summary.infos++;
+  }
+
+  const diagnostics = sorted.slice(0, limit).map((d): DiagnosticItem => ({
+    severity: d.severity,
+    line: d.line,
+    column: d.column,
+    endLine: d.endLine ?? d.line,
+    endColumn: d.endColumn ?? d.column + 1,
+    message: d.message,
+    source: DIAGNOSTICS_SOURCE,
+    ...(d.fixes?.length ? { fixes: d.fixes.map(f => ({ title: f.title, newText: f.newText })) } : {}),
+  }));
+
+  return { fileId, fileName, summary, diagnostics, truncated: raw.length > limit };
+}
+
+// ── Project loading ──────────────────────────────────────────────────────────
+
+async function loadProjectFiles(projectId: string) {
+  return prisma.sysMLFile.findMany({
+    where: { projectId },
+    select: { id: true, name: true, content: true },
+    orderBy: { name: 'asc' },
+    take: MAX_DIAGNOSTICS_PROJECT_FILES,
+  });
+}
+
+// ── Public operations ────────────────────────────────────────────────────────
+
+/** Diagnostics for a stored file (read access, same rule as read_file). */
+export async function getFileDiagnostics(fileId: string, userId: string, userRole?: string): Promise<DiagnosticsResult> {
+  const file = await readFileWithAccessCheck(fileId, userId, userRole);
+  return diagnoseStoredFile(file.id, file.name, file.projectId);
+}
+
+/**
+ * Diagnostics for a stored file without an access check — for callers that
+ * already checked access (the write tools, after a successful write).
+ */
+export async function diagnoseStoredFile(fileId: string, fileName: string, projectId: string, limit?: number): Promise<DiagnosticsResult> {
+  const files = await loadProjectFiles(projectId);
+  if (!files.some(f => f.id === fileId)) {
+    const self = await prisma.sysMLFile.findUnique({ where: { id: fileId }, select: { id: true, name: true, content: true } });
+    if (!self) throw NotFound('File');
+    files.push(self);
+  }
+  const result = await requestDiagnostics(files.map(f => ({ name: f.id, content: f.content })), [fileId]);
+  return formatDiagnostics(result.get(fileId) ?? [], fileId, fileName, limit);
+}
+
+/** Short diagnostics block for write-tool responses; never throws. */
+export async function writeDiagnosticsSummary(fileId: string, fileName: string, projectId: string) {
+  try {
+    const r = await diagnoseStoredFile(fileId, fileName, projectId, WRITE_DIAGNOSTICS_PREVIEW);
+    return { summary: r.summary, diagnostics: r.diagnostics, truncated: r.truncated };
+  } catch (err) {
+    return { diagnosticsError: err instanceof Error ? err.message : 'Diagnostics unavailable' };
+  }
+}
+
+const NEW_FILE_KEY = '__validate_target__';
+
+/**
+ * Validate content as if it replaced `fileName` in the project (or was added
+ * to it), resolving against the project's other files. Saves nothing.
+ * `overrides` substitutes further files in memory for multi-file what-ifs.
+ */
+export async function validateContent(
+  input: { projectId: string; fileName: string; content: string; overrides?: { fileName: string; content: string }[] },
+  userId: string,
+  userRole?: string,
+): Promise<ValidateResult> {
+  const { assertProjectAccess } = await import('../lib/auth-helpers.js');
+  const access = await assertProjectAccess(input.projectId, userId, userRole);
+  if (!access.allowed) throw NotFound('Project');
+
+  const overrides = input.overrides ?? [];
+  if (overrides.length > MAX_VALIDATE_OVERRIDES) throw BadRequest(`At most ${MAX_VALIDATE_OVERRIDES} overrides`);
+
+  const targetName = sanitizeFileName(input.fileName);
+  assertContentSize(input.content);
+  const overrideByName = new Map<string, string>();
+  for (const o of overrides) {
+    assertContentSize(o.content);
+    overrideByName.set(sanitizeFileName(o.fileName), o.content);
+  }
+  overrideByName.delete(targetName); // the main content always wins for the target
+
+  const stored = await loadProjectFiles(input.projectId);
+  const target = stored.find(f => f.name === targetName);
+  const targetKey = target?.id ?? NEW_FILE_KEY;
+
+  const wire: WireFile[] = [];
+  const nameByKey = new Map<string, { id: string | null; name: string }>();
+  for (const f of stored) {
+    if (f.id === targetKey) continue;
+    const content = overrideByName.get(f.name) ?? f.content;
+    overrideByName.delete(f.name);
+    wire.push({ name: f.id, content });
+    nameByKey.set(f.id, { id: f.id, name: f.name });
+  }
+  // Overrides naming files that don't exist yet are added as new in-memory files.
+  let n = 0;
+  for (const [name, content] of overrideByName) {
+    const key = `__override_${n++}__`;
+    wire.push({ name: key, content });
+    nameByKey.set(key, { id: null, name });
+  }
+  wire.push({ name: targetKey, content: input.content });
+
+  const result = await requestDiagnostics(wire);
+  const main = formatDiagnostics(result.get(targetKey) ?? [], target?.id ?? null, targetName);
+
+  const otherFiles: DiagnosticsResult[] = [];
+  for (const [key, raw] of result) {
+    if (key === targetKey) continue;
+    const meta = nameByKey.get(key);
+    if (!meta) continue;
+    const formatted = formatDiagnostics(raw, meta.id, meta.name, WRITE_DIAGNOSTICS_PREVIEW);
+    if (formatted.summary.errors + formatted.summary.warnings > 0) otherFiles.push(formatted);
+  }
+
+  return { ...main, otherFiles };
+}

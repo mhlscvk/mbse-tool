@@ -10,6 +10,9 @@ vi.mock('../db.js', () => ({
       update: vi.fn(),
       delete: vi.fn(),
     },
+    project: {
+      findUnique: vi.fn(),
+    },
     $transaction: vi.fn(),
   },
 }));
@@ -49,6 +52,8 @@ import {
   moveFile,
   applyEdit,
   searchFiles,
+  assertOwnedPersonalProject,
+  assertOwnedPersonalFile,
 } from './file-ops.js';
 
 const mock = prisma as any;
@@ -345,8 +350,51 @@ describe('createFile', () => {
     await expect(createFile('proj1', 'test', big, 'user1')).rejects.toThrow('exceeds');
   });
 
-  it('rejects create from mcp source (least-privilege)', async () => {
-    await expect(createFile('proj1', 'test', 'abc', 'user1', 'mcp')).rejects.toThrow('not permitted');
+  // MCP may create — but only into the caller's own personal (USER) project, never over an existing name.
+  const ownProject = { id: 'proj1', ownerId: 'user1', isSystem: false, projectType: 'USER' };
+
+  it('allows create from mcp source into own personal project', async () => {
+    mock.project.findUnique.mockResolvedValue(ownProject);
+    mock.sysMLFile.findFirst.mockResolvedValue(null);
+    mock.sysMLFile.create.mockResolvedValue({ id: 'f1', name: 'test.sysml', content: 'abc', size: 3 });
+    const result = await createFile('proj1', 'test.sysml', 'abc', 'user1', 'mcp');
+    expect(result.name).toBe('test.sysml');
+    expect(mock.sysMLFile.findFirst).toHaveBeenCalledWith({ where: { projectId: 'proj1', name: 'test.sysml' }, select: { id: true } });
+    expect(mockEvents.emitFileChange).toHaveBeenCalledWith(expect.objectContaining({ action: 'created', source: 'mcp' }));
+  });
+
+  it('rejects mcp create when a file with the same name exists (no overwrite)', async () => {
+    mock.project.findUnique.mockResolvedValue(ownProject);
+    mock.sysMLFile.findFirst.mockResolvedValue({ id: 'existing' });
+    await expect(createFile('proj1', 'test.sysml', 'abc', 'user1', 'mcp')).rejects.toThrow('already exists');
+    expect(mock.sysMLFile.create).not.toHaveBeenCalled();
+  });
+
+  it('rejects mcp create into a SYSTEM project, even when the caller owns it (admin)', async () => {
+    mock.project.findUnique.mockResolvedValue({ ...ownProject, isSystem: true, projectType: 'SYSTEM' });
+    await expect(createFile('proj1', 'test.sysml', 'abc', 'user1', 'mcp')).rejects.toThrow('own personal projects');
+    expect(mock.sysMLFile.create).not.toHaveBeenCalled();
+  });
+
+  it('rejects mcp create into a STARTUP project', async () => {
+    mock.project.findUnique.mockResolvedValue({ ...ownProject, projectType: 'STARTUP' });
+    await expect(createFile('proj1', 'test.sysml', 'abc', 'user1', 'mcp')).rejects.toThrow('own personal projects');
+  });
+
+  it("rejects mcp create into someone else's project", async () => {
+    mock.project.findUnique.mockResolvedValue({ ...ownProject, ownerId: 'other' });
+    await expect(createFile('proj1', 'test.sysml', 'abc', 'user1', 'mcp')).rejects.toThrow('own personal projects');
+  });
+
+  it('rejects mcp create into a missing project', async () => {
+    mock.project.findUnique.mockResolvedValue(null);
+    await expect(createFile('nope', 'test.sysml', 'abc', 'user1', 'mcp')).rejects.toThrow('not found');
+  });
+
+  it('applies the same size limit to mcp create', async () => {
+    const big = 'x'.repeat(10 * 1024 * 1024 + 1);
+    await expect(createFile('proj1', 'test.sysml', big, 'user1', 'mcp')).rejects.toThrow('exceeds');
+    expect(mock.project.findUnique).not.toHaveBeenCalled();
   });
 
   it('rejects create from ai_chat source (least-privilege)', async () => {
@@ -646,5 +694,45 @@ describe('readFileWithAccessCheck access scenarios', () => {
     mock.sysMLFile.findUnique.mockResolvedValue({ id: 'f1', projectId: 'proj1', project: {} });
     mockAccess.mockResolvedValue({ allowed: false, isSystem: false, isAdmin: false });
     await expect(readFileWithAccessCheck('f1', 'outsider')).rejects.toThrow('not found');
+  });
+});
+
+
+// ── assertOwnedPersonalProject / assertOwnedPersonalFile (MCP write rule) ───
+
+describe('assertOwnedPersonalProject', () => {
+  const own = { id: 'p1', ownerId: 'u1', isSystem: false, projectType: 'USER' };
+
+  it('passes for an own USER project', async () => {
+    mock.project.findUnique.mockResolvedValue(own);
+    await expect(assertOwnedPersonalProject('p1', 'u1')).resolves.toEqual(own);
+  });
+
+  it.each([
+    ['SYSTEM (admin-owned)', { ...own, isSystem: true, projectType: 'SYSTEM' }],
+    ['STARTUP', { ...own, projectType: 'STARTUP' }],
+    ['other owner', { ...own, ownerId: 'u2' }],
+  ])('forbids %s', async (_label, project) => {
+    mock.project.findUnique.mockResolvedValue(project);
+    await expect(assertOwnedPersonalProject('p1', 'u1')).rejects.toMatchObject({ status: 403 });
+  });
+
+  it('404s for a missing project', async () => {
+    mock.project.findUnique.mockResolvedValue(null);
+    await expect(assertOwnedPersonalProject('p1', 'u1')).rejects.toMatchObject({ status: 404 });
+  });
+});
+
+describe('assertOwnedPersonalFile', () => {
+  it("checks the file's project", async () => {
+    mock.sysMLFile.findUnique.mockResolvedValue({ id: 'f1', projectId: 'p1' });
+    mock.project.findUnique.mockResolvedValue({ id: 'p1', ownerId: 'u1', isSystem: true, projectType: 'SYSTEM' });
+    await expect(assertOwnedPersonalFile('f1', 'u1')).rejects.toMatchObject({ status: 403 });
+    expect(mock.project.findUnique).toHaveBeenCalledWith(expect.objectContaining({ where: { id: 'p1' } }));
+  });
+
+  it('404s for a missing file', async () => {
+    mock.sysMLFile.findUnique.mockResolvedValue(null);
+    await expect(assertOwnedPersonalFile('f1', 'u1')).rejects.toMatchObject({ status: 404 });
   });
 });

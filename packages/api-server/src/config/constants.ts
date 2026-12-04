@@ -6,6 +6,13 @@ export const MAX_SEARCH_RESULTS = 50;
 export const MAX_SEARCH_FILES = 100;
 export const MAX_LINE_PREVIEW_LENGTH = 200;
 
+// ── Diagnostics (MCP get_diagnostics / validate_content) ─────────────────────
+export const MAX_DIAGNOSTICS = 200;                       // per file; beyond → truncated: true
+export const WRITE_DIAGNOSTICS_PREVIEW = 20;              // appended to update_file / apply_edit / create_file
+export const DIAGNOSTICS_TIMEOUT_MS = 15_000;
+export const MAX_DIAGNOSTICS_PROJECT_FILES = 200;         // files resolved together per request
+export const MAX_VALIDATE_OVERRIDES = 20;                 // extra in-memory file substitutions per validate_content
+
 // ── AI Limits ────────────────────────────────────────────────────────────────
 export const MAX_TOOL_ROUNDS = 10;
 export const MAX_FREE_TIER_TOOL_ROUNDS = 3;

@@ -5,7 +5,7 @@ import { prisma } from '../db.js';
 import { isAdmin } from '../lib/auth-helpers.js';
 import { asyncHandler, NotFound, Forbidden, BadRequest } from '../lib/errors.js';
 import { MAX_PROJECT_DEPTH } from '../config/constants.js';
-import { generateProjectDisplayId, generateFileDisplayId, userOwnerRef } from '../lib/id-generator.js';
+import { generateProjectDisplayId, generateFileDisplayId, projectOwnerRef } from '../lib/id-generator.js';
 
 const router: IRouter = Router();
 
@@ -145,19 +145,8 @@ router.post('/', asyncHandler(async (req: AuthRequest, res) => {
     }
   }
 
-  // Generate owner reference for display ID
-  let ownerRef: string;
-  if (projectType === 'SYSTEM') {
-    ownerRef = '0001';
-  } else if (projectType === 'STARTUP' && startupId) {
-    // Extract short name from startup ID (e.g. "ENT-NUMERIC-001" → "NUMERIC")
-    const parts = startupId.split('-');
-    ownerRef = parts.length >= 2 ? parts[1] : startupId;
-  } else {
-    ownerRef = userOwnerRef(req.userId!);
-  }
-
-  const displayId = generateProjectDisplayId(projectType as 'SYSTEM' | 'STARTUP' | 'USER', ownerRef);
+  const type = projectType as 'SYSTEM' | 'STARTUP' | 'USER';
+  const displayId = generateProjectDisplayId(type, projectOwnerRef(type, req.userId!, startupId));
 
   const project = await prisma.project.create({
     data: {
@@ -243,7 +232,7 @@ router.post('/:id/clone', asyncHandler(async (req: AuthRequest, res) => {
   });
   if (!source) throw NotFound('System project');
 
-  const displayId = generateProjectDisplayId('USER', userOwnerRef(req.userId!));
+  const displayId = generateProjectDisplayId('USER', projectOwnerRef('USER', req.userId!));
 
   const clonedProject = await prisma.project.create({
     data: { name: source.name, displayId, ownerId: req.userId!, depth: 0, projectType: 'USER' },
