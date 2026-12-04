@@ -52,6 +52,7 @@ Authentication: `Authorization: Bearer <token>`, using either a session JWT or a
   - `partial`: some files have errors.
   - `failed`: no file could be used.
 - **Failed files:** elements of files with errors are left out of the commit.
+- **File-level comments:** a comment outside every package (e.g. a `/* … */` header above `package X`) annotates the file, not a model element, and is not exported. `roots` lists the top-level packages only.
 - **Schema note:** the OMG `Commit` schema sets `additionalProperties: false`, so `x-systemodel-parse` is a deliberate extension. Clients generated from the schema, such as the OMG Python client, ignore it.
 
 ## Element identifiers (`@id`), idScheme 1

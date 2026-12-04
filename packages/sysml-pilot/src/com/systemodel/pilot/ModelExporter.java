@@ -52,6 +52,19 @@ final class ModelExporter {
 		}
 	}
 
+	/**
+	 * True for a comment/doc owned directly by a file's root namespace (e.g. a header
+	 * block comment before the package), or anything it owns. It annotates the file,
+	 * which is not exported, so it would otherwise surface as an extra unnamed root.
+	 */
+	static boolean inFileLevelComment(Element e) {
+		for (Element x = e; x != null; x = StableIds.parentOf(x)) {
+			Element p = StableIds.parentOf(x);
+			if (p != null && p.eContainer() == null) return x instanceof org.omg.sysml.lang.sysml.AnnotatingElement;
+		}
+		return false;
+	}
+
 	/** Keys removed from top-level elements so they become roots (no owner). */
 	private static final List<String> OWNER_KEYS =
 			List.of("owningRelationship", "owningMembership", "owningNamespace", "owner");
@@ -175,6 +188,7 @@ final class ModelExporter {
 				InputFile f = resources.get(e.eResource());
 				if (f == null || !"ok".equals(fileStatus.get(f))) continue; // failed files are left out
 				if (e.eContainer() == null) continue;                          // file-level root namespace
+				if (inFileLevelComment(e)) continue;                          // /* header */ outside any package
 				Element parent = StableIds.parentOf(e);
 				boolean ownedByFileRoot = parent != null && parent.eContainer() == null;
 				if (ownedByFileRoot && e instanceof org.omg.sysml.lang.sysml.Relationship

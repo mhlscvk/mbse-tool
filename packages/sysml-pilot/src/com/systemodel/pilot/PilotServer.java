@@ -75,7 +75,9 @@ public final class PilotServer {
 		long t0 = System.nanoTime();
 		try {
 			SysMLInteractive si = SysMLInteractive.getInstance();
-			si.loadLibrary(library);
+			// Absolute path: a relative one becomes a relative EMF URI whose %20-encoded
+			// spaces ("Kernel Libraries") are not decoded when the file is opened.
+			si.loadLibrary(new java.io.File(library).getAbsolutePath() + java.io.File.separator);
 			pilot = si;
 			System.out.println("[sysml-pilot] library loaded in " + (System.nanoTime() - t0) / 1_000_000 + " ms");
 		} catch (Throwable t) {
