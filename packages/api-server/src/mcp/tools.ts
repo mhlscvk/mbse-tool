@@ -18,6 +18,12 @@ function errorMessage(err: unknown): string {
   return err instanceof Error ? err.message : String(err);
 }
 
+/** Appended to write-tool responses: the SysML v2 API commit this write produced. */
+function commitBlock(commitId: string | null | undefined): string {
+  if (!commitId) return '';
+  return `\n\nSysML v2 API commit:\n${JSON.stringify({ commitId, parseStatus: 'pending' }, null, 2)}`;
+}
+
 /** Appended to write-tool responses: post-write summary + first diagnostics. */
 async function diagnosticsBlock(fileId: string, fileName: string, projectId: string): Promise<string> {
   const block = await diagnosticsOps.writeDiagnosticsSummary(fileId, fileName, projectId);
@@ -85,7 +91,8 @@ export function registerTools(server: McpServer, userId: string, userRole?: stri
   // ─── update_file ────────────────────────────────────────────────────────────
   server.tool(
     'update_file',
-    'Replace the entire content of a SysML file',
+    'Replace the entire content of a SysML file. The response includes the SysML v2 API commitId of this write '
+      + '(GET /api/sysml/v2/projects/{projectId}/commits/{commitId}).',
     {
       fileId: z.string().describe('The file ID'),
       content: z.string().describe('New SysML content (replaces entire file)'),
@@ -96,7 +103,8 @@ export function registerTools(server: McpServer, userId: string, userRole?: stri
         await fileOps.assertOwnedPersonalFile(fileId, userId);
         const updated = await fileOps.updateFileContent(fileId, content, userId, 'mcp');
         return mcpText(`File "${updated.name}" updated (${updated.size} bytes)`
-          + await diagnosticsBlock(updated.id, updated.name, updated.projectId));
+          + await diagnosticsBlock(updated.id, updated.name, updated.projectId)
+          + commitBlock(updated.commitId));
       } catch (err) {
         return mcpText(`Error: ${errorMessage(err)}`, true);
       }
@@ -123,7 +131,7 @@ export function registerTools(server: McpServer, userId: string, userRole?: stri
         const msg = errorMessage(err);
         return mcpText(msg.includes('not found') ? 'Error: File not found or access denied' : `Error: ${msg}`, true);
       }
-      const { error } = await fileOps.applyEdit(fileId, startLine, startColumn, endLine, endColumn, newText, userId, 'mcp', userRole);
+      const { error, commitId } = await fileOps.applyEdit(fileId, startLine, startColumn, endLine, endColumn, newText, userId, 'mcp', userRole);
       if (error) return mcpText(error, true);
 
       // Show a few lines around the edit for context
@@ -136,9 +144,10 @@ export function registerTools(server: McpServer, userId: string, userRole?: stri
           .map((l: string, i: number) => `${String(previewStart + i + 1).padStart(4, ' ')} | ${l}`)
           .join('\n');
         return mcpText(`Edit applied successfully. Preview around edit:\n\n${preview}`
-          + await diagnosticsBlock(file.id, file.name, file.projectId));
+          + await diagnosticsBlock(file.id, file.name, file.projectId)
+          + commitBlock(commitId));
       } catch {
-        return mcpText('Edit applied successfully.');
+        return mcpText('Edit applied successfully.' + commitBlock(commitId));
       }
     },
   );
@@ -242,7 +251,10 @@ export function registerTools(server: McpServer, userId: string, userRole?: stri
       try {
         const file = await fileOps.createFile(projectId, name, content, userId, 'mcp');
         const block = await diagnosticsOps.writeDiagnosticsSummary(file.id, file.name, file.projectId);
-        return mcpJson({ id: file.id, displayId: file.displayId, name: file.name, size: file.size, ...block });
+        return mcpJson({
+          id: file.id, displayId: file.displayId, name: file.name, size: file.size, ...block,
+          ...(file.commitId ? { commitId: file.commitId, parseStatus: 'pending' } : {}),
+        });
       } catch (err) {
         return mcpText(`Error: ${errorMessage(err)}`, true);
       }

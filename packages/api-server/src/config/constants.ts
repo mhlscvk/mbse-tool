@@ -62,3 +62,18 @@ export const MIN_EMAIL_DOMAIN_LENGTH = 4;
 export const MAX_ELEMENT_NAME_LENGTH = 500;
 export const MAX_NOTIFICATIONS_PER_QUERY = 50;
 export const MAX_AUDIT_LOG_PER_QUERY = 100;
+
+// ── SysML v2 API (Systems Modeling API and Services 1.0, read-only) ─────────
+/** Web-editor saves within this window become one commit; MCP/AI writes commit immediately. */
+export const SYSML_COMMIT_DEBOUNCE_MS = 2000;
+/** sysml-pilot parse request timeout. */
+export const SYSML_PILOT_TIMEOUT_MS = 180_000;
+/** Retries while the pilot is down or still loading its library (every 10 s). */
+export const SYSML_PILOT_RETRY_MS = 10_000;
+export const SYSML_PILOT_MAX_RETRIES = 30;
+/** Element endpoints wait this long for a pending commit to finish parsing. */
+export const SYSML_PARSE_WAIT_MS = 20_000;
+export const SYSML_PAGE_SIZE_DEFAULT = 100;
+export const SYSML_PAGE_SIZE_MAX = 1000;
+/** Identity rule version written to projects and commits (see packages/sysml-pilot StableIds). */
+export const SYSML_ID_SCHEME = 1;

@@ -1,0 +1,106 @@
+#!/usr/bin/env node
+// Smoke test for a running sysml-pilot (default http://127.0.0.1:3004).
+// Checks: parse ok, expected element kinds/values, roots, identity stability
+// (comment change, file order), no duplicate ids, broken file -> partial.
+// Usage: node scripts/smoke.mjs [--url http://127.0.0.1:3004] [--token-file ../api-server/.env]
+import { readFileSync, readdirSync } from 'node:fs';
+import { join, dirname } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const here = dirname(fileURLToPath(import.meta.url));
+const args = process.argv.slice(2);
+const opt = (k, d) => { const i = args.indexOf(k); return i >= 0 ? args[i + 1] : d; };
+const url = opt('--url', 'http://127.0.0.1:3004');
+let token = process.env.INTERNAL_API_TOKEN;
+try {
+  const env = readFileSync(opt('--token-file', join(here, '../../api-server/.env')), 'utf8');
+  token ??= env.match(/^INTERNAL_API_TOKEN=["']?([^"'\r\n]+)/m)?.[1];
+} catch { /* no env file */ }
+
+const NS = '0f0e0d0c-0b0a-5908-8706-050403020100';
+const dir = join(here, '../test-models');
+const files = readdirSync(dir).filter(f => f.endsWith('.sysml')).sort()
+  .map(name => ({ name, content: readFileSync(join(dir, name), 'utf8') }));
+
+let failed = 0;
+const check = (ok, msg) => { console.log(`${ok ? 'PASS' : 'FAIL'}  ${msg}`); if (!ok) failed++; };
+
+async function waitReady() {
+  for (let i = 0; i < 60; i++) {
+    try {
+      const h = await (await fetch(`${url}/health`)).json();
+      if (h.status === 'ok') return h;
+      if (h.status === 'error') throw new Error(h.error);
+    } catch (e) { if (i === 59) throw e; }
+    await new Promise(r => setTimeout(r, 2000));
+  }
+  throw new Error('pilot not ready');
+}
+
+async function parse(fs) {
+  const t = Date.now();
+  const res = await fetch(`${url}/parse`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', ...(token ? { 'x-internal-token': token } : {}) },
+    body: JSON.stringify({ namespace: NS, files: fs }),
+  });
+  if (!res.ok) throw new Error(`HTTP ${res.status}: ${await res.text()}`);
+  const r = await res.json();
+  r.ms = Date.now() - t;
+  return r;
+}
+
+const health = await waitReady();
+console.log('health:', JSON.stringify(health));
+
+const r1 = await parse(files);
+console.log(`parse 1: ${r1.ms} ms, ${r1.elements.length} elements, status ${r1.status}, issues ${r1.issues.length}, warnings ${r1.warnings.length}`);
+for (const i of r1.issues) console.log(`  ${i.severity} ${i.file}:${i.line}:${i.column} ${i.message}`);
+for (const w of r1.warnings) console.log(`  id-warning: ${w}`);
+check(r1.status === 'ok', 'status ok');
+check(r1.idScheme === 1, 'idScheme 1');
+
+const byId = new Map(r1.elements.map(e => [e['@id'], e]));
+check(byId.size === r1.elements.length, 'no duplicate @id');
+const ofType = t => r1.elements.filter(e => e['@type'] === t);
+const pod = ofType('PartDefinition').find(e => e.declaredName === 'Pod');
+check(!!pod, 'PartDefinition Pod present');
+check(ofType('MetadataUsage').length >= 3, 'MetadataUsage elements present');
+check(r1.elements.some(e => e['@type'] === 'LiteralString' && e.value === 'PN-POD-0001'), 'partNumber literal "PN-POD-0001" readable');
+check(r1.elements.some(e => e['@type'] === 'LiteralInteger' && e.value === 3), 'multiplicity literal 3 readable');
+check(ofType('SatisfyRequirementUsage').length === 2, '2 SatisfyRequirementUsage');
+check(ofType('AllocationUsage').length === 1, '1 AllocationUsage');
+const rootNames = r1.roots.map(id => byId.get(id)?.declaredName).sort();
+check(JSON.stringify(rootNames) === JSON.stringify(['CoreLib', 'PodModel']), `roots = CoreLib, PodModel (got ${rootNames})`);
+check(r1.roots.every(id => !byId.get(id)?.owner), 'roots have no owner');
+const owned = r1.elements.filter(e => e['@type'] === 'FeatureMembership' && e.source?.[0]?.['@id'] === pod?.['@id']);
+check(owned.length >= 2, `Pod has outgoing FeatureMemberships (${owned.length})`);
+const v4 = r1.elements.filter(e => e['@id'][14] !== '5').length;
+check(v4 === 0, `all element ids are UUIDv5 (${v4} not)`);
+
+// Identity: a comment change and a different file order keep every id.
+const changed = files.map(f => ({ ...f, content: f.content.replace('// COMMENT-MARKER', '// a different, longer comment') }));
+const r2 = await parse(changed);
+const ids1 = r1.elements.map(e => e['@id']).sort();
+const ids2 = r2.elements.map(e => e['@id']).sort();
+const same = ids1.length === ids2.length && ids1.every((x, i) => x === ids2[i]);
+check(same, `comment change keeps all ${ids1.length} ids (${r2.ms} ms)`);
+const r3 = await parse([...files].reverse());
+const ids3 = r3.elements.map(e => e['@id']).sort();
+check(ids1.length === ids3.length && ids1.every((x, i) => x === ids3[i]), 'reversed file order keeps all ids');
+
+// Unrelated edit: adding a part def elsewhere keeps Pod's id.
+const edited = files.map(f => f.name === 'PodModel.sysml'
+  ? { ...f, content: f.content.replace('part pod : Pod;', 'part def Extra;\n    part pod : Pod;') } : f);
+const r4 = await parse(edited);
+check(r4.elements.some(e => e['@id'] === pod?.['@id']), 'unrelated addition keeps Pod id');
+
+// Broken file: commit is partial, errors are reported, service survives.
+const r5 = await parse([...files, { name: 'Broken.sysml', content: 'package Broken { part def X { }' }]);
+check(r5.status === 'partial', `broken file -> partial (got ${r5.status})`);
+check(r5.issues.some(i => i.file === 'Broken.sysml' && i.severity === 'error'), 'broken file error reported');
+const after = await waitReady();
+check(after.status === 'ok', 'service still healthy');
+
+console.log(failed ? `\n${failed} check(s) FAILED` : '\nALL SMOKE CHECKS PASSED');
+process.exit(failed ? 1 : 0);

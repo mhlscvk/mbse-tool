@@ -1,4 +1,5 @@
 import { prisma } from '../db.js';
+import { projectChanged } from './project-change.js';
 import { mcpEvents } from '../mcp/events.js';
 import {
   MAX_FILE_BYTES,
@@ -211,7 +212,8 @@ export async function createFile(
     data: { name: safeName, content, size, projectId, displayId },
   });
   mcpEvents.emitFileChange({ fileId: file.id, userId, action: 'created', source });
-  return file;
+  const commitId = await projectChanged(projectId, { source, userId, note: `create ${safeName}` });
+  return Object.assign(file, { commitId });
 }
 
 export async function updateFileContent(
@@ -226,7 +228,8 @@ export async function updateFileContent(
     data: { content, size },
   });
   mcpEvents.emitFileChange({ fileId, userId, action: 'updated', source });
-  return updated;
+  const commitId = await projectChanged(updated.projectId, { source, userId, note: `update ${updated.name}` });
+  return Object.assign(updated, { commitId });
 }
 
 export async function renameFile(fileId: string, name: string) {
@@ -243,7 +246,9 @@ export async function renameFile(fileId: string, name: string) {
     }
   }
 
-  return prisma.sysMLFile.update({ where: { id: fileId }, data });
+  const renamed = await prisma.sysMLFile.update({ where: { id: fileId }, data });
+  await projectChanged(renamed.projectId, { source: 'rest', note: `rename ${renamed.name}` });
+  return renamed;
 }
 
 export async function deleteFile(fileId: string, userId: string, source?: 'mcp' | 'ai_chat' | 'rest') {
@@ -254,6 +259,7 @@ export async function deleteFile(fileId: string, userId: string, source?: 'mcp' 
   if (!file) throw NotFound('File');
   await prisma.sysMLFile.delete({ where: { id: fileId } });
   mcpEvents.emitFileChange({ fileId, userId, action: 'deleted', source });
+  await projectChanged(file.projectId, { source, userId, note: `delete ${file.name}` });
   return file;
 }
 
@@ -262,11 +268,16 @@ export async function moveFile(
   targetProjectId: string,
   userId: string,
 ) {
+  const before = await prisma.sysMLFile.findUnique({ where: { id: fileId }, select: { projectId: true } });
   const updated = await prisma.sysMLFile.update({
     where: { id: fileId },
     data: { projectId: targetProjectId },
   });
   mcpEvents.emitFileChange({ fileId, userId, action: 'updated' });
+  if (before && before.projectId !== targetProjectId) {
+    await projectChanged(before.projectId, { source: 'rest', userId, note: `move ${updated.name} out` });
+  }
+  await projectChanged(targetProjectId, { source: 'rest', userId, note: `move ${updated.name} in` });
   return updated;
 }
 
@@ -284,10 +295,10 @@ export async function applyEdit(
   // Verify access before the transaction (assertProjectAccess can't run inside $transaction)
   const { assertProjectAccess } = await import('../lib/auth-helpers.js');
   const check = await prisma.sysMLFile.findUnique({ where: { id: fileId }, include: { project: true } });
-  if (!check) return { error: 'Error: File not found or access denied' };
+  if (!check) return { error: 'Error: File not found or access denied', commitId: null };
   const access = await assertProjectAccess(check.projectId, userId, userRole);
-  if (!access.allowed) return { error: 'Error: File not found or access denied' };
-  if (access.isSystem && !access.isAdmin) return { error: 'Error: System files are read-only' };
+  if (!access.allowed) return { error: 'Error: File not found or access denied', commitId: null };
+  if (access.isSystem && !access.isAdmin) return { error: 'Error: System files are read-only', commitId: null };
 
   const result = await prisma.$transaction(async (tx) => {
     const file = await tx.sysMLFile.findUnique({
@@ -318,10 +329,11 @@ export async function applyEdit(
     return null; // success
   });
 
-  if (result) return { error: result };
+  if (result) return { error: result, commitId: null };
 
   mcpEvents.emitFileChange({ fileId, userId, action: 'updated', source });
-  return { error: null };
+  const commitId = await projectChanged(check.projectId, { source, userId, note: `edit ${check.name}` });
+  return { error: null, commitId };
 }
 
 export async function searchFiles(projectId: string, query: string) {

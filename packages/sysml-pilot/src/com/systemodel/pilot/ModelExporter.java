@@ -1,0 +1,251 @@
+/*
+ * Systemodel — parse a project's files with the SysML v2 Pilot and stream the
+ * elements as Systems Modeling API JSON, with stable ids (see StableIds).
+ *
+ * Uses the pilot unmodified: SysMLInteractive for parsing/validation and the
+ * pilot's own JsonElementProcessingFacade.createApiModelElement for the JSON
+ * shape (the same serialization %publish / %export use).
+ */
+package com.systemodel.pilot;
+
+import java.io.IOException;
+import java.lang.reflect.Field;
+import java.util.ArrayList;
+import java.util.HashSet;
+import java.util.IdentityHashMap;
+import java.util.Iterator;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.UUID;
+
+import org.eclipse.emf.ecore.EObject;
+import org.eclipse.emf.ecore.resource.Resource;
+import org.eclipse.xtext.resource.XtextResource;
+import org.eclipse.xtext.resource.impl.ResourceDescriptionsData;
+import org.eclipse.xtext.util.CancelIndicator;
+import org.eclipse.xtext.validation.CheckMode;
+import org.eclipse.xtext.validation.IResourceValidator;
+import org.eclipse.xtext.validation.Issue;
+import org.omg.sysml.interactive.SysMLInteractive;
+import org.omg.sysml.io.SysMLUtil;
+import org.omg.sysml.lang.sysml.Element;
+import org.omg.sysml.util.ElementUtil;
+import org.omg.sysml.util.traversal.facade.impl.JsonElementProcessingFacade;
+
+import com.google.gson.Gson;
+import com.google.gson.stream.JsonWriter;
+
+final class ModelExporter {
+
+	record InputFile(String name, String content) {}
+
+	/** Pilot serializer with derived properties, exposed per element. */
+	static final class Serializer extends JsonElementProcessingFacade {
+		Serializer() {
+			setIsIncludeDerived(true);
+		}
+
+		Map<String, Object> toApi(Element e) {
+			return createApiModelElement(e);
+		}
+	}
+
+	/** Keys removed from top-level elements so they become roots (no owner). */
+	private static final List<String> OWNER_KEYS =
+			List.of("owningRelationship", "owningMembership", "owningNamespace", "owner");
+
+	private final SysMLInteractive si;
+	private final Gson gson = new Gson();
+
+	ModelExporter(SysMLInteractive si) {
+		this.si = si;
+	}
+
+	/**
+	 * Parse, validate, assign ids, and write the result as one JSON object:
+	 * {pilotVersion, idScheme, status, files:[], issues:[], warnings:[], roots:[], elements:[]}.
+	 */
+	void run(UUID projectNamespace, List<InputFile> files, JsonWriter out, String pilotVersion) throws IOException {
+		Map<Resource, InputFile> resources = new LinkedHashMap<>();
+		Map<InputFile, List<Map<String, Object>>> issuesByFile = new LinkedHashMap<>();
+		Map<InputFile, String> fileStatus = new LinkedHashMap<>();
+		try {
+			// 1. Parse every file and index it before validating any, so imports
+			//    between files resolve regardless of order.
+			for (InputFile f : files) {
+				issuesByFile.put(f, new ArrayList<>());
+				try {
+					si.next(SysMLInteractive.SYSML_EXTENSION);
+					si.parse(f.content());
+					Resource r = si.getResource();
+					si.addResourceToIndex(r);
+					resources.put(r, f);
+				} catch (Exception ex) {
+					issuesByFile.get(f).add(issue("error", 0, 0, "Parse failed: " + ex.getMessage()));
+					fileStatus.put(f, "failed");
+				}
+			}
+
+			// 2. Validate and transform (adds implicit elements).
+			for (Map.Entry<Resource, InputFile> en : resources.entrySet()) {
+				Resource r = en.getKey();
+				InputFile f = en.getValue();
+				boolean hasError = false;
+				try {
+					IResourceValidator validator = ((XtextResource) r).getResourceServiceProvider().getResourceValidator();
+					for (Issue i : validator.validate(r, CheckMode.ALL, CancelIndicator.NullImpl)) {
+						String sev = switch (i.getSeverity()) {
+							case ERROR -> "error";
+							case WARNING -> "warning";
+							default -> "info";
+						};
+						if ("error".equals(sev)) hasError = true;
+						issuesByFile.get(f).add(issue(sev,
+								i.getLineNumber() == null ? 0 : i.getLineNumber(),
+								i.getColumn() == null ? 0 : i.getColumn(),
+								i.getMessage()));
+					}
+					ElementUtil.transformAll(r, true);
+				} catch (Exception ex) {
+					hasError = true;
+					issuesByFile.get(f).add(issue("error", 0, 0, "Validation failed: " + ex));
+				}
+				fileStatus.put(f, hasError ? "failed" : "ok");
+			}
+
+			// 3. Collect elements; warm up derived properties once so lazily
+			//    created implicit elements exist before ids are assigned.
+			Set<Resource> userResources = new HashSet<>(resources.keySet());
+			Map<Element, String> rootNames = new IdentityHashMap<>();
+			for (Map.Entry<Resource, InputFile> en : resources.entrySet()) {
+				for (EObject o : en.getKey().getContents()) {
+					if (o instanceof Element root) rootNames.put(root, en.getValue().name());
+				}
+			}
+			Serializer serializer = new Serializer();
+			for (Element e : collect(resources.keySet())) {
+				try { serializer.toApi(e); } catch (RuntimeException ignored) { /* reported in pass 2 */ }
+			}
+
+			List<Element> all = collect(resources.keySet());
+			StableIds stable = new StableIds(projectNamespace, userResources, rootNames);
+			Map<Element, String> ids = stable.assign(all);
+			for (Map.Entry<Element, String> en : ids.entrySet()) {
+				ElementUtil.setElementIdOf(en.getKey(), en.getValue());
+			}
+
+			// 4. Write.
+			long okFiles = fileStatus.values().stream().filter("ok"::equals).count();
+			String status = okFiles == files.size() ? "ok" : okFiles == 0 ? "failed" : "partial";
+
+			out.beginObject();
+			out.name("pilotVersion").value(pilotVersion);
+			out.name("idScheme").value(StableIds.SCHEME);
+			out.name("status").value(status);
+
+			out.name("files").beginArray();
+			for (InputFile f : files) {
+				out.beginObject();
+				out.name("name").value(f.name());
+				out.name("status").value(fileStatus.getOrDefault(f, "failed"));
+				out.endObject();
+			}
+			out.endArray();
+
+			out.name("issues").beginArray();
+			for (Map.Entry<InputFile, List<Map<String, Object>>> en : issuesByFile.entrySet()) {
+				for (Map<String, Object> i : en.getValue()) {
+					Map<String, Object> withFile = new LinkedHashMap<>();
+					withFile.put("file", en.getKey().name());
+					withFile.putAll(i);
+					gson.toJson(withFile, Map.class, out);
+				}
+			}
+			out.endArray();
+
+			out.name("warnings").beginArray();
+			for (String w : stable.warnings()) out.value(w);
+			out.endArray();
+
+			List<String> roots = new ArrayList<>();
+			out.name("elements").beginArray();
+			for (Element e : all) {
+				InputFile f = resources.get(e.eResource());
+				if (f == null || !"ok".equals(fileStatus.get(f))) continue; // failed files are left out
+				if (e.eContainer() == null) continue;                          // file-level root namespace
+				Element parent = StableIds.parentOf(e);
+				boolean ownedByFileRoot = parent != null && parent.eContainer() == null;
+				if (ownedByFileRoot && e instanceof org.omg.sysml.lang.sysml.Relationship
+						&& !(e instanceof org.omg.sysml.lang.sysml.Feature)) {
+					continue; // memberships/imports of the file namespace
+				}
+				Map<String, Object> json;
+				try {
+					json = serializer.toApi(e);
+				} catch (RuntimeException ex) {
+					continue;
+				}
+				if (ownedByFileRoot) {
+					OWNER_KEYS.forEach(json::remove);
+					roots.add(ids.get(e));
+				}
+				gson.toJson(json, Map.class, out);
+			}
+			out.endArray();
+
+			out.name("roots").beginArray();
+			for (String r : roots) out.value(r);
+			out.endArray();
+			out.endObject();
+		} finally {
+			cleanup(resources.keySet());
+		}
+	}
+
+	private static List<Element> collect(Set<Resource> resources) {
+		List<Element> out = new ArrayList<>();
+		for (Resource r : resources) {
+			for (Iterator<EObject> it = r.getAllContents(); it.hasNext();) {
+				EObject o = it.next();
+				if (o instanceof Element e) out.add(e);
+			}
+		}
+		return out;
+	}
+
+	private static Map<String, Object> issue(String severity, int line, int column, String message) {
+		Map<String, Object> m = new LinkedHashMap<>();
+		m.put("severity", severity);
+		m.put("line", line);
+		m.put("column", column);
+		m.put("message", message);
+		return m;
+	}
+
+	/** Remove this request's resources from the resource set and the index. */
+	private void cleanup(Set<Resource> resources) {
+		ResourceDescriptionsData index = indexOf(si);
+		for (Resource r : new ArrayList<>(resources)) {
+			try {
+				if (index != null) index.removeDescription(r.getURI());
+				si.getInputResources().remove(r);
+				r.unload();
+				si.getResourceSet().getResources().remove(r);
+			} catch (RuntimeException ignored) {
+				// best effort; PM2 max_memory_restart is the backstop
+			}
+		}
+	}
+
+	private static ResourceDescriptionsData indexOf(SysMLInteractive si) {
+		try {
+			Field f = SysMLUtil.class.getDeclaredField("index");
+			f.setAccessible(true);
+			return (ResourceDescriptionsData) f.get(si);
+		} catch (ReflectiveOperationException ex) {
+			return null;
+		}
+	}
+}

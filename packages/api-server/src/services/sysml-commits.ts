@@ -1,0 +1,350 @@
+/**
+ * SysML v2 API commits.
+ *
+ * When any file of a project is saved, all of the project's files are frozen
+ * into an immutable commit. The commit's elements are produced in the
+ * background by the sysml-pilot service (OMG SysML v2 Pilot Implementation)
+ * and stored content-addressed, so unchanged elements are shared across commits.
+ *
+ * - MCP / AI chat writes: one commit per call, id returned to the caller.
+ * - Web editor saves: debounced per project (SYSML_COMMIT_DEBOUNCE_MS).
+ * - A save that leaves the snapshot unchanged returns the current head commit.
+ * - Parse failures never fail the save: the commit is stored with
+ *   parseStatus failed/partial and the pilot's issues.
+ */
+import { createHash, randomUUID } from 'crypto';
+import { prisma } from '../db.js';
+import {
+  SYSML_COMMIT_DEBOUNCE_MS,
+  SYSML_PILOT_TIMEOUT_MS,
+  SYSML_PILOT_RETRY_MS,
+  SYSML_PILOT_MAX_RETRIES,
+  SYSML_ID_SCHEME,
+} from '../config/constants.js';
+import { projectUuid } from '../lib/sysml-uuid.js';
+import type { ChangeSource } from './project-change.js';
+
+export type CommitSource = 'web' | 'mcp' | 'ai_chat' | 'api';
+
+export interface PilotIssue { file: string; severity: 'error' | 'warning' | 'info'; line: number; column: number; message: string }
+
+export interface PilotResult {
+  pilotVersion: string;
+  idScheme: number;
+  status: 'ok' | 'partial' | 'failed';
+  files: { name: string; status: string }[];
+  issues: PilotIssue[];
+  warnings: string[];
+  roots: string[];
+  elements: Record<string, unknown>[];
+}
+
+export function sha256(text: string): string {
+  return createHash('sha256').update(text, 'utf8').digest('hex');
+}
+
+function sourceOf(change: ChangeSource): CommitSource {
+  return change === 'mcp' || change === 'ai_chat' ? change : 'web';
+}
+
+// ── Per-project serialization ───────────────────────────────────────────────
+
+const projectLocks = new Map<string, Promise<unknown>>();
+
+async function withProjectLock<T>(projectId: string, fn: () => Promise<T>): Promise<T> {
+  const prev = projectLocks.get(projectId) ?? Promise.resolve();
+  const run = prev.catch(() => undefined).then(fn);
+  projectLocks.set(projectId, run);
+  try {
+    return await run;
+  } finally {
+    if (projectLocks.get(projectId) === run) projectLocks.delete(projectId);
+  }
+}
+
+// ── Commit creation ─────────────────────────────────────────────────────────
+
+/**
+ * Freeze the project's current files into a commit and queue it for parsing.
+ * Returns the new commit id, or the head commit id if nothing changed.
+ */
+export async function createCommit(
+  projectId: string,
+  opts: { source: CommitSource; authorId?: string; description?: string },
+): Promise<string> {
+  return withProjectLock(projectId, async () => {
+    const project = await prisma.project.findUnique({
+      where: { id: projectId },
+      select: { id: true, sysmlUuid: true, sysmlIdScheme: true },
+    });
+    if (!project) throw new Error('Project not found');
+
+    const files = await prisma.sysMLFile.findMany({
+      where: { projectId },
+      select: { id: true, name: true, content: true },
+      orderBy: [{ name: 'asc' }, { id: 'asc' }],
+    });
+    const snapshot = files.map(f => ({ fileId: f.id, name: f.name, sha256: sha256(f.content) }));
+    const snapshotHash = sha256(JSON.stringify(snapshot));
+
+    const head = await prisma.sysmlCommit.findFirst({
+      where: { projectId },
+      orderBy: { seq: 'desc' },
+      select: { id: true, snapshotHash: true },
+    });
+    if (head && head.snapshotHash === snapshotHash) return head.id;
+
+    if (files.length > 0) {
+      await prisma.sysmlBlob.createMany({
+        data: files.map((f, i) => ({ sha256: snapshot[i].sha256, content: f.content })),
+        skipDuplicates: true,
+      });
+    }
+
+    const idScheme = project.sysmlIdScheme ?? SYSML_ID_SCHEME;
+    if (!project.sysmlUuid || project.sysmlIdScheme == null) {
+      await prisma.project.update({
+        where: { id: projectId },
+        data: { sysmlUuid: project.sysmlUuid ?? projectUuid(projectId), sysmlIdScheme: idScheme },
+      });
+    }
+
+    const commit = await prisma.sysmlCommit.create({
+      data: {
+        id: randomUUID(),
+        projectId,
+        previousCommitId: head?.id ?? null,
+        source: opts.source,
+        authorId: opts.authorId ?? null,
+        description: opts.description ?? null,
+        files: snapshot,
+        snapshotHash,
+        idScheme,
+      },
+      select: { id: true },
+    });
+    enqueueParse(commit.id);
+    return commit.id;
+  });
+}
+
+// ── Change hook (registered in index.ts) ───────────────────────────────────
+
+const debounceTimers = new Map<string, { timer: NodeJS.Timeout; userId?: string; notes: Set<string> }>();
+
+/**
+ * Called after every file write. Immediate commit (returns its id) for MCP and
+ * AI chat; debounced commit (returns null) for web saves.
+ */
+export async function recordProjectChange(
+  projectId: string,
+  change: { source: ChangeSource; userId?: string; note?: string },
+): Promise<string | null> {
+  const source = sourceOf(change.source);
+  if (source !== 'web') {
+    return createCommit(projectId, {
+      source,
+      authorId: change.userId,
+      description: change.note ? `${source}: ${change.note}` : `Saved via ${source}`,
+    });
+  }
+
+  const pending = debounceTimers.get(projectId);
+  if (pending) clearTimeout(pending.timer);
+  const notes = pending?.notes ?? new Set<string>();
+  if (change.note) notes.add(change.note);
+  const timer = setTimeout(() => {
+    debounceTimers.delete(projectId);
+    createCommit(projectId, {
+      source: 'web',
+      authorId: change.userId,
+      description: notes.size ? `web: ${[...notes].slice(0, 5).join('; ')}` : 'Saved in the web editor',
+    }).catch(err => console.error('[sysml-api] web commit failed:', err instanceof Error ? err.message : err));
+  }, SYSML_COMMIT_DEBOUNCE_MS);
+  timer.unref?.();
+  debounceTimers.set(projectId, { timer, userId: change.userId, notes });
+  return null;
+}
+
+/** A project with no commits gets one on first API access, so branches have a head. */
+export async function ensureInitialCommit(projectId: string): Promise<void> {
+  const any = await prisma.sysmlCommit.findFirst({ where: { projectId }, select: { id: true } });
+  if (!any) await createCommit(projectId, { source: 'api', description: 'Initial snapshot' });
+}
+
+// ── Parse queue ─────────────────────────────────────────────────────────────
+
+const queue: string[] = [];
+const retries = new Map<string, number>();
+let draining = false;
+
+export function enqueueParse(commitId: string): void {
+  if (!queue.includes(commitId)) queue.push(commitId);
+  void drain();
+}
+
+async function drain(): Promise<void> {
+  if (draining) return;
+  draining = true;
+  try {
+    while (queue.length > 0) {
+      const id = queue.shift()!;
+      try {
+        await parseCommit(id);
+      } catch (err) {
+        console.error(`[sysml-api] parse of commit ${id} failed:`, err instanceof Error ? err.message : err);
+      }
+    }
+  } finally {
+    draining = false;
+  }
+}
+
+/** Re-queue commits left pending by a restart. Called once at startup. */
+export async function resumePendingCommits(): Promise<number> {
+  const pending = await prisma.sysmlCommit.findMany({
+    where: { parseStatus: 'pending' },
+    orderBy: { seq: 'asc' },
+    select: { id: true },
+  });
+  pending.forEach(c => enqueueParse(c.id));
+  return pending.length;
+}
+
+class PilotUnavailable extends Error {}
+
+function pilotUrl(): string {
+  return (process.env.SYSML_PILOT_URL ?? 'http://127.0.0.1:3004').replace(/\/+$/, '');
+}
+
+export async function callPilot(namespace: string, files: { name: string; content: string }[]): Promise<PilotResult> {
+  const headers: Record<string, string> = { 'content-type': 'application/json' };
+  const token = process.env.INTERNAL_API_TOKEN;
+  if (token) headers['x-internal-token'] = token;
+
+  let res: Response;
+  try {
+    res = await fetch(`${pilotUrl()}/parse`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({ namespace, files }),
+      signal: AbortSignal.timeout(SYSML_PILOT_TIMEOUT_MS),
+    });
+  } catch (err) {
+    const timedOut = err instanceof Error && (err.name === 'TimeoutError' || err.name === 'AbortError');
+    if (timedOut) throw new Error(`SysML pilot timed out after ${SYSML_PILOT_TIMEOUT_MS / 1000}s`);
+    throw new PilotUnavailable('SysML pilot unavailable');
+  }
+  if (res.status === 503) throw new PilotUnavailable('SysML pilot is loading');
+  if (!res.ok) throw new Error(`SysML pilot returned HTTP ${res.status}`);
+  try {
+    return await res.json() as PilotResult;
+  } catch {
+    throw new Error('SysML pilot returned an incomplete response');
+  }
+}
+
+function idsOf(value: unknown): string[] {
+  if (!Array.isArray(value)) return [];
+  return value
+    .map(v => (v && typeof v === 'object' ? (v as Record<string, unknown>)['@id'] : undefined))
+    .filter((v): v is string => typeof v === 'string');
+}
+
+async function parseCommit(commitId: string): Promise<void> {
+  const commit = await prisma.sysmlCommit.findUnique({ where: { id: commitId } });
+  if (!commit || commit.parseStatus !== 'pending') return;
+
+  const snapshot = commit.files as { fileId: string; name: string; sha256: string }[];
+  const blobs = await prisma.sysmlBlob.findMany({ where: { sha256: { in: snapshot.map(f => f.sha256) } } });
+  const contentBySha = new Map(blobs.map(b => [b.sha256, b.content]));
+  const files = snapshot.map(f => ({ name: f.name, content: contentBySha.get(f.sha256) ?? '' }));
+
+  let result: PilotResult;
+  try {
+    result = await callPilot(projectUuid(commit.projectId), files);
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err);
+    const attempt = (retries.get(commitId) ?? 0) + 1;
+    if (err instanceof PilotUnavailable && attempt <= SYSML_PILOT_MAX_RETRIES) {
+      retries.set(commitId, attempt);
+      setTimeout(() => enqueueParse(commitId), SYSML_PILOT_RETRY_MS).unref?.();
+      return;
+    }
+    retries.delete(commitId);
+    await prisma.sysmlCommit.update({
+      where: { id: commitId },
+      data: {
+        parseStatus: 'failed',
+        parseResult: { issues: [{ file: '', severity: 'error', line: 0, column: 0, message }], warnings: [], files: [] },
+        elementCount: 0,
+        parsedAt: new Date(),
+      },
+    });
+    return;
+  }
+  retries.delete(commitId);
+  await storeParseResult(commitId, result);
+}
+
+/** Persist the pilot's elements for a commit and finish its parse state. */
+export async function storeParseResult(commitId: string, result: PilotResult): Promise<void> {
+  const roots = new Set(result.roots ?? []);
+  const warnings = [...(result.warnings ?? [])];
+  const dataRows = new Map<string, unknown>();
+  const elementRows: {
+    commitId: string; elementId: string; type: string; isRoot: boolean;
+    sourceIds: string[]; targetIds: string[]; dataSha256: string;
+  }[] = [];
+  const seen = new Set<string>();
+
+  for (const el of result.elements ?? []) {
+    const id = el['@id'];
+    const type = el['@type'];
+    if (typeof id !== 'string' || typeof type !== 'string') continue;
+    if (seen.has(id)) {
+      // StableIds already disambiguates; this is a last line of defence.
+      warnings.push(`Duplicate @id ${id} (${type}) dropped`);
+      continue;
+    }
+    seen.add(id);
+    const json = JSON.stringify(el);
+    const hash = sha256(json);
+    dataRows.set(hash, el);
+    elementRows.push({
+      commitId, elementId: id, type, isRoot: roots.has(id),
+      sourceIds: idsOf(el.source), targetIds: idsOf(el.target), dataSha256: hash,
+    });
+  }
+
+  const CHUNK = 1000;
+  const dataList = [...dataRows.entries()].map(([sha, data]) => ({ sha256: sha, data: data as object }));
+  await prisma.$transaction(async (tx) => {
+    for (let i = 0; i < dataList.length; i += CHUNK) {
+      await tx.sysmlElementData.createMany({ data: dataList.slice(i, i + CHUNK), skipDuplicates: true });
+    }
+    for (let i = 0; i < elementRows.length; i += CHUNK) {
+      await tx.sysmlCommitElement.createMany({ data: elementRows.slice(i, i + CHUNK), skipDuplicates: true });
+    }
+    await tx.sysmlCommit.update({
+      where: { id: commitId },
+      data: {
+        parseStatus: result.status,
+        parseResult: { issues: result.issues ?? [], warnings, files: result.files ?? [] } as object,
+        pilotVersion: result.pilotVersion ?? null,
+        elementCount: elementRows.length,
+        parsedAt: new Date(),
+      },
+    });
+  }, { timeout: 120_000, maxWait: 10_000 });
+}
+
+/** Test hook: clear in-memory state. */
+export function _resetForTests(): void {
+  for (const { timer } of debounceTimers.values()) clearTimeout(timer);
+  debounceTimers.clear();
+  queue.length = 0;
+  retries.clear();
+  projectLocks.clear();
+  draining = false;
+}

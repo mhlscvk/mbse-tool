@@ -1,0 +1,50 @@
+# sysml-pilot
+
+A loopback-only Java service that the SysML v2 API (`/api/sysml/v2`, see `docs/sysml-v2-api.md`) uses to turn a project's `.sysml` files into Systems Modeling API elements.
+
+It wraps the **OMG SysML v2 Pilot Implementation**, using conda-forge `jupyter-sysml-kernel` **0.63.1**. The pilot is used unmodified (EPL-2.0) and is not committed to git.
+
+- **Parsing:** `SysMLInteractive` handles parsing and validation. All files are indexed before any file is validated, so imports between files resolve regardless of file order.
+- **JSON:** element JSON comes from the pilot's own `JsonElementProcessingFacade.createApiModelElement`, the serializer that `%publish` and `%export` use. Derived properties are included.
+- **Identifiers:** `StableIds` replaces the pilot's random element ids with `UUIDv5(projectUuid, "1|" + natural key)`, which is idScheme 1.
+
+## Endpoints (127.0.0.1:3004)
+
+| | |
+| --- | --- |
+| `GET /health` | `{status: loading\|ok\|error, pilotVersion, idScheme, heapUsedMb, heapMaxMb, requests}` |
+| `POST /parse` | `{namespace: <project uuid>, files: [{name, content}]}` returns `{pilotVersion, idScheme, status, files, issues, warnings, elements, roots}` (streamed) |
+
+- **Network:** the service binds `127.0.0.1` only and rejects requests that carry `X-Forwarded-For` or `X-Real-IP`.
+- **Token:** it requires `x-internal-token` when a token is configured: either the `INTERNAL_API_TOKEN` env variable or that line in `PILOT_ENV_FILE` (default `../api-server/.env`).
+- **Concurrency:** parse requests run one at a time, because the pilot is not thread-safe.
+
+## Build and run
+
+```bash
+bash scripts/fetch-pilot.sh   # downloads + sha256-checks the pinned pilot into lib/ (idempotent)
+bash scripts/build.sh         # needs a JDK 21; writes prebuilt/sysml-pilot.jar (committed)
+bash scripts/start.sh         # what PM2 runs: java -Xmx512m -cp prebuilt/…:lib/… PilotServer
+```
+
+Production only needs a Java 21 JRE (`openjdk-21-jre-headless`) and the committed `prebuilt/sysml-pilot.jar`. Rebuild and commit the jar whenever `src/` changes.
+
+## Resources
+
+These figures come from the Faz 0 measurement: PayandaCore, 3 files, run with `-Xmx512m`.
+
+| | |
+| --- | --- |
+| Library load | 5–8 s on every restart. `/health` reports `loading` meanwhile, and api-server retries. |
+| Parse | about 0.5–1.5 s per file |
+| Heap | about 135 MB live after loading; the heap is capped at 512 MB |
+| Resident memory (RSS) | about 400 MB peak. The PM2 process restarts at `max_memory_restart: 800M`. |
+
+## Upgrading the pilot
+
+Upgrading is separate work:
+1. Change `VERSION`/`URL`/`SHA256` in `scripts/fetch-pilot.sh` and `PILOT_VERSION` in `PilotServer.java`.
+2. Rebuild the wrapper.
+3. Rerun acceptance test 6 (identity stability).
+
+If the new pilot changes keys, raise `StableIds.SCHEME` instead of silently changing ids.

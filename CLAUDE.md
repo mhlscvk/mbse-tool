@@ -13,6 +13,7 @@ packages/
 ├── lsp-server/        # Language Server Protocol bridge (port 3001, WebSocket)
 ├── api-server/        # REST API, auth, AI chat, MCP server (port 3003)
 └── web-client/        # React frontend, Monaco editor, diagram viewer (port 5173)
+sysml-pilot/           # (packages/) Java: OMG SysML v2 Pilot wrapper for the SysML v2 API (port 3004, loopback)
 ```
 
 ## API Server Architecture (post-refactor)
@@ -177,6 +178,20 @@ MCP and AI chat tools are least-privilege (decision 2026-12-04, `claude_md_files
 - `validate_content.otherFiles` lists only diagnostics the change introduces in sibling files (diffed against a second, baseline run on the saved project), plus a `preexisting` count.
 - Parser name resolution: short names (`part def <'PWR-001'> Foo;`, `attribute <kg> kilogram`) are blanked out length-preserving by `stripShortNames()`, and references through them resolve. Quoted names used as types (`part p : 'My Part'`) resolve too. Block comments are blanked length-preserving (newlines kept); never shrink text before `lineCol()`, or every diagnostic after it shifts.
 - ISQ/SI/Quantities tables: `src/parser/stdlib-quantities.generated.ts` is generated from the official library by `scripts/generate-quantities-stdlib.ts`. ISQ = union of the 12 ISQ* sub-packages (each also importable on its own); SI = units (long + short names) + ISQ. Regenerate when the library version changes.
+
+## SysML v2 API (read-only)
+
+OMG Systems Modeling API and Services 1.0 at `/api/sysml/v2` (`routes/sysml-api.ts`, `services/sysml-api.ts`). User docs: `docs/sysml-v2-api.md`.
+- **Commits** (`services/sysml-commits.ts`): any file write freezes all files of the project into an immutable commit.
+  - `file-ops.ts` calls `projectChanged()` (`services/project-change.ts`); `index.ts` registers `recordProjectChange`.
+  - MCP / AI chat writes commit immediately and return `commitId` (MCP write tools show it). Web saves are debounced 2 s per project. Unchanged snapshots reuse the head.
+  - File contents (`sysml_blobs`) and element JSON (`sysml_element_data`) are content-addressed by sha256.
+- **Parsing:** an in-process queue posts snapshots to `packages/sysml-pilot` (Java, loopback :3004, `x-internal-token`).
+  - Pilot is down or loading → the commit stays `pending` and is retried. Pending commits resume at startup.
+  - Results go to `x-systemodel-parse` (`ok` / `partial` / `failed`; warnings keep `ok`). Files with errors are left out.
+- **Identity (idScheme 1):** `StableIds.java`. `@id = UUIDv5(projectUuid, "1|" + natural key)`; project @id = `UUIDv5(SYSTEMODEL_NS, "project:" + id)` (`lib/sysml-uuid.ts`). Collisions get a position suffix and a warning. `Project.sysmlIdScheme` is fixed once set.
+- **Access:** listing = owned + startup-member projects; single project = `assertProjectAccess`. Auth is a JWT or `mcp_` token (`lib/request-auth.ts`, shared with `/mcp`).
+- **Pilot:** jupyter-sysml-kernel 0.63.1, unmodified. `scripts/fetch-pilot.sh` downloads it (sha256-pinned) into `lib/` (gitignored). The wrapper jar `prebuilt/sysml-pilot.jar` is committed because prod has a JRE only; rebuild with `scripts/build.sh` after editing `src/`. PM2 app `sysml-pilot`: `-Xmx512m`, `max_memory_restart 800M`.
 
 ## Security Highlights
 

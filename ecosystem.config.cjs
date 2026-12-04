@@ -30,5 +30,19 @@ module.exports = {
         FF_STATE_MACHINE_NEW_RENDERER: 'true',
       },
     },
+    {
+      // SysML v2 API: OMG SysML v2 Pilot (unmodified, pinned 0.63.1) behind a
+      // loopback-only wrapper. Needs Java 21 and `bash scripts/fetch-pilot.sh`.
+      // Reads INTERNAL_API_TOKEN from ../api-server/.env.
+      name: 'sysml-pilot',
+      script: 'scripts/start.sh',
+      interpreter: 'bash',
+      cwd: './packages/sysml-pilot',
+      max_memory_restart: '800M',
+      env: {
+        PILOT_PORT: '3004',
+        PILOT_JAVA_OPTS: '-Xms128m -Xmx512m',
+      },
+    },
   ],
 };

@@ -1,0 +1,205 @@
+/*
+ * Systemodel sysml-pilot service: a loopback-only HTTP wrapper around the
+ * OMG SysML v2 Pilot Implementation (jupyter-sysml-kernel 0.63.1, used
+ * unmodified, EPL-2.0).
+ *
+ *   GET  /health  -> {status: loading|ok, pilotVersion, idScheme, heapUsedMb, requests}
+ *   POST /parse   -> body {namespace: uuid, files: [{name, content}]}
+ *                    response: see ModelExporter.run
+ *
+ * Security: binds 127.0.0.1 only, rejects proxied requests (X-Forwarded-For /
+ * X-Real-IP), and requires x-internal-token when a token is configured
+ * (INTERNAL_API_TOKEN env, else read from PILOT_ENV_FILE, default
+ * ../api-server/.env).
+ *
+ * Env: PILOT_PORT (3004), PILOT_LIBRARY (lib/sysml.library).
+ */
+package com.systemodel.pilot;
+
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.OutputStream;
+import java.io.OutputStreamWriter;
+import java.io.Writer;
+import java.net.InetAddress;
+import java.net.InetSocketAddress;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.security.MessageDigest;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.UUID;
+import java.util.concurrent.Executors;
+import java.util.concurrent.atomic.AtomicLong;
+
+import org.omg.sysml.interactive.SysMLInteractive;
+
+import com.google.gson.Gson;
+import com.google.gson.JsonArray;
+import com.google.gson.JsonElement;
+import com.google.gson.JsonObject;
+import com.google.gson.stream.JsonWriter;
+import com.sun.net.httpserver.HttpExchange;
+import com.sun.net.httpserver.HttpServer;
+
+public final class PilotServer {
+
+	/** Pinned pilot version (conda-forge jupyter-sysml-kernel). */
+	static final String PILOT_VERSION = "0.63.1";
+
+	static final int MAX_BODY_BYTES = 60 * 1024 * 1024;
+	static final int MAX_FILES = 200;
+
+	private static volatile SysMLInteractive pilot;
+	private static volatile String loadError;
+	private static final Object PARSE_LOCK = new Object();
+	private static final AtomicLong requests = new AtomicLong();
+	private static final Gson gson = new Gson();
+	private static String token;
+
+	public static void main(String[] args) throws IOException {
+		int port = Integer.parseInt(env("PILOT_PORT", "3004"));
+		String library = env("PILOT_LIBRARY", "lib/sysml.library");
+		token = loadToken();
+
+		HttpServer server = HttpServer.create(new InetSocketAddress(InetAddress.getLoopbackAddress(), port), 16);
+		server.setExecutor(Executors.newFixedThreadPool(4));
+		server.createContext("/health", PilotServer::health);
+		server.createContext("/parse", PilotServer::parse);
+		server.start();
+		System.out.println("[sysml-pilot] listening on 127.0.0.1:" + port + " (pilot " + PILOT_VERSION
+				+ ", token " + (token == null ? "not set" : "required") + ")");
+
+		// Library load takes several seconds; /health reports "loading" meanwhile.
+		long t0 = System.nanoTime();
+		try {
+			SysMLInteractive si = SysMLInteractive.getInstance();
+			si.loadLibrary(library);
+			pilot = si;
+			System.out.println("[sysml-pilot] library loaded in " + (System.nanoTime() - t0) / 1_000_000 + " ms");
+		} catch (Throwable t) {
+			loadError = t.toString();
+			System.err.println("[sysml-pilot] library load failed: " + t);
+		}
+	}
+
+	// ── Handlers ────────────────────────────────────────────────────────────
+
+	private static void health(HttpExchange ex) throws IOException {
+		try (ex) {
+			if (!"GET".equals(ex.getRequestMethod())) { send(ex, 405, error("Method not allowed")); return; }
+			JsonObject o = new JsonObject();
+			o.addProperty("status", loadError != null ? "error" : pilot == null ? "loading" : "ok");
+			o.addProperty("pilotVersion", PILOT_VERSION);
+			o.addProperty("idScheme", StableIds.SCHEME);
+			Runtime rt = Runtime.getRuntime();
+			o.addProperty("heapUsedMb", (rt.totalMemory() - rt.freeMemory()) / 1_048_576);
+			o.addProperty("heapMaxMb", rt.maxMemory() / 1_048_576);
+			o.addProperty("requests", requests.get());
+			if (loadError != null) o.addProperty("error", loadError);
+			send(ex, loadError != null ? 503 : 200, o);
+		}
+	}
+
+	private static void parse(HttpExchange ex) throws IOException {
+		try (ex) {
+			if (!"POST".equals(ex.getRequestMethod())) { send(ex, 405, error("Method not allowed")); return; }
+			if (ex.getRequestHeaders().containsKey("X-forwarded-for") || ex.getRequestHeaders().containsKey("X-real-ip")) {
+				send(ex, 403, error("Forbidden")); return;
+			}
+			if (token != null && !constantTimeEquals(token, ex.getRequestHeaders().getFirst("x-internal-token"))) {
+				send(ex, 401, error("Unauthorized")); return;
+			}
+			SysMLInteractive si = pilot;
+			if (si == null) { send(ex, 503, error(loadError != null ? "Pilot failed to load" : "Pilot is loading")); return; }
+
+			byte[] body = readLimited(ex.getRequestBody());
+			if (body == null) { send(ex, 413, error("Request too large")); return; }
+
+			UUID namespace;
+			List<ModelExporter.InputFile> files = new ArrayList<>();
+			try {
+				JsonObject req = gson.fromJson(new String(body, StandardCharsets.UTF_8), JsonObject.class);
+				namespace = UUID.fromString(req.get("namespace").getAsString());
+				JsonArray arr = req.getAsJsonArray("files");
+				if (arr == null || arr.size() > MAX_FILES) throw new IllegalArgumentException("files");
+				for (JsonElement el : arr) {
+					JsonObject f = el.getAsJsonObject();
+					files.add(new ModelExporter.InputFile(f.get("name").getAsString(), f.get("content").getAsString()));
+				}
+			} catch (RuntimeException bad) {
+				send(ex, 400, error("Expected {namespace: uuid, files: [{name, content}]} (at most " + MAX_FILES + " files)"));
+				return;
+			}
+
+			requests.incrementAndGet();
+			synchronized (PARSE_LOCK) { // the pilot is not thread-safe
+				ex.getResponseHeaders().set("content-type", "application/json; charset=utf-8");
+				ex.sendResponseHeaders(200, 0); // chunked: elements are streamed
+				try (Writer w = new OutputStreamWriter(ex.getResponseBody(), StandardCharsets.UTF_8);
+						JsonWriter jw = new JsonWriter(w)) {
+					new ModelExporter(si).run(namespace, files, jw, PILOT_VERSION);
+				} catch (Throwable t) {
+					// Headers are already sent: the truncated body is rejected by the client as invalid JSON.
+					System.err.println("[sysml-pilot] parse failed: " + t);
+				}
+			}
+		}
+	}
+
+	// ── Helpers ─────────────────────────────────────────────────────────────
+
+	private static void send(HttpExchange ex, int status, JsonObject body) throws IOException {
+		byte[] bytes = gson.toJson(body).getBytes(StandardCharsets.UTF_8);
+		ex.getResponseHeaders().set("content-type", "application/json; charset=utf-8");
+		ex.sendResponseHeaders(status, bytes.length);
+		try (OutputStream os = ex.getResponseBody()) {
+			os.write(bytes);
+		}
+	}
+
+	private static JsonObject error(String message) {
+		JsonObject o = new JsonObject();
+		o.addProperty("error", message);
+		return o;
+	}
+
+	private static byte[] readLimited(InputStream in) throws IOException {
+		byte[] data = in.readNBytes(MAX_BODY_BYTES + 1);
+		return data.length > MAX_BODY_BYTES ? null : data;
+	}
+
+	private static boolean constantTimeEquals(String expected, String given) {
+		if (given == null) return false;
+		return MessageDigest.isEqual(expected.getBytes(StandardCharsets.UTF_8), given.getBytes(StandardCharsets.UTF_8));
+	}
+
+	private static String env(String name, String fallback) {
+		String v = System.getenv(name);
+		return v == null || v.isBlank() ? fallback : v;
+	}
+
+	/** INTERNAL_API_TOKEN from the environment, else from the api-server .env file. */
+	private static String loadToken() {
+		String v = System.getenv("INTERNAL_API_TOKEN");
+		if (v != null && !v.isBlank()) return v.trim();
+		Path file = Path.of(env("PILOT_ENV_FILE", "../api-server/.env"));
+		try {
+			for (String line : Files.readAllLines(file)) {
+				String l = line.trim();
+				if (l.startsWith("INTERNAL_API_TOKEN=")) {
+					String t = l.substring("INTERNAL_API_TOKEN=".length()).trim();
+					if (t.length() >= 2 && (t.startsWith("\"") && t.endsWith("\"") || t.startsWith("'") && t.endsWith("'"))) {
+						t = t.substring(1, t.length() - 1);
+					}
+					return t.isEmpty() ? null : t;
+				}
+			}
+		} catch (IOException ignored) {
+			// no env file: token not required (development)
+		}
+		return null;
+	}
+
+}

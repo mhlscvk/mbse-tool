@@ -18,6 +18,9 @@ import startupRoutes from './routes/startups.js';
 import elementLockRoutes from './routes/element-locks.js';
 import notificationRoutes from './routes/notifications.js';
 import healthRoutes from './routes/health.js';
+import sysmlApiRoutes from './routes/sysml-api.js';
+import { setProjectChangeHandler } from './services/project-change.js';
+import { recordProjectChange, resumePendingCommits } from './services/sysml-commits.js';
 import { errorHandler } from './middleware/error.js';
 
 const PORT = parseInt(process.env.PORT ?? '3003', 10);
@@ -167,6 +170,8 @@ app.use('/api/startups', apiLimiter, startupRoutes);
 app.use('/api/projects/:projectId/element-locks', apiLimiter, elementLockRoutes);
 app.use('/api/notifications', apiLimiter, notificationRoutes);
 app.use('/api/users', apiLimiter, userRoutes);
+// Standard SysML v2 API (read-only): OMG Systems Modeling API and Services 1.0
+app.use('/api/sysml/v2', apiLimiter, sysmlApiRoutes);
 
 // MCP endpoint — Streamable HTTP transport for AI client integrations
 // MCP clients (Claude Desktop, Cursor, etc.) are desktop apps, not browsers.
@@ -188,6 +193,12 @@ app.use('/mcp', cors({
 
 app.use(errorHandler);
 
+// Every file write becomes a SysML v2 API commit (see services/sysml-commits.ts).
+setProjectChangeHandler(recordProjectChange);
+
 app.listen(PORT, () => {
   console.log(`[API] Server running on http://localhost:${PORT}`);
+  resumePendingCommits()
+    .then(n => { if (n > 0) console.log(`[sysml-api] resumed ${n} pending commit(s)`); })
+    .catch(err => console.error('[sysml-api] resume failed:', err instanceof Error ? err.message : err));
 });

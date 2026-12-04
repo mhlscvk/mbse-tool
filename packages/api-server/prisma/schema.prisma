@@ -99,6 +99,11 @@ model Project {
   createdAt     DateTime    @default(now())
   updatedAt     DateTime    @updatedAt
   files         SysMLFile[]
+  /// SysML v2 API: deterministic project @id (UUIDv5 of id), set on first commit/listing
+  sysmlUuid     String?       @unique
+  /// SysML v2 API identity rule version (idScheme); fixed once set
+  sysmlIdScheme Int?
+  sysmlCommits  SysmlCommit[]
 
   @@index([ownerId])
   @@index([parentId])
@@ -281,4 +286,69 @@ enum StartupRole {
 enum LockOperation {
   CHECK_OUT
   CHECK_IN
+}
+
+// ─── SysML v2 API (read-only publication layer) ──────────────────────────────
+// A commit freezes all files of a project when any of them is saved. Its
+// elements are produced asynchronously by the sysml-pilot service. Commits are
+// append-only: only the parse fields move from pending to a final state.
+
+model SysmlCommit {
+  id               String               @id // UUIDv4 (API @id)
+  seq              Int                  @unique @default(autoincrement())
+  project          Project              @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  projectId        String
+  previousCommitId String?
+  source           String // web | mcp | ai_chat | api
+  authorId         String?
+  description      String?
+  /// [{fileId, name, sha256}]; contents live in sysml_blobs
+  files            Json
+  snapshotHash     String
+  idScheme         Int
+  parseStatus      String               @default("pending") // pending | ok | partial | failed
+  /// {issues: [{file, severity, line, column, message}], warnings: [], files: [{name, status}]}
+  parseResult      Json?
+  pilotVersion     String?
+  elementCount     Int?
+  createdAt        DateTime             @default(now())
+  parsedAt         DateTime?
+  elements         SysmlCommitElement[]
+
+  @@index([projectId, seq])
+  @@index([parseStatus])
+  @@map("sysml_commits")
+}
+
+/// Content-addressed file contents of commit snapshots.
+model SysmlBlob {
+  sha256  String @id
+  content String @db.Text
+
+  @@map("sysml_blobs")
+}
+
+/// Content-addressed element JSON (unchanged elements are shared across commits).
+model SysmlElementData {
+  sha256 String @id
+  data   Json
+
+  @@map("sysml_element_data")
+}
+
+model SysmlCommitElement {
+  commit     SysmlCommit @relation(fields: [commitId], references: [id], onDelete: Cascade)
+  commitId   String
+  elementId  String
+  type       String
+  isRoot     Boolean     @default(false)
+  sourceIds  String[]
+  targetIds  String[]
+  dataSha256 String
+
+  @@id([commitId, elementId])
+  @@index([commitId, isRoot])
+  @@index([sourceIds], type: Gin)
+  @@index([targetIds], type: Gin)
+  @@map("sysml_commit_elements")
 }
