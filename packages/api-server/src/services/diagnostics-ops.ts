@@ -42,9 +42,18 @@ export interface DiagnosticsResult {
   truncated: boolean;
 }
 
+export interface OtherFileDiagnostics extends DiagnosticsResult {
+  /** Diagnostics this file already had in the saved project (not caused by the change). */
+  preexisting: number;
+}
+
 export interface ValidateResult extends DiagnosticsResult {
-  /** Other project files that have errors or warnings once the substitution is applied. */
-  otherFiles: DiagnosticsResult[];
+  /**
+   * Sibling files that get NEW errors/warnings because of the substitution,
+   * compared with the saved project. `diagnostics`/`summary` cover only the
+   * introduced ones.
+   */
+  otherFiles: OtherFileDiagnostics[];
 }
 
 interface WireFile { name: string; content: string }
@@ -213,14 +222,36 @@ export async function validateContent(
   const result = await requestDiagnostics(wire);
   const main = formatDiagnostics(result.get(targetKey) ?? [], target?.id ?? null, targetName);
 
-  const otherFiles: DiagnosticsResult[] = [];
-  for (const [key, raw] of result) {
-    if (key === targetKey) continue;
-    const meta = nameByKey.get(key);
-    if (!meta) continue;
-    const formatted = formatDiagnostics(raw, meta.id, meta.name, WRITE_DIAGNOSTICS_PREVIEW);
-    if (formatted.summary.errors + formatted.summary.warnings > 0) otherFiles.push(formatted);
+  // otherFiles = only diagnostics the substitution *introduces* in sibling
+  // files, compared with the project as saved. Siblings that already had
+  // problems before the change are diffed against that baseline.
+  const isProblem = (d: DiagramDiagnostic) => d.severity === 'error' || d.severity === 'warning';
+  const siblingsWithProblems = [...result.entries()]
+    .filter(([key, raw]) => key !== targetKey && nameByKey.has(key) && raw.some(isProblem));
+
+  const otherFiles: OtherFileDiagnostics[] = [];
+  if (siblingsWithProblems.length > 0) {
+    const storedKeys = siblingsWithProblems.map(([key]) => key).filter(key => !key.startsWith('__override_'));
+    const baseline = storedKeys.length > 0
+      ? await requestDiagnostics(stored.map(f => ({ name: f.id, content: f.content })), storedKeys)
+      : new Map<string, DiagramDiagnostic[]>();
+
+    for (const [key, raw] of siblingsWithProblems) {
+      const meta = nameByKey.get(key)!;
+      const before = new Set((baseline.get(key) ?? []).map(diagnosticKey));
+      const introduced = raw.filter(d => !before.has(diagnosticKey(d)));
+      if (!introduced.some(isProblem)) continue;
+      otherFiles.push({
+        ...formatDiagnostics(introduced, meta.id, meta.name, WRITE_DIAGNOSTICS_PREVIEW),
+        preexisting: raw.length - introduced.length,
+      });
+    }
   }
 
   return { ...main, otherFiles };
+}
+
+/** Identity of a diagnostic for baseline comparison. */
+function diagnosticKey(d: DiagramDiagnostic): string {
+  return `${d.severity}|${d.line}|${d.column}|${d.message}`;
 }

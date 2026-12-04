@@ -187,8 +187,9 @@ export function registerTools(server: McpServer, userId: string, userRole?: stri
     'validate_content',
     'Check SysML content without saving: the content replaces the file with this name in the project '
       + '(or is treated as a new file) and is resolved together with the project\'s other files. Nothing is written. '
-      + 'Returns the same shape as get_diagnostics, plus "otherFiles": sibling files that get errors/warnings '
-      + 'with this substitution (cross-file breakage). Optional "overrides" substitute more files in memory.',
+      + 'Returns the same shape as get_diagnostics, plus "otherFiles": sibling files that get NEW errors/warnings '
+      + 'because of this substitution, compared with the saved project (cross-file breakage); each entry lists only '
+      + 'the introduced diagnostics and a "preexisting" count. Optional "overrides" substitute more files in memory.',
     {
       projectId: z.string().describe('The project ID'),
       fileName: z.string().min(1).max(255).describe('File name, e.g. "Model.sysml"'),

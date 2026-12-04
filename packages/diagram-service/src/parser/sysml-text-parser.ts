@@ -1,4 +1,5 @@
 import type { SysMLModel, SysMLNode, SysMLConnection, SysMLNodeKind, DiagramDiagnostic } from '@systemodel/shared-types';
+import { ISQ_SUBPACKAGES, ISQ_OWN, SI_UNITS, QUANTITIES_DEFS } from './stdlib-quantities.generated.js';
 
 // ─── Helpers ───────────────────────────────────────────────────────────────
 
@@ -74,6 +75,37 @@ function stripComments(src: string): string {
   // Strip // line comments
   src = src.replace(/\/\/[^\n]*/g, '');
   return src;
+}
+
+// Keywords after which `<shortName>` may appear before the declared name.
+const SHORT_NAME_KEYWORDS = [
+  'def', 'package', 'part', 'attribute', 'port', 'item', 'action', 'state', 'requirement', 'constraint',
+  'connection', 'interface', 'allocation', 'flow', 'view', 'viewpoint', 'rendering', 'concern', 'metadata',
+  'occurrence', 'enum', 'calc', 'case', 'analysis', 'verification', 'use', 'individual', 'snapshot',
+  'timeslice', 'ref', 'alias', 'comment', 'doc', 'stakeholder', 'actor', 'subject', 'objective',
+  'transition', 'exhibit', 'perform', 'event', 'message', 'succession', 'binding', 'satisfy', 'verify',
+  'include', 'entry', 'exit', 'do', 'in', 'out', 'inout', 'end', 'frame', 'expose', 'library', 'standard',
+].join('|');
+const NAME_TOKEN = String.raw`'(?:[^'\\]|\\.)*'|[A-Za-z_]\w*`;
+const SHORT_NAME_RE = new RegExp(
+  String.raw`(\b(?:${SHORT_NAME_KEYWORDS})\s+)(<\s*(${NAME_TOKEN})\s*>)(\s*)(${NAME_TOKEN})`, 'g');
+
+function unquoteName(token: string): string {
+  return token.startsWith("'") && token.endsWith("'") ? token.slice(1, -1) : token;
+}
+
+/**
+ * Blank out `<shortName>` tokens (length-preserving) and map short → declared name.
+ * Exported for project-level symbol extraction.
+ */
+export function stripShortNames(src: string): { text: string; shortNames: Map<string, string> } {
+  const shortNames = new Map<string, string>();
+  const text = src.replace(SHORT_NAME_RE, (_all, lead: string, angle: string, shortTok: string, gap: string, nameTok: string) => {
+    const short = unquoteName(shortTok);
+    if (!shortNames.has(short)) shortNames.set(short, unquoteName(nameTok));
+    return lead + angle.replace(/[^\n]/g, ' ') + gap + nameTok;
+  });
+  return { text, shortNames };
 }
 
 function makeId(prefix: string, name: string): string {
@@ -265,6 +297,27 @@ const STDLIB_PACKAGES: Record<string, Record<string, StdlibEntry>> = {
   },
 };
 
+// Full ISQ / SI / Quantities name tables, generated from the official standard
+// library (scripts/generate-quantities-stdlib.ts). Merged on top of the
+// hand-written entries above, which stay for backward compatibility.
+// ISQ.sysml publicly re-exports every ISQ* sub-package; SI.sysml re-exports ISQ.
+(function mergeGeneratedQuantities(): void {
+  const addAll = (pkgName: string, names: readonly string[], entry: StdlibEntry): void => {
+    const pkg = STDLIB_PACKAGES[pkgName] ?? (STDLIB_PACKAGES[pkgName] = {});
+    for (const name of names) if (!Object.prototype.hasOwnProperty.call(pkg, name)) pkg[name] = entry;
+  };
+  const quantity: StdlibEntry = { kind: 'AttributeDefinition', specializes: 'Real' };
+  const unit: StdlibEntry = { kind: 'AttributeDefinition' };
+  for (const [sub, names] of Object.entries(ISQ_SUBPACKAGES)) {
+    addAll(sub, names, quantity);
+    addAll('ISQ', names, quantity);
+  }
+  addAll('ISQ', ISQ_OWN, quantity);
+  addAll('SI', SI_UNITS, unit);
+  addAll('SI', Object.keys(STDLIB_PACKAGES.ISQ), quantity);
+  addAll('Quantities', QUANTITIES_DEFS, quantity);
+})();
+
 // ─── Package pattern ────────────────────────────────────────────────────────
 
 const PACKAGE_PATTERN = /\bpackage\s+(\w+)\s*\{/g;
@@ -434,8 +487,13 @@ export function parseSysMLText(uri: string, source: string, options: ParseOption
       extractedComments.push({ body, index: bcMatch.index });
     }
   }
-  const stripped = preStripped.replace(/\/\*[\s\S]*?\*\//g, ' ');
-  const { text: clean, nameMap } = normalizeQuotedNames(stripped);
+  // Length-preserving (newlines kept) so diagnostic offsets map back to `source`.
+  const stripped = preStripped.replace(/\/\*[\s\S]*?\*\//g, (m) => m.replace(/[^\n]/g, ' '));
+  // Short names (`part def <'PWR-001'> Foo;`, `attribute <kg> kilogram`) are blanked
+  // out (length-preserving) so every declaration regex sees `part def Foo;`;
+  // references through the short name resolve via `shortNames`.
+  const { text: noShortNames, shortNames } = stripShortNames(stripped);
+  const { text: clean, nameMap } = normalizeQuotedNames(noShortNames);
 
   const nodes: SysMLNode[] = [];
   const connections: SysMLConnection[] = [];
@@ -531,12 +589,27 @@ export function parseSysMLText(uri: string, source: string, options: ParseOption
   // Track aliases so we can resolve them during type lookups (populated in step 0d)
   const aliasMap = new Map<string, string>(); // alias name → target name
 
+  /** Restore quoted-name placeholders in a (possibly qualified) name, for lookups and messages. */
+  function restoreQuoted(name: string): string {
+    return name.includes('::')
+      ? name.split('::').map(seg => dequote(seg, nameMap)).join('::')
+      : dequote(name, nameMap);
+  }
+
   /** Resolve a type name that may be qualified (e.g. `Pkg::SubPkg::Name` → look up `Name`).
    *  Also resolves aliases to their target types. */
-  function resolveType(name: string): SysMLNode | undefined {
+  function resolveType(rawName: string): SysMLNode | undefined {
+    // Quoted references arrive as placeholders: restore `'My Part'` → `My Part`.
+    const name = restoreQuoted(rawName);
     // Try exact match first
     const exact = nodeIndex.get(name);
     if (exact) return exact;
+    // Reference by short name: `part p : 'PWR-001';` → the element declared `<'PWR-001'> Foo`
+    const viaShort = shortNames.get(name);
+    if (viaShort) {
+      const target = nodeIndex.get(viaShort);
+      if (target) return target;
+    }
     // Check aliases
     const aliasTarget = aliasMap.get(name);
     if (aliasTarget) {
@@ -795,7 +868,7 @@ export function parseSysMLText(uri: string, source: string, options: ParseOption
         const suggestions = suggestSimilar(specSimple, knownNames);
         diagnostics.push({
           severity: 'warning',
-          message: `Unknown type: '${specializes}' is not defined`,
+          message: `Unknown type: '${restoreQuoted(specializes)}' is not defined`,
           line, column, endLine: line, endColumn: column + specializes.length,
           fixes: suggestions.map((s) => ({ title: `Change to '${s}'`, newText: s })),
         });
@@ -1776,7 +1849,7 @@ export function parseSysMLText(uri: string, source: string, options: ParseOption
       const suggestions = suggestSimilar(simpleName(typeName), knownNames);
       diagnostics.push({
         severity: 'warning',
-        message: `Unknown type: '${typeName}' is not defined`,
+        message: `Unknown type: '${restoreQuoted(typeName)}' is not defined`,
         line, column, endLine: line, endColumn: column + typeName.length,
         fixes: suggestions.map((s) => ({ title: `Change to '${s}'`, newText: s })),
       });

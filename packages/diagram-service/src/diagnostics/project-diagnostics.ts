@@ -8,7 +8,7 @@
  * editor shows for a file, plus cross-file name resolution.
  */
 import type { DiagramDiagnostic, SysMLNode } from '@systemodel/shared-types';
-import { parseSysMLText, type StdlibEntry } from '../parser/sysml-text-parser.js';
+import { parseSysMLText, stripShortNames, type StdlibEntry } from '../parser/sysml-text-parser.js';
 
 export interface ProjectFileInput {
   name: string;
@@ -64,6 +64,16 @@ export function extractPackageSymbols(content: string): ExternalPackages {
       if (topLevel.length === 1 || contains(pkg, def)) {
         if (!entries[def.name]) entries[def.name] = { kind: def.kind };
       }
+    }
+  }
+
+  // Short names (`part def <'PWR-001'> PowerReq;`) are exported alongside the
+  // declared name, so `part p : 'PWR-001';` resolves in importing files too.
+  const { shortNames } = stripShortNames(content);
+  for (const [short, declared] of shortNames) {
+    for (const pkgName of Object.keys(result)) {
+      const entries = result[pkgName];
+      if (entries[declared] && !entries[short]) entries[short] = entries[declared];
     }
   }
   return result;

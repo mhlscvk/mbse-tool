@@ -174,6 +174,9 @@ MCP and AI chat tools are least-privilege (decision 2026-12-04, `claude_md_files
 - api-server `services/diagnostics-ops.ts` → diagram-service `POST /internal/diagnostics`. That endpoint is loopback-only, rejects requests carrying `X-Forwarded-For`/`X-Real-IP`, and requires `x-internal-token` when `INTERNAL_API_TOKEN` is set. Env: `DIAGRAM_SERVICE_URL` (default `http://localhost:3002`).
 - Cross-file resolution: `parseSysMLText(uri, src, { externalPackages })`. Definitions in sibling files' top-level packages resolve like stdlib packages (stdlib wins on name collision). The editor's single-file WebSocket path does not pass this yet, so the editor still shows unresolved sibling imports.
 - Limits: 200 diagnostics per file (`truncated`), 15 s timeout, 200 files per project, 20 diagnostics appended to write responses. `Unknown type` is a **warning**, not an error. Metadata usages (`@X`, `#X`) are not checked.
+- `validate_content.otherFiles` lists only diagnostics the change introduces in sibling files (diffed against a second, baseline run on the saved project), plus a `preexisting` count.
+- Parser name resolution: short names (`part def <'PWR-001'> Foo;`, `attribute <kg> kilogram`) are blanked out length-preserving by `stripShortNames()`, and references through them resolve. Quoted names used as types (`part p : 'My Part'`) resolve too. Block comments are blanked length-preserving (newlines kept); never shrink text before `lineCol()`, or every diagnostic after it shifts.
+- ISQ/SI/Quantities tables: `src/parser/stdlib-quantities.generated.ts` is generated from the official library by `scripts/generate-quantities-stdlib.ts`. ISQ = union of the 12 ISQ* sub-packages (each also importable on its own); SI = units (long + short names) + ISQ. Regenerate when the library version changes.
 
 ## Security Highlights
 

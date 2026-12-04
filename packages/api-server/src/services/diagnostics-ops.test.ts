@@ -175,13 +175,51 @@ describe('validateContent', () => {
     expect(r.otherFiles).toEqual([]);
   });
 
-  it('reports cross-file breakage in otherFiles', async () => {
-    serviceReturns({ ornek: [unknownType(12, 'LifecycleState')] });
+  /**
+   * Content-aware service mock: Ornek always has one pre-existing warning;
+   * it gets an extra `Unknown type: 'LifecycleState'` only when core is RENAMED.
+   */
+  function serviceWithBaseline() {
+    const preexisting = { severity: 'warning', message: 'pre-existing', line: 5, column: 1 };
+    fetchMock.mockImplementation(async (_url: string, init: any) => {
+      const body = JSON.parse(init.body);
+      const core = body.files.find((f: any) => f.name === 'core')?.content;
+      const files = body.files
+        .filter((f: any) => !body.targets || body.targets.includes(f.name))
+        .map((f: any) => ({
+          name: f.name,
+          diagnostics: f.name === 'ornek'
+            ? [preexisting, ...(core === 'RENAMED' ? [unknownType(12, 'LifecycleState')] : [])]
+            : [],
+        }));
+      return new Response(JSON.stringify({ files }), { status: 200 });
+    });
+  }
+
+  it('reports only diagnostics the change introduces in otherFiles (baseline diff)', async () => {
+    serviceWithBaseline();
     const r = await validateContent({ projectId: 'p1', fileName: 'PayandaCore.sysml', content: 'RENAMED' }, 'u1');
     expect(r.summary).toEqual({ errors: 0, warnings: 0, infos: 0 });
     expect(r.otherFiles).toHaveLength(1);
-    expect(r.otherFiles[0]).toMatchObject({ fileId: 'ornek', fileName: 'PayandaCore_Ornek.sysml' });
-    expect(r.otherFiles[0].diagnostics[0].message).toContain('LifecycleState');
+    expect(r.otherFiles[0]).toMatchObject({ fileId: 'ornek', fileName: 'PayandaCore_Ornek.sysml', preexisting: 1 });
+    expect(r.otherFiles[0].diagnostics.map(d => d.message)).toEqual(["Unknown type: 'LifecycleState' is not defined"]);
+    expect(r.otherFiles[0].summary).toEqual({ errors: 0, warnings: 1, infos: 0 });
+    // second call = baseline over the saved project, restricted to the sibling
+    const baselineBody = JSON.parse(fetchMock.mock.calls[1][1].body);
+    expect(baselineBody.files).toEqual([{ name: 'core', content: 'CORE' }, { name: 'ornek', content: 'ORNEK' }]);
+    expect(baselineBody.targets).toEqual(['ornek']);
+  });
+
+  it('omits siblings whose problems all pre-exist', async () => {
+    serviceWithBaseline();
+    const r = await validateContent({ projectId: 'p1', fileName: 'PayandaCore.sysml', content: 'harmless edit' }, 'u1');
+    expect(r.otherFiles).toEqual([]);
+  });
+
+  it('skips the baseline request when no sibling has problems', async () => {
+    serviceReturns({});
+    await validateContent({ projectId: 'p1', fileName: 'PayandaCore.sysml', content: 'X' }, 'u1');
+    expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 
   it('applies overrides to sibling files', async () => {
