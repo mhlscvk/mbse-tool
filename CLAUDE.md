@@ -312,6 +312,24 @@ Nginx (80/443, SSL) → api-server (3003) + diagram-service (3002) + lsp-server 
 ```
 PM2 manages services. Always use `pm2 start ecosystem.config.cjs` (not `pm2 restart all`) to ensure correct `cwd` for dotenv.
 
+### CI/CD (GitHub Actions)
+- **Flow:** work on a branch → PR to `master` → CI green → merge → automatic deploy. `master` is protected: no direct or force push, PR required, the `test`, `build` and `pilot` checks must pass (admins included).
+- **`.github/workflows/ci.yml`:**
+  - `test`: tsc `--noEmit` for api, diagram, lsp and web, plus the tests of api, diagram and web.
+  - `build`: every package as production builds it.
+  - `pilot`: fetches the pinned pilot, compiles the wrapper, runs `smoke.mjs`.
+  - `deploy`: runs only on pushes to master, in the `production` environment.
+- **Deploy:** the job SSHes as a key restricted with `command="/usr/local/sbin/systemodel-deploy",restrict` (source: `scripts/ci/systemodel-deploy`; reinstall it by hand after editing). That wrapper validates `deploy|rollback <sha>` / `status`, takes a lock, checks the commit is on master, and runs `scripts/ci/server-deploy.sh` from origin/master.
+- **`server-deploy.sh`:**
+  - Rebuilds and reloads only what changed (install, prisma, packages, web build-and-swap that keeps old chunks for 14 days, pilot, landing, payanda-lab).
+  - Then health: `/ready` plus `scripts/health-check.sh`.
+  - On failure it moves back to the previous commit, rebuilds, rechecks, and the job ends red.
+  - Log: `/var/log/systemodel-deploy.log`.
+- **Manual rollback:** Actions → **Rollback** → a master commit sha.
+- **Migrations go forward only:** a rollback keeps the schema. Migrations must be additive, so the previous code still runs on the new schema.
+- **Secrets** (environment `production`, master only): `DEPLOY_SSH_KEY`, `DEPLOY_KNOWN_HOSTS`, `DEPLOY_HOST`. Server secrets stay in the packages' `.env` files.
+- **Retired:** `scripts/deploy.sh` (local commit+push+SSH) predates this; do not use it.
+
 ## New API Endpoints (from startup/lock feature)
 
 ### Startups

@@ -1,0 +1,43 @@
+name: Rollback
+
+# Manual: Actions → Rollback → Run workflow → commit (a master commit, full 40-char sha).
+# Production is rebuilt at that commit and health-checked. Database migrations
+# are NOT reverted (they must be additive; see CLAUDE.md → Deployment).
+# The next merge to master deploys master again.
+on:
+  workflow_dispatch:
+    inputs:
+      commit:
+        description: 'Master commit to run in production (full 40-char sha)'
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  rollback:
+    runs-on: ubuntu-latest
+    environment: production
+    concurrency:
+      group: production-deploy
+      cancel-in-progress: false
+    steps:
+      - name: Validate input
+        env:
+          COMMIT: ${{ inputs.commit }}
+        run: |
+          [[ "$COMMIT" =~ ^[0-9a-f]{40}$ ]] || { echo "commit must be a full 40-char lowercase sha"; exit 1; }
+
+      - name: Roll back to ${{ inputs.commit }}
+        env:
+          COMMIT: ${{ inputs.commit }}
+          DEPLOY_SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+          DEPLOY_KNOWN_HOSTS: ${{ secrets.DEPLOY_KNOWN_HOSTS }}
+          DEPLOY_HOST: ${{ secrets.DEPLOY_HOST }}
+        run: |
+          install -m 700 -d ~/.ssh
+          printf '%s\n' "$DEPLOY_SSH_KEY" > ~/.ssh/deploy_key && chmod 600 ~/.ssh/deploy_key
+          printf '%s\n' "$DEPLOY_KNOWN_HOSTS" > ~/.ssh/known_hosts
+          ssh -i ~/.ssh/deploy_key -o BatchMode=yes -o StrictHostKeyChecking=yes \
+            -o ServerAliveInterval=30 "root@$DEPLOY_HOST" "rollback $COMMIT"

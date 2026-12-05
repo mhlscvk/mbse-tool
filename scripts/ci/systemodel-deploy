@@ -1,0 +1,61 @@
+#!/bin/bash
+# Systemodel CD entry point. Installed on the server as /usr/local/sbin/systemodel-deploy
+# (root:root 0755). The CI deploy key in /root/.ssh/authorized_keys is restricted to it:
+#   command="/usr/local/sbin/systemodel-deploy",restrict ssh-ed25519 AAAA... systemodel-ci-deploy
+# so that key can run nothing else. The requested command comes from
+# $SSH_ORIGINAL_COMMAND and is validated strictly:
+#
+#   deploy <sha40>     deploy a master commit (the CI deploy job)
+#   rollback <sha40>   run an earlier master commit (the Rollback workflow)
+#   status             current commit and health
+#
+# The build/rollback logic is scripts/ci/server-deploy.sh, always taken from
+# origin/master (reviewed through PRs) and run from a temporary copy, because
+# the working tree changes under it. After editing THIS file, reinstall it:
+#   install -m 755 scripts/ci/systemodel-deploy /usr/local/sbin/systemodel-deploy
+set -euo pipefail
+umask 022
+REPO=/opt/systemodel
+LOG=/var/log/systemodel-deploy.log
+export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+export HOME=/root
+
+read -r -a ARGS <<< "${SSH_ORIGINAL_COMMAND:-}"
+[ "${#ARGS[@]}" -le 2 ] || { echo "too many arguments" >&2; exit 2; }
+CMD=${ARGS[0]:-}
+SHA=${ARGS[1]:-}
+
+case "$CMD" in
+  deploy|rollback)
+    [[ "$SHA" =~ ^[0-9a-f]{40}$ ]] || { echo "usage: $CMD <40-char sha>" >&2; exit 2; } ;;
+  status)
+    [ -z "$SHA" ] || { echo "usage: status" >&2; exit 2; } ;;
+  *)
+    echo "usage: deploy <sha> | rollback <sha> | status" >&2; exit 2 ;;
+esac
+
+# One deploy at a time (CI concurrency also serializes, this covers manual runs).
+exec 9>/var/lock/systemodel-deploy.lock
+flock -w 900 9 || { echo "another deploy is still running" >&2; exit 3; }
+
+cd "$REPO"
+if [ "$CMD" = status ]; then
+  git log -1 --format='commit %H%n%s (%cd)' --date=iso
+  bash scripts/health-check.sh || true
+  exit 0
+fi
+
+git fetch -q origin master
+git cat-file -e "$SHA^{commit}" 2>/dev/null || { echo "unknown commit $SHA" >&2; exit 2; }
+git merge-base --is-ancestor "$SHA" origin/master || { echo "$SHA is not on master" >&2; exit 2; }
+
+TMP=$(mktemp /tmp/systemodel-deploy.XXXXXX)
+trap 'rm -f "$TMP"' EXIT
+git show origin/master:scripts/ci/server-deploy.sh > "$TMP"
+
+{ echo "=== $(date -Is) $CMD $SHA"; } >> "$LOG"
+set +e
+bash "$TMP" "$CMD" "$SHA" 2>&1 | tee -a "$LOG"
+RC=${PIPESTATUS[0]}
+echo "=== $(date -Is) exit $RC" >> "$LOG"
+exit "$RC"

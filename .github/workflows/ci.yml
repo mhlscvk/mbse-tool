@@ -1,20 +1,26 @@
 name: CI
 
+# Runs on every PR to master and on every push to master. A push to master that
+# passes all checks is deployed to production by the `deploy` job (scripts/ci/).
 on:
   push:
     branches: [master]
   pull_request:
     branches: [master]
 
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   test:
     runs-on: ubuntu-latest
-
     steps:
       - uses: actions/checkout@v4
-
       - uses: pnpm/action-setup@v4
-
       - uses: actions/setup-node@v4
         with:
           node-version: 22
@@ -26,24 +32,31 @@ jobs:
       - name: Build shared-types
         run: pnpm --filter @systemodel/shared-types build
 
-      - name: Run api-server tests
+      - name: Generate Prisma client
+        run: pnpm --filter @systemodel/api-server exec prisma generate
+
+      - name: Typecheck
+        run: |
+          for p in api-server diagram-service lsp-server web-client; do
+            echo "::group::tsc $p"
+            (cd packages/$p && npx tsc --noEmit -p .)
+            echo "::endgroup::"
+          done
+
+      - name: Test api-server
         run: pnpm --filter @systemodel/api-server test
 
-      - name: Run diagram-service tests
+      - name: Test diagram-service
         run: pnpm --filter @systemodel/diagram-service test
 
-      - name: Run web-client tests
+      - name: Test web-client
         run: pnpm --filter @systemodel/web-client test
 
   build:
     runs-on: ubuntu-latest
-    needs: test
-
     steps:
       - uses: actions/checkout@v4
-
       - uses: pnpm/action-setup@v4
-
       - uses: actions/setup-node@v4
         with:
           node-version: 22
@@ -52,9 +65,73 @@ jobs:
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
 
-      - name: Build all packages
+      - name: Build all packages (as production does)
         run: |
           pnpm --filter @systemodel/shared-types build
-          cd packages/api-server && npx tsc || true; cd ../..
+          pnpm --filter @systemodel/api-server exec prisma generate
+          pnpm --filter @systemodel/api-server build
           pnpm --filter @systemodel/diagram-service build
+          pnpm --filter @systemodel/lsp-server build
           pnpm --filter @systemodel/web-client build
+          pnpm --filter @systemodel/landing build
+          pnpm --filter @systemodel/payanda-lab build
+
+      - name: Check deploy scripts
+        run: bash -n scripts/ci/server-deploy.sh scripts/ci/systemodel-deploy scripts/health-check.sh
+
+  pilot:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Cache pilot download
+        uses: actions/cache@v4
+        with:
+          path: packages/sysml-pilot/lib
+          key: sysml-pilot-${{ hashFiles('packages/sysml-pilot/scripts/fetch-pilot.sh') }}
+
+      - name: Fetch pinned pilot (sha256-checked)
+        run: bash packages/sysml-pilot/scripts/fetch-pilot.sh
+
+      - name: Compile wrapper
+        run: bash packages/sysml-pilot/scripts/build.sh
+
+      - name: Smoke test
+        env:
+          INTERNAL_API_TOKEN: ci-only-not-a-secret
+        run: |
+          cd packages/sysml-pilot
+          PILOT_PORT=3004 bash scripts/start.sh > pilot.log 2>&1 &
+          for i in $(seq 1 60); do
+            curl -fs http://127.0.0.1:3004/health | grep -q '"status":"ok"' && break
+            sleep 2
+          done
+          node scripts/smoke.mjs --token-file /dev/null || { cat pilot.log; exit 1; }
+
+  deploy:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/master'
+    needs: [test, build, pilot]
+    runs-on: ubuntu-latest
+    environment: production
+    concurrency:
+      group: production-deploy
+      cancel-in-progress: false
+    steps:
+      - name: Deploy ${{ github.sha }}
+        env:
+          DEPLOY_SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+          DEPLOY_KNOWN_HOSTS: ${{ secrets.DEPLOY_KNOWN_HOSTS }}
+          DEPLOY_HOST: ${{ secrets.DEPLOY_HOST }}
+        run: |
+          install -m 700 -d ~/.ssh
+          printf '%s\n' "$DEPLOY_SSH_KEY" > ~/.ssh/deploy_key && chmod 600 ~/.ssh/deploy_key
+          printf '%s\n' "$DEPLOY_KNOWN_HOSTS" > ~/.ssh/known_hosts
+          ssh -i ~/.ssh/deploy_key -o BatchMode=yes -o StrictHostKeyChecking=yes \
+            -o ServerAliveInterval=30 "root@$DEPLOY_HOST" "deploy ${{ github.sha }}"
