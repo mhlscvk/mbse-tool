@@ -365,7 +365,6 @@ PM2 manages services. Always use `pm2 start ecosystem.config.cjs` (not `pm2 rest
 - **Manual rollback:** Actions → **Rollback** → a master commit sha.
 - **Migrations go forward only:** a rollback keeps the schema. Migrations must be additive, so the previous code still runs on the new schema.
 - **Secrets** (environment `production`, master only): `DEPLOY_SSH_KEY`, `DEPLOY_KNOWN_HOSTS`, `DEPLOY_HOST`. Server secrets stay in the packages' `.env` files.
-- **Retired:** `scripts/deploy.sh` (local commit+push+SSH) predates this; do not use it.
 
 ## New API Endpoints (from startup/lock feature)
 
