@@ -185,7 +185,10 @@ export function registerTools(server: McpServer, userId: string, userRole?: stri
   // ─── get_diagnostics ────────────────────────────────────────────────────────
   server.tool(
     'get_diagnostics',
-    'Get the diagnostics (errors, warnings, infos) the Systemodel editor shows for a SysML file. '
+    'Get the diagnostics (errors, warnings, infos) for a SysML file from two engines: the parser of the Systemodel '
+      + 'editor (source "Systemodel") and the OMG SysML v2 Pilot Implementation, the reference implementation '
+      + '(source "SysML Pilot"; stricter, e.g. imports need explicit visibility). "summary" counts both; "pilot" '
+      + 'gives the counts of the pilot, or status "unavailable" with a reason (then only Systemodel diagnostics are listed). '
       + 'All files of the project are resolved together, so imports of packages declared in sibling files work. '
       + 'Positions are 1-based (same as apply_edit). At most 200 diagnostics; "truncated" is true beyond that.',
     { fileId: z.string().describe('The file ID') },
@@ -233,7 +236,7 @@ export function registerTools(server: McpServer, userId: string, userRole?: stri
     'validate_content',
     'Check SysML content without saving: the content replaces the file with this name in the project '
       + '(or is treated as a new file) and is resolved together with the project\'s other files. Nothing is written. '
-      + 'Returns the same shape as get_diagnostics, plus "otherFiles": sibling files that get NEW errors/warnings '
+      + 'Returns the same shape as get_diagnostics (Systemodel + SysML Pilot diagnostics), plus "otherFiles": sibling files that get NEW errors/warnings '
       + 'because of this substitution, compared with the saved project (cross-file breakage); each entry lists only '
       + 'the introduced diagnostics and a "preexisting" count. Optional "overrides" substitute more files in memory.',
     {

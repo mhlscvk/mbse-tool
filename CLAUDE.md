@@ -181,6 +181,11 @@ claude.ai / Claude Code connect to `/mcp` via OAuth 2.0 (docs: `docs/mcp-oauth.m
 
 ### MCP diagnostics
 - Same engine as the editor: diagram-service's parser (`parseSysMLText`). The `lsp-server` package is not used by the editor (dead code).
+- `get_diagnostics` and `validate_content` also report the OMG SysML v2 Pilot's issues (`source: "SysML Pilot"`) via `services/pilot-diagnostics.ts` → pilot `/parse` with `issuesOnly: true` (parse + validate, no element export).
+  - `summary` counts both engines; `pilot` = `{status: ok, pilotVersion, errors, warnings, infos}` or `{status: unavailable, message}`. The pilot is optional: down, loading or past its 20 s timeout → Systemodel diagnostics only.
+  - `validate_content.otherFiles` diffs the pilot's sibling issues against a pilot baseline too; without that baseline they are left out.
+  - Write-tool summaries stay Systemodel-only; the write's commit carries the pilot's verdict (`parseStatus`).
+  - The pilot is stricter than the editor, e.g. a plain `import X::*;` is an error there (needs `private`/`public import`).
 - api-server `services/diagnostics-ops.ts` → diagram-service `POST /internal/diagnostics`. That endpoint is loopback-only, rejects requests carrying `X-Forwarded-For`/`X-Real-IP`, and requires `x-internal-token` when `INTERNAL_API_TOKEN` is set. Env: `DIAGRAM_SERVICE_URL` (default `http://localhost:3002`).
 - Cross-file resolution: `parseSysMLText(uri, src, { externalPackages })`. Definitions in sibling files' top-level packages resolve like stdlib packages (stdlib wins on name collision). The editor's single-file WebSocket path does not pass this yet, so the editor still shows unresolved sibling imports.
 - Limits: 200 diagnostics per file (`truncated`), 15 s timeout, 200 files per project, 20 diagnostics appended to write responses. `Unknown type` is a **warning**, not an error. Metadata usages (`@X`, `#X`) are not checked.

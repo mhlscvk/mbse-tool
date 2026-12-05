@@ -4,8 +4,8 @@
  * unmodified, EPL-2.0).
  *
  *   GET  /health  -> {status: loading|ok, pilotVersion, idScheme, heapUsedMb, requests}
- *   POST /parse   -> body {namespace: uuid, files: [{name, content}]}
- *                    response: see ModelExporter.run
+ *   POST /parse   -> body {namespace: uuid, files: [{name, content}], issuesOnly?: boolean}
+ *                    response: see ModelExporter.run (issuesOnly: diagnostics only, no elements)
  *
  * Security: binds 127.0.0.1 only, rejects proxied requests (X-Forwarded-For /
  * X-Real-IP), and requires x-internal-token when a token is configured
@@ -120,10 +120,12 @@ public final class PilotServer {
 			if (body == null) { send(ex, 413, error("Request too large")); return; }
 
 			UUID namespace;
+			boolean issuesOnly;
 			List<ModelExporter.InputFile> files = new ArrayList<>();
 			try {
 				JsonObject req = gson.fromJson(new String(body, StandardCharsets.UTF_8), JsonObject.class);
 				namespace = UUID.fromString(req.get("namespace").getAsString());
+				issuesOnly = req.has("issuesOnly") && req.get("issuesOnly").getAsBoolean();
 				JsonArray arr = req.getAsJsonArray("files");
 				if (arr == null || arr.size() > MAX_FILES) throw new IllegalArgumentException("files");
 				for (JsonElement el : arr) {
@@ -141,7 +143,7 @@ public final class PilotServer {
 				ex.sendResponseHeaders(200, 0); // chunked: elements are streamed
 				try (Writer w = new OutputStreamWriter(ex.getResponseBody(), StandardCharsets.UTF_8);
 						JsonWriter jw = new JsonWriter(w)) {
-					new ModelExporter(si).run(namespace, files, jw, PILOT_VERSION);
+					new ModelExporter(si).run(namespace, files, jw, PILOT_VERSION, issuesOnly);
 				} catch (Throwable t) {
 					// Headers are already sent: the truncated body is rejected by the client as invalid JSON.
 					System.err.println("[sysml-pilot] parse failed: " + t);

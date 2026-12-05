@@ -10,8 +10,16 @@ vi.mock('../mcp/events.js', () => ({ mcpEvents: { emitFileChange: vi.fn() } }));
 
 vi.mock('../lib/auth-helpers.js', () => ({ assertProjectAccess: vi.fn() }));
 
+// The SysML Pilot is mocked separately (its transport has its own tests);
+// by default it is unavailable, so these tests see Systemodel diagnostics only.
+vi.mock('./pilot-diagnostics.js', () => ({
+  PILOT_SOURCE: 'SysML Pilot',
+  pilotIssues: vi.fn(),
+}));
+
 import { prisma } from '../db.js';
 import { assertProjectAccess } from '../lib/auth-helpers.js';
+import { pilotIssues } from './pilot-diagnostics.js';
 import {
   formatDiagnostics,
   getFileDiagnostics,
@@ -22,6 +30,17 @@ import {
 
 const mock = prisma as any;
 const mockAccess = assertProjectAccess as ReturnType<typeof vi.fn>;
+const mockPilot = pilotIssues as ReturnType<typeof vi.fn>;
+
+/** Pilot answers with `byKey[name]` for each file it receives. */
+function pilotReturns(byKey: Record<string, any[]>) {
+  mockPilot.mockImplementation(async (files: { name: string; content: string }[]) => ({
+    status: 'ok',
+    pilotVersion: '0.63.1',
+    byFile: new Map(files.map(f => [f.name, byKey[f.name] ?? []])),
+  }));
+}
+const pilotError = (line: number, message: string) => ({ severity: 'error', message, line, column: 3, endLine: line, endColumn: 9 });
 const fetchMock = vi.fn();
 
 /** Make diagram-service answer with `byKey[name]` for each file it receives. */
@@ -46,6 +65,7 @@ const unknownType = (line: number, name: string) => ({
 beforeEach(() => {
   vi.clearAllMocks();
   vi.stubGlobal('fetch', fetchMock);
+  mockPilot.mockResolvedValue({ status: 'unavailable', message: 'SysML pilot unavailable' });
   delete process.env.INTERNAL_API_TOKEN;
   delete process.env.DIAGRAM_SERVICE_URL;
 });
@@ -135,6 +155,29 @@ describe('getFileDiagnostics', () => {
     mockAccess.mockResolvedValue({ allowed: false });
     await expect(getFileDiagnostics('ornek', 'u1')).rejects.toThrow('not found');
     expect(fetchMock).not.toHaveBeenCalled();
+    expect(mockPilot).not.toHaveBeenCalled();
+  });
+
+  it('adds the SysML Pilot diagnostics with their own source; summary covers both', async () => {
+    serviceReturns({ ornek: [unknownType(3, 'PowerSupplyUnitt')] });
+    pilotReturns({ ornek: [pilotError(2, "mismatched input 'import' expecting '}'")], core: [pilotError(1, 'elsewhere')] });
+    const r = await getFileDiagnostics('ornek', 'u1');
+    expect(mockPilot).toHaveBeenCalledWith([{ name: 'core', content: files[0].content }, { name: 'ornek', content: files[1].content }]);
+    expect(r.summary).toEqual({ errors: 1, warnings: 1, infos: 0 });
+    expect(r.diagnostics[0]).toEqual({
+      severity: 'error', line: 2, column: 3, endLine: 2, endColumn: 9,
+      message: "mismatched input 'import' expecting '}'", source: 'SysML Pilot',
+    });
+    expect(r.diagnostics[1].source).toBe('Systemodel');
+    expect(r.pilot).toEqual({ status: 'ok', pilotVersion: '0.63.1', errors: 1, warnings: 0, infos: 0 });
+  });
+
+  it('still answers when the pilot is unavailable, and says so', async () => {
+    serviceReturns({ ornek: [unknownType(3, 'PowerSupplyUnitt')] });
+    const r = await getFileDiagnostics('ornek', 'u1');
+    expect(r.summary).toEqual({ errors: 0, warnings: 1, infos: 0 });
+    expect(r.diagnostics.every(d => d.source === 'Systemodel')).toBe(true);
+    expect(r.pilot).toEqual({ status: 'unavailable', message: 'SysML pilot unavailable' });
   });
 });
 
@@ -146,6 +189,14 @@ describe('writeDiagnosticsSummary', () => {
     expect(r.summary.warnings).toBe(25);
     expect(r.diagnostics).toHaveLength(20);
     expect(r.truncated).toBe(true);
+  });
+
+  it('does not ask the pilot (write responses stay fast)', async () => {
+    mock.sysMLFile.findMany.mockResolvedValue([{ id: 'f1', name: 'A.sysml', content: '' }]);
+    serviceReturns({});
+    const r = await writeDiagnosticsSummary('f1', 'A.sysml', 'p1') as any;
+    expect(mockPilot).not.toHaveBeenCalled();
+    expect(r.pilot).toBeUndefined();
   });
 
   it('never throws — reports the error instead (the write already succeeded)', async () => {
@@ -240,6 +291,50 @@ describe('validateContent', () => {
     expect(body.files[2]).toEqual({ name: '__validate_target__', content: 'X' });
     expect(r.fileId).toBeNull();
     expect(r.fileName).toBe('Draft.sysml');
+  });
+
+  it('adds the pilot diagnostics of the checked content', async () => {
+    serviceReturns({});
+    pilotReturns({ ornek: [pilotError(4, "Couldn't resolve reference to Type 'Wheel'.")] });
+    const r = await validateContent({ projectId: 'p1', fileName: 'PayandaCore_Ornek.sysml', content: 'NEW' }, 'u1');
+    expect(mockPilot.mock.calls[0][0]).toEqual([{ name: 'core', content: 'CORE' }, { name: 'ornek', content: 'NEW' }]);
+    expect(r.summary.errors).toBe(1);
+    expect(r.diagnostics[0]).toMatchObject({ source: 'SysML Pilot', line: 4 });
+    expect(r.pilot).toMatchObject({ status: 'ok', errors: 1 });
+  });
+
+  /** Pilot mock: ornek always has a pre-existing pilot error; a new one appears only when core is RENAMED. */
+  function pilotWithBaseline() {
+    mockPilot.mockImplementation(async (files: { name: string; content: string }[]) => {
+      const core = files.find(f => f.name === 'core')?.content;
+      return {
+        status: 'ok', pilotVersion: '0.63.1',
+        byFile: new Map(files.map(f => [f.name, f.name === 'ornek'
+          ? [pilotError(1, 'pre-existing pilot error'), ...(core === 'RENAMED' ? [pilotError(12, "Couldn't resolve reference to Type 'LifecycleState'.")] : [])]
+          : []])),
+      };
+    });
+  }
+
+  it('diffs the pilot sibling diagnostics against a pilot baseline too', async () => {
+    serviceReturns({});
+    pilotWithBaseline();
+    const r = await validateContent({ projectId: 'p1', fileName: 'PayandaCore.sysml', content: 'RENAMED' }, 'u1');
+    expect(mockPilot).toHaveBeenCalledTimes(2);
+    expect(mockPilot.mock.calls[1][0]).toEqual([{ name: 'core', content: 'CORE' }, { name: 'ornek', content: 'ORNEK' }]);
+    expect(r.otherFiles).toHaveLength(1);
+    expect(r.otherFiles[0].diagnostics.map(d => [d.source, d.message]))
+      .toEqual([['SysML Pilot', "Couldn't resolve reference to Type 'LifecycleState'."]]);
+    expect(r.otherFiles[0].preexisting).toBe(1);
+  });
+
+  it('leaves pilot sibling diagnostics out when the pilot baseline is unavailable', async () => {
+    serviceReturns({});
+    pilotWithBaseline();
+    mockPilot.mockImplementationOnce(mockPilot.getMockImplementation()!)
+      .mockResolvedValueOnce({ status: 'unavailable', message: 'SysML pilot timed out after 20s' });
+    const r = await validateContent({ projectId: 'p1', fileName: 'PayandaCore.sysml', content: 'RENAMED' }, 'u1');
+    expect(r.otherFiles).toEqual([]);
   });
 
   it('denies projects the user cannot read', async () => {

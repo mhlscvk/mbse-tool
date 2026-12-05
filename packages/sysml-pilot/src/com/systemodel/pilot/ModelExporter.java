@@ -79,8 +79,11 @@ final class ModelExporter {
 	/**
 	 * Parse, validate, assign ids, and write the result as one JSON object:
 	 * {pilotVersion, idScheme, status, files:[], issues:[], warnings:[], roots:[], elements:[]}.
+	 * With issuesOnly: parse and validate only, and write
+	 * {pilotVersion, idScheme, status, files:[], issues:[]} (no ids, no elements).
 	 */
-	void run(UUID projectNamespace, List<InputFile> files, JsonWriter out, String pilotVersion) throws IOException {
+	void run(UUID projectNamespace, List<InputFile> files, JsonWriter out, String pilotVersion, boolean issuesOnly)
+			throws IOException {
 		Map<Resource, InputFile> resources = new LinkedHashMap<>();
 		Map<InputFile, List<Map<String, Object>>> issuesByFile = new LinkedHashMap<>();
 		Map<InputFile, String> fileStatus = new LinkedHashMap<>();
@@ -115,17 +118,28 @@ final class ModelExporter {
 							default -> "info";
 						};
 						if ("error".equals(sev)) hasError = true;
-						issuesByFile.get(f).add(issue(sev,
+						Map<String, Object> issue = issue(sev,
 								i.getLineNumber() == null ? 0 : i.getLineNumber(),
 								i.getColumn() == null ? 0 : i.getColumn(),
-								i.getMessage()));
+								i.getMessage());
+						if (i.getLineNumberEnd() != null && i.getColumnEnd() != null) {
+							issue.put("endLine", i.getLineNumberEnd());
+							issue.put("endColumn", i.getColumnEnd());
+						}
+						issuesByFile.get(f).add(issue);
 					}
-					ElementUtil.transformAll(r, true);
+					if (!issuesOnly) ElementUtil.transformAll(r, true);
 				} catch (Exception ex) {
 					hasError = true;
 					issuesByFile.get(f).add(issue("error", 0, 0, "Validation failed: " + ex));
 				}
 				fileStatus.put(f, hasError ? "failed" : "ok");
+			}
+
+			if (issuesOnly) {
+				writeHeader(out, pilotVersion, files, fileStatus, issuesByFile);
+				out.endObject();
+				return;
 			}
 
 			// 3. Collect elements; warm up derived properties once so lazily
@@ -150,33 +164,7 @@ final class ModelExporter {
 			}
 
 			// 4. Write.
-			long okFiles = fileStatus.values().stream().filter("ok"::equals).count();
-			String status = okFiles == files.size() ? "ok" : okFiles == 0 ? "failed" : "partial";
-
-			out.beginObject();
-			out.name("pilotVersion").value(pilotVersion);
-			out.name("idScheme").value(StableIds.SCHEME);
-			out.name("status").value(status);
-
-			out.name("files").beginArray();
-			for (InputFile f : files) {
-				out.beginObject();
-				out.name("name").value(f.name());
-				out.name("status").value(fileStatus.getOrDefault(f, "failed"));
-				out.endObject();
-			}
-			out.endArray();
-
-			out.name("issues").beginArray();
-			for (Map.Entry<InputFile, List<Map<String, Object>>> en : issuesByFile.entrySet()) {
-				for (Map<String, Object> i : en.getValue()) {
-					Map<String, Object> withFile = new LinkedHashMap<>();
-					withFile.put("file", en.getKey().name());
-					withFile.putAll(i);
-					gson.toJson(withFile, Map.class, out);
-				}
-			}
-			out.endArray();
+			writeHeader(out, pilotVersion, files, fileStatus, issuesByFile);
 
 			out.name("warnings").beginArray();
 			for (String w : stable.warnings()) out.value(w);
@@ -216,6 +204,38 @@ final class ModelExporter {
 		} finally {
 			cleanup(resources.keySet());
 		}
+	}
+
+	/** Opens the result object and writes pilotVersion, idScheme, status, files and issues. */
+	private void writeHeader(JsonWriter out, String pilotVersion, List<InputFile> files,
+			Map<InputFile, String> fileStatus, Map<InputFile, List<Map<String, Object>>> issuesByFile) throws IOException {
+		long okFiles = fileStatus.values().stream().filter("ok"::equals).count();
+		String status = okFiles == files.size() ? "ok" : okFiles == 0 ? "failed" : "partial";
+
+		out.beginObject();
+		out.name("pilotVersion").value(pilotVersion);
+		out.name("idScheme").value(StableIds.SCHEME);
+		out.name("status").value(status);
+
+		out.name("files").beginArray();
+		for (InputFile f : files) {
+			out.beginObject();
+			out.name("name").value(f.name());
+			out.name("status").value(fileStatus.getOrDefault(f, "failed"));
+			out.endObject();
+		}
+		out.endArray();
+
+		out.name("issues").beginArray();
+		for (Map.Entry<InputFile, List<Map<String, Object>>> en : issuesByFile.entrySet()) {
+			for (Map<String, Object> i : en.getValue()) {
+				Map<String, Object> withFile = new LinkedHashMap<>();
+				withFile.put("file", en.getKey().name());
+				withFile.putAll(i);
+				gson.toJson(withFile, Map.class, out);
+			}
+		}
+		out.endArray();
 	}
 
 	private static List<Element> collect(Set<Resource> resources) {
