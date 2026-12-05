@@ -31,6 +31,23 @@ jobs:
       - name: Setup, typecheck and test (scripts/dev-setup.sh --check)
         run: bash scripts/dev-setup.sh --check
 
+  secrets:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Scan added lines of every new commit (scripts/secret-scan.mjs)
+        env:
+          BASE: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || github.event.before }}
+          HEAD_SHA: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.sha || github.sha }}
+        run: |
+          if [ -z "$BASE" ] || [ "$BASE" = "0000000000000000000000000000000000000000" ]; then
+            node scripts/secret-scan.mjs --range "$HEAD_SHA~1..$HEAD_SHA"
+          else
+            node scripts/secret-scan.mjs --range "$BASE..$HEAD_SHA"
+          fi
+
   build:
     runs-on: ubuntu-latest
     steps:
@@ -96,7 +113,7 @@ jobs:
 
   deploy:
     if: github.event_name == 'push' && github.ref == 'refs/heads/master'
-    needs: [test, build, pilot]
+    needs: [test, build, pilot, secrets]
     runs-on: ubuntu-latest
     environment: production
     concurrency:

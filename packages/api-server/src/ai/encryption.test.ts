@@ -14,7 +14,7 @@ describe('AI key encryption (AES-256-GCM)', () => {
   });
 
   it('encrypts and decrypts a key correctly', () => {
-    const originalKey = 'sk-ant-api03-abcdefghijklmnopqrstuvwxyz1234567890';
+    const originalKey = 'sk-ant-api03-abcdefghijklmnopqrstuvwxyz1234567890'; // secret-scan:allow (fake key fixture)
     const { encrypted, iv, authTag } = encryptApiKey(originalKey);
     const decrypted = decryptApiKey(encrypted, iv, authTag);
     expect(decrypted).toBe(originalKey);

@@ -1,5 +1,8 @@
 #!/bin/sh
 
+echo "Scanning staged changes for secrets..."
+node scripts/secret-scan.mjs --staged || exit 1
+
 echo "Running tests before commit..."
 
 # Run tests for all packages that have them
