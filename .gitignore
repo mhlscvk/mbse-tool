@@ -12,3 +12,6 @@ uploads/
 # Cloned external repos — set up via: git clone https://github.com/sensmetry/sysml-2ls packages/sysml-language-server
 packages/sysml-language-server/
 packages/diagram-service/scripts/sensorsystem-real.sysml
+
+# Claude Code per-user settings (may contain local tokens in permission rules)
+.claude/settings.local.json
