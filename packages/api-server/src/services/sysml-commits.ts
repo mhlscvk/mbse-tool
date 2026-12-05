@@ -27,7 +27,10 @@ import type { ChangeSource } from './project-change.js';
 
 export type CommitSource = 'web' | 'mcp' | 'ai_chat' | 'api';
 
-export interface PilotIssue { file: string; severity: 'error' | 'warning' | 'info'; line: number; column: number; message: string }
+export interface PilotIssue {
+  file: string; severity: 'error' | 'warning' | 'info'; line: number; column: number; message: string;
+  endLine?: number; endColumn?: number;
+}
 
 export interface PilotResult {
   pilotVersion: string;
@@ -223,7 +226,7 @@ export async function resumePendingCommits(): Promise<number> {
 
 class PilotUnavailable extends Error {}
 
-function pilotUrl(): string {
+export function pilotUrl(): string {
   return (process.env.SYSML_PILOT_URL ?? 'http://127.0.0.1:3004').replace(/\/+$/, '');
 }
 

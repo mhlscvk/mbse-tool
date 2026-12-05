@@ -3,6 +3,12 @@
  * by diagram-service's parser, with every file of the project resolved
  * together (cross-file `import Pkg::*`).
  *
+ * get_diagnostics and validate_content add the OMG SysML v2 Pilot's own
+ * errors/warnings (source "SysML Pilot", services/pilot-diagnostics.ts), so
+ * a file the editor accepts but the reference implementation rejects is
+ * visible. Write-tool summaries stay Systemodel-only (fast); the write's
+ * commit reports the pilot's verdict as parseStatus.
+ *
  * diagram-service exposes `POST /internal/diagnostics` (loopback only, plus
  * INTERNAL_API_TOKEN when configured). Files are sent keyed by their DB id so
  * duplicate names in a project can't collide.
@@ -18,8 +24,12 @@ import {
 } from '../config/constants.js';
 import { NotFound, BadRequest, ServiceUnavailable } from '../lib/errors.js';
 import { readFileWithAccessCheck, sanitizeFileName, assertContentSize } from './file-ops.js';
+import { pilotIssues, PILOT_SOURCE, type PilotCheck } from './pilot-diagnostics.js';
 
 export const DIAGNOSTICS_SOURCE = 'Systemodel';
+
+/** A raw diagnostic, tagged with the engine that produced it (default Systemodel). */
+type SourcedDiagnostic = DiagramDiagnostic & { source?: string };
 
 export interface DiagnosticItem {
   severity: 'error' | 'warning' | 'info';
@@ -34,12 +44,20 @@ export interface DiagnosticItem {
 
 export interface DiagnosticsSummary { errors: number; warnings: number; infos: number }
 
+/** Whether the SysML Pilot's diagnostics are included, and its counts for the file. */
+export type PilotStatus =
+  | ({ status: 'ok'; pilotVersion: string } & DiagnosticsSummary)
+  | { status: 'unavailable'; message: string };
+
 export interface DiagnosticsResult {
   fileId: string | null;
   fileName: string;
+  /** All sources together. */
   summary: DiagnosticsSummary;
   diagnostics: DiagnosticItem[];
   truncated: boolean;
+  /** Present when the SysML Pilot was asked (get_diagnostics, validate_content). */
+  pilot?: PilotStatus;
 }
 
 export interface OtherFileDiagnostics extends DiagnosticsResult {
@@ -95,7 +113,7 @@ export async function requestDiagnostics(files: WireFile[], targets?: string[]):
 // ── Formatting ───────────────────────────────────────────────────────────────
 
 export function formatDiagnostics(
-  raw: DiagramDiagnostic[],
+  raw: SourcedDiagnostic[],
   fileId: string | null,
   fileName: string,
   limit: number = MAX_DIAGNOSTICS,
@@ -118,11 +136,32 @@ export function formatDiagnostics(
     endLine: d.endLine ?? d.line,
     endColumn: d.endColumn ?? d.column + 1,
     message: d.message,
-    source: DIAGNOSTICS_SOURCE,
+    source: d.source ?? DIAGNOSTICS_SOURCE,
     ...(d.fixes?.length ? { fixes: d.fixes.map(f => ({ title: f.title, newText: f.newText })) } : {}),
   }));
 
   return { fileId, fileName, summary, diagnostics, truncated: raw.length > limit };
+}
+
+function countOf(raw: DiagramDiagnostic[]): DiagnosticsSummary {
+  const s: DiagnosticsSummary = { errors: 0, warnings: 0, infos: 0 };
+  for (const d of raw) {
+    if (d.severity === 'error') s.errors++;
+    else if (d.severity === 'warning') s.warnings++;
+    else s.infos++;
+  }
+  return s;
+}
+
+/** The pilot's diagnostics for one key, tagged with their source. */
+function pilotFor(check: PilotCheck | null, key: string): SourcedDiagnostic[] {
+  if (check?.status !== 'ok') return [];
+  return (check.byFile.get(key) ?? []).map(d => ({ ...d, source: PILOT_SOURCE }));
+}
+
+function pilotStatus(check: PilotCheck, key: string): PilotStatus {
+  if (check.status !== 'ok') return { status: 'unavailable', message: check.message };
+  return { status: 'ok', pilotVersion: check.pilotVersion, ...countOf(check.byFile.get(key) ?? []) };
 }
 
 // ── Project loading ──────────────────────────────────────────────────────────
@@ -141,22 +180,32 @@ async function loadProjectFiles(projectId: string) {
 /** Diagnostics for a stored file (read access, same rule as read_file). */
 export async function getFileDiagnostics(fileId: string, userId: string, userRole?: string): Promise<DiagnosticsResult> {
   const file = await readFileWithAccessCheck(fileId, userId, userRole);
-  return diagnoseStoredFile(file.id, file.name, file.projectId);
+  return diagnoseStoredFile(file.id, file.name, file.projectId, undefined, { pilot: true });
 }
 
 /**
  * Diagnostics for a stored file without an access check — for callers that
  * already checked access (the write tools, after a successful write).
  */
-export async function diagnoseStoredFile(fileId: string, fileName: string, projectId: string, limit?: number): Promise<DiagnosticsResult> {
+export async function diagnoseStoredFile(
+  fileId: string, fileName: string, projectId: string, limit?: number, opts: { pilot?: boolean } = {},
+): Promise<DiagnosticsResult> {
   const files = await loadProjectFiles(projectId);
   if (!files.some(f => f.id === fileId)) {
     const self = await prisma.sysMLFile.findUnique({ where: { id: fileId }, select: { id: true, name: true, content: true } });
     if (!self) throw NotFound('File');
     files.push(self);
   }
-  const result = await requestDiagnostics(files.map(f => ({ name: f.id, content: f.content })), [fileId]);
-  return formatDiagnostics(result.get(fileId) ?? [], fileId, fileName, limit);
+  const wire = files.map(f => ({ name: f.id, content: f.content }));
+  const [result, pilot] = await Promise.all([
+    requestDiagnostics(wire, [fileId]),
+    opts.pilot ? pilotIssues(wire) : Promise.resolve(null),
+  ]);
+  const raw: SourcedDiagnostic[] = [...(result.get(fileId) ?? []), ...pilotFor(pilot, fileId)];
+  return {
+    ...formatDiagnostics(raw, fileId, fileName, limit),
+    ...(pilot ? { pilot: pilotStatus(pilot, fileId) } : {}),
+  };
 }
 
 /** Short diagnostics block for write-tool responses; never throws. */
@@ -219,24 +268,36 @@ export async function validateContent(
   }
   wire.push({ name: targetKey, content: input.content });
 
-  const result = await requestDiagnostics(wire);
-  const main = formatDiagnostics(result.get(targetKey) ?? [], target?.id ?? null, targetName);
+  const [systemodel, pilot] = await Promise.all([requestDiagnostics(wire), pilotIssues(wire)]);
+  const result = mergeSources(systemodel, pilot);
+  const main = {
+    ...formatDiagnostics(result.get(targetKey) ?? [], target?.id ?? null, targetName),
+    pilot: pilotStatus(pilot, targetKey),
+  };
 
   // otherFiles = only diagnostics the substitution *introduces* in sibling
   // files, compared with the project as saved. Siblings that already had
   // problems before the change are diffed against that baseline.
-  const isProblem = (d: DiagramDiagnostic) => d.severity === 'error' || d.severity === 'warning';
+  const isProblem = (d: SourcedDiagnostic) => d.severity === 'error' || d.severity === 'warning';
   const siblingsWithProblems = [...result.entries()]
     .filter(([key, raw]) => key !== targetKey && nameByKey.has(key) && raw.some(isProblem));
 
   const otherFiles: OtherFileDiagnostics[] = [];
   if (siblingsWithProblems.length > 0) {
     const storedKeys = siblingsWithProblems.map(([key]) => key).filter(key => !key.startsWith('__override_'));
-    const baseline = storedKeys.length > 0
-      ? await requestDiagnostics(stored.map(f => ({ name: f.id, content: f.content })), storedKeys)
-      : new Map<string, DiagramDiagnostic[]>();
+    const storedWire = stored.map(f => ({ name: f.id, content: f.content }));
+    const pilotSiblings = siblingsWithProblems.some(([, raw]) => raw.some(d => d.source === PILOT_SOURCE && isProblem(d)));
+    const [baseSystemodel, basePilot] = storedKeys.length > 0
+      ? await Promise.all([
+        requestDiagnostics(storedWire, storedKeys),
+        pilotSiblings ? pilotIssues(storedWire) : Promise.resolve(null),
+      ])
+      : [new Map<string, DiagramDiagnostic[]>(), null];
+    const baseline = mergeSources(baseSystemodel, basePilot);
 
-    for (const [key, raw] of siblingsWithProblems) {
+    for (const [key, all] of siblingsWithProblems) {
+      // Without a pilot baseline the pilot's sibling diagnostics can't be diffed: leave them out.
+      const raw = basePilot?.status === 'ok' ? all : all.filter(d => d.source !== PILOT_SOURCE);
       const meta = nameByKey.get(key)!;
       const before = new Set((baseline.get(key) ?? []).map(diagnosticKey));
       const introduced = raw.filter(d => !before.has(diagnosticKey(d)));
@@ -251,7 +312,17 @@ export async function validateContent(
   return { ...main, otherFiles };
 }
 
+/** Systemodel's diagnostics plus the pilot's (tagged), per key. */
+function mergeSources(systemodel: Map<string, DiagramDiagnostic[]>, pilot: PilotCheck | null): Map<string, SourcedDiagnostic[]> {
+  const out = new Map<string, SourcedDiagnostic[]>();
+  for (const [key, raw] of systemodel) out.set(key, [...raw]);
+  if (pilot?.status === 'ok') {
+    for (const key of pilot.byFile.keys()) out.set(key, [...(out.get(key) ?? []), ...pilotFor(pilot, key)]);
+  }
+  return out;
+}
+
 /** Identity of a diagnostic for baseline comparison. */
-function diagnosticKey(d: DiagramDiagnostic): string {
-  return `${d.severity}|${d.line}|${d.column}|${d.message}`;
+function diagnosticKey(d: SourcedDiagnostic): string {
+  return `${d.source ?? DIAGNOSTICS_SOURCE}|${d.severity}|${d.line}|${d.column}|${d.message}`;
 }

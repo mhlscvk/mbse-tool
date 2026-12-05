@@ -10,6 +10,7 @@ export const MAX_LINE_PREVIEW_LENGTH = 200;
 export const MAX_DIAGNOSTICS = 200;                       // per file; beyond → truncated: true
 export const WRITE_DIAGNOSTICS_PREVIEW = 20;              // appended to update_file / apply_edit / create_file
 export const DIAGNOSTICS_TIMEOUT_MS = 15_000;
+export const PILOT_DIAGNOSTICS_TIMEOUT_MS = 20_000;   // sysml-pilot issues for get_diagnostics / validate_content (waits behind a running commit parse)
 export const MAX_DIAGNOSTICS_PROJECT_FILES = 200;         // files resolved together per request
 export const MAX_VALIDATE_OVERRIDES = 20;                 // extra in-memory file substitutions per validate_content
 
