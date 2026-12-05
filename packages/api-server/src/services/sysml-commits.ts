@@ -79,7 +79,7 @@ export async function createCommit(
   return withProjectLock(projectId, async () => {
     const project = await prisma.project.findUnique({
       where: { id: projectId },
-      select: { id: true, sysmlUuid: true, sysmlIdScheme: true },
+      select: { id: true, sysmlUuid: true, sysmlIdScheme: true, updatedAt: true },
     });
     if (!project) throw new Error('Project not found');
 
@@ -109,7 +109,8 @@ export async function createCommit(
     if (!project.sysmlUuid || project.sysmlIdScheme == null) {
       await prisma.project.update({
         where: { id: projectId },
-        data: { sysmlUuid: project.sysmlUuid ?? projectUuid(projectId), sysmlIdScheme: idScheme },
+        // System fields only: keep updatedAt (user edits are tracked on the files).
+        data: { sysmlUuid: project.sysmlUuid ?? projectUuid(projectId), sysmlIdScheme: idScheme, updatedAt: project.updatedAt },
       });
     }
 

@@ -43,11 +43,13 @@ function pilotResult(over: Partial<PilotResult> = {}): PilotResult {
 }
 
 let fetchMock: ReturnType<typeof vi.fn>;
+/** The project's last user edit; system writes must keep it. */
+const EDITED = new Date('2026-05-22T18:42:49.310Z');
 
 beforeEach(() => {
   vi.clearAllMocks();
   _resetForTests();
-  p.project.findUnique.mockResolvedValue({ id: 'proj1', sysmlUuid: null, sysmlIdScheme: null });
+  p.project.findUnique.mockResolvedValue({ id: 'proj1', sysmlUuid: null, sysmlIdScheme: null, updatedAt: EDITED });
   p.sysMLFile.findMany.mockResolvedValue(FILES);
   p.sysmlCommit.findFirst.mockResolvedValue(null);
   p.sysmlCommit.create.mockImplementation(async ({ data }: any) => ({ id: data.id }));
@@ -80,8 +82,20 @@ describe('createCommit', () => {
   it('stores the project API id and idScheme 1 on the first commit', async () => {
     await createCommit('proj1', { source: 'web' });
     expect(p.project.update).toHaveBeenCalledWith({
-      where: { id: 'proj1' }, data: { sysmlUuid: projectUuid('proj1'), sysmlIdScheme: 1 },
+      where: { id: 'proj1' }, data: { sysmlUuid: projectUuid('proj1'), sysmlIdScheme: 1, updatedAt: EDITED },
     });
+  });
+
+  it('a commit of a project whose files did not change leaves updatedAt alone', async () => {
+    // First commit: the identity backfill passes the old updatedAt explicitly (no @updatedAt bump).
+    await createCommit('proj1', { source: 'web' });
+    for (const [args] of p.project.update.mock.calls) expect(args.data.updatedAt).toBe(EDITED);
+    // Later commits of an unchanged project do not write the project at all.
+    p.project.update.mockClear();
+    p.project.findUnique.mockResolvedValue({ id: 'proj1', sysmlUuid: projectUuid('proj1'), sysmlIdScheme: 1, updatedAt: EDITED });
+    p.sysmlCommit.findFirst.mockResolvedValue({ id: 'head', snapshotHash: 'other' });
+    await createCommit('proj1', { source: 'mcp' });
+    expect(p.project.update).not.toHaveBeenCalled();
   });
 
   it('keeps an existing idScheme (rule changes never rewrite a project)', async () => {
@@ -134,6 +148,11 @@ describe('storeParseResult', () => {
       where: { id: 'c1' },
       data: expect.objectContaining({ parseStatus: 'ok', pilotVersion: '0.63.1', elementCount: 3 }),
     }));
+  });
+
+  it('storing a parse result (index rebuild) never writes the project', async () => {
+    await storeParseResult('c1', pilotResult());
+    expect(p.project.update).not.toHaveBeenCalled();
   });
 
   it('keeps pilot warnings with status ok', async () => {

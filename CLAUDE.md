@@ -30,6 +30,7 @@ Systemodel is a web-based SysML v2 modeling platform. It parses SysML v2 text, g
 - Fill in the PR template: summary, tests, deploy impact, rollback.
 - Stage explicit paths. Never `git commit -a` or `git add -A` at the root: local files such as `.claude/settings.local.json` can contain tokens. Check `git show --stat` before pushing.
 - Database migrations must be additive: a rollback does not revert the schema.
+- `updatedAt` means a user change. Writes of system fields (backfills, sysml ids, background jobs) pass the old `updatedAt` explicitly, or Prisma's `@updatedAt` makes the project look edited.
 - After changing `packages/sysml-pilot/src`, rebuild `prebuilt/sysml-pilot.jar` (`scripts/build.sh`) and commit it; production has a JRE only.
 
 **Secrets:**
@@ -147,6 +148,7 @@ PostgreSQL via Prisma ORM. Schema at `packages/api-server/prisma/schema.prisma`.
 - `20260320120000_add_reset_token_and_indexes` — Password reset tokens
 - `20260321120000_add_startups_element_locks_project_types` — **Startups, element locks, project types, display IDs, notifications, audit log**
 - `20261205120000_add_mcp_oauth` — OAuth clients, authorization requests, tokens (remote MCP connector)
+- `20261206120000_restore_project_updated_at` — data only: restores `updatedAt` of projects bumped by the sysmlUuid backfill on 2026-12-05 08:14:59
 
 Run `prisma migrate deploy` when deploying.
 
