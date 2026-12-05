@@ -37,12 +37,12 @@ async function waitReady() {
   throw new Error('pilot not ready');
 }
 
-async function parse(fs) {
+async function parse(fs, extra = {}) {
   const t = Date.now();
   const res = await fetch(`${url}/parse`, {
     method: 'POST',
     headers: { 'content-type': 'application/json', ...(token ? { 'x-internal-token': token } : {}) },
-    body: JSON.stringify({ namespace: NS, files: fs }),
+    body: JSON.stringify({ namespace: NS, files: fs, ...extra }),
   });
   if (!res.ok) throw new Error(`HTTP ${res.status}: ${await res.text()}`);
   const r = await res.json();
@@ -101,6 +101,26 @@ check(r5.status === 'partial', `broken file -> partial (got ${r5.status})`);
 check(r5.issues.some(i => i.file === 'Broken.sysml' && i.severity === 'error'), 'broken file error reported');
 const after = await waitReady();
 check(after.status === 'ok', 'service still healthy');
+
+// issuesOnly: diagnostics without elements.
+const r6 = await parse([{ name: 'Broken.sysml', content: 'package Broken { part def X { }' }], { issuesOnly: true });
+check(Array.isArray(r6.issues) && r6.issues.length > 0 && r6.elements === undefined, 'issuesOnly returns issues, no elements');
+check(r6.issues.every(i => Number.isInteger(i.endLine) && Number.isInteger(i.endColumn)), 'issues carry endLine/endColumn');
+
+// Regression: a broken file that names a library package (error recovery
+// exported "ScalarValues") used to drop the library from the index for
+// every later request until a restart.
+const libUser = {
+  name: 'LibUser.sysml',
+  content: ['package LibUser {', '  private import ScalarValues::*;', '  attribute x : Real;', '}', ''].join('\n'),
+};
+await parse([{
+  name: 'Poison.sysml',
+  content: ['package R {', '  import ScalarValues::*;', '  part def Car { attribute m : Real }', '}', ''].join('\n'),
+}]);
+await parse([{ name: 'Poison.sysml', content: ['package R {', '  import ISQ::*;', '}', ''].join('\n') }], { issuesOnly: true });
+const r7 = await parse([libUser]);
+check(r7.status === 'ok', `library still resolves after broken library imports (got ${r7.status}: ${r7.issues.map(i => i.message).join('; ')})`);
 
 console.log(failed ? `\n${failed} check(s) FAILED` : '\nALL SMOKE CHECKS PASSED');
 process.exit(failed ? 1 : 0);

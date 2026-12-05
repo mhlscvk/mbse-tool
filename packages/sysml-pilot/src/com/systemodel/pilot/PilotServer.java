@@ -53,6 +53,8 @@ public final class PilotServer {
 
 	private static volatile SysMLInteractive pilot;
 	private static volatile String loadError;
+	/** Set when the library canary fails after a request; the process then exits for PM2 to restart it. */
+	private static volatile boolean libraryLost;
 	private static final Object PARSE_LOCK = new Object();
 	private static final AtomicLong requests = new AtomicLong();
 	private static final Gson gson = new Gson();
@@ -92,7 +94,7 @@ public final class PilotServer {
 		try (ex) {
 			if (!"GET".equals(ex.getRequestMethod())) { send(ex, 405, error("Method not allowed")); return; }
 			JsonObject o = new JsonObject();
-			o.addProperty("status", loadError != null ? "error" : pilot == null ? "loading" : "ok");
+			o.addProperty("status", loadError != null || libraryLost ? "error" : pilot == null ? "loading" : "ok");
 			o.addProperty("pilotVersion", PILOT_VERSION);
 			o.addProperty("idScheme", StableIds.SCHEME);
 			Runtime rt = Runtime.getRuntime();
@@ -100,7 +102,8 @@ public final class PilotServer {
 			o.addProperty("heapMaxMb", rt.maxMemory() / 1_048_576);
 			o.addProperty("requests", requests.get());
 			if (loadError != null) o.addProperty("error", loadError);
-			send(ex, loadError != null ? 503 : 200, o);
+			if (libraryLost) o.addProperty("error", "standard library lost from the index; restarting");
+			send(ex, loadError != null || libraryLost ? 503 : 200, o);
 		}
 	}
 
@@ -114,6 +117,7 @@ public final class PilotServer {
 				send(ex, 401, error("Unauthorized")); return;
 			}
 			SysMLInteractive si = pilot;
+			if (libraryLost) { send(ex, 503, error("Pilot is restarting")); return; }
 			if (si == null) { send(ex, 503, error(loadError != null ? "Pilot failed to load" : "Pilot is loading")); return; }
 
 			byte[] body = readLimited(ex.getRequestBody());
@@ -147,6 +151,17 @@ public final class PilotServer {
 				} catch (Throwable t) {
 					// Headers are already sent: the truncated body is rejected by the client as invalid JSON.
 					System.err.println("[sysml-pilot] parse failed: " + t);
+				}
+				if (!ModelExporter.libraryIntact(si)) {
+					// Never answer later requests from a damaged index: exit, PM2 restarts us.
+					libraryLost = true;
+					System.err.println("[sysml-pilot] standard library missing from the index after a request; exiting for restart");
+					Thread t = new Thread(() -> {
+						try { Thread.sleep(200); } catch (InterruptedException ignored) { }
+						System.exit(70);
+					});
+					t.setDaemon(true);
+					t.start();
 				}
 			}
 		}
