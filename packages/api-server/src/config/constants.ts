@@ -87,6 +87,9 @@ export const MCP_SYSML_API_DEFAULT_PAGE_SIZE = 25;
 export const MCP_SYSML_API_MAX_CHARS = 1_000_000;
 /** Identity rule version written to projects and commits (see packages/sysml-pilot StableIds). */
 export const SYSML_ID_SCHEME = 1;
+/** Standard library lookups (GET elements/{id} for library ids): pilot timeout and cache size. */
+export const SYSML_LIBRARY_LOOKUP_TIMEOUT_MS = 20_000;
+export const SYSML_LIBRARY_CACHE_MAX = 10_000;
 
 // ── OAuth 2.0 for remote MCP clients (claude.ai custom connector) ───────────
 /** Access tokens live 1 hour; Claude refreshes ~5 minutes before expiry. */

@@ -17,7 +17,7 @@ Authentication: `Authorization: Bearer <token>`, using either a session JWT or a
 | `GET /projects/{projectId}/commits` | Newest first. |
 | `GET /projects/{projectId}/commits/{commitId}` | Includes `x-systemodel-parse` (see below). |
 | `GET /projects/{projectId}/commits/{commitId}/elements` | Paged. |
-| `GET /projects/{projectId}/commits/{commitId}/elements/{elementId}` | |
+| `GET /projects/{projectId}/commits/{commitId}/elements/{elementId}` | Also answers standard library ids the model references (see [Standard library elements](#standard-library-elements)). |
 | `GET /projects/{projectId}/commits/{commitId}/roots` | Top-level packages of every file. |
 | `GET /projects/{projectId}/commits/{commitId}/elements/{relatedElementId}/relationships?direction=in\|out\|both` | `out`: the element is a source; `in`: the element is a target. |
 
@@ -83,7 +83,7 @@ The pilot gives model elements random ids on every parse. Systemodel replaces th
 | Other relationships (typing, specialization, import, …) | owner + metaclass + source/target references |
 | Anything else unnamed | owner + metaclass + position among unnamed siblings of the same metaclass (last resort) |
 
-Standard library elements keep the pilot's own name-based ids. Those ids are the same in every tool that uses the OMG libraries.
+Standard library elements keep the pilot's own name-based ids (see below).
 
 **What changes an `@id`:**
 - renaming the element or one of its owners;
@@ -98,3 +98,28 @@ Edits elsewhere, comments, formatting and changes in other files do not change i
 **Versioning:** the rule version (`idScheme`) is stored on the project and on every commit. If the rule changes, old commits keep their ids and the new scheme number marks where the rule changed.
 
 **Advice for integrators:** keep your own business keys primary, such as requirement short names and part numbers, and store `@id` as the SysML reference.
+
+## Standard library elements
+
+Commits contain only the project's own elements. References into the standard library, such as the unit in `attribute massBudget : MassValue = 0.9 [kg];` or the type `MassValue`, carry the library element's own `@id`.
+
+`GET …/commits/{commitId}/elements/{elementId}` answers such an id with a summary from the library the pilot has loaded:
+
+```json
+{
+  "@id": "bb1d79c2-1306-5b35-a807-93e46fc3431c", "@type": "AttributeUsage",
+  "elementId": "bb1d79c2-1306-5b35-a807-93e46fc3431c",
+  "declaredName": "kilogram", "declaredShortName": "kg", "name": "kilogram", "shortName": "kg",
+  "qualifiedName": "SI::kilogram", "isLibraryElement": true
+}
+```
+
+- **How to recognize it:** `isLibraryElement: true`. The summary has only these fields; library elements have no relationships endpoint and are not listed under `elements` or `roots`.
+- **Lookup order:** an id of the commit is always answered from the commit. Only ids the commit does not contain are looked up in the library. Ids that are in neither return `404`.
+- **Pilot unavailable:** if the pilot is down or loading, the lookup returns `503`; retry later.
+- **Unnamed library elements** (relationships, implicit features) are resolved too. Their names and `qualifiedName` are `null`.
+
+**Identity across library versions:**
+- The ids are derived by the pilot from the library elements themselves (name-based UUIDv5), not from the project. They are the same in every pilot process and on every server that loads the same library version, and they do not depend on the project or commit.
+- The library is the one bundled with the pilot (`pilotVersion`, currently 0.63.1, recorded on every commit). A library element keeps its id in a new library version as long as it keeps its name and place in the library.
+- If a new library version renames, moves or removes an element, references to it in older commits keep the old id. Since the lookup uses the library loaded now, such an id then returns `404`. The commit's `pilotVersion` tells which library it was parsed with.

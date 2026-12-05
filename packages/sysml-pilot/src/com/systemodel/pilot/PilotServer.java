@@ -6,6 +6,9 @@
  *   GET  /health  -> {status: loading|ok, pilotVersion, idScheme, heapUsedMb, requests}
  *   POST /parse   -> body {namespace: uuid, files: [{name, content}], issuesOnly?: boolean}
  *                    response: see ModelExporter.run (issuesOnly: diagnostics only, no elements)
+ *   POST /library/elements -> body {ids: [uuid, ...]} (at most MAX_LIBRARY_IDS)
+ *                    response {pilotVersion, elements: [LibraryIndex.summary], missing: [id]}:
+ *                    standard library elements referenced from commits (see LibraryIndex)
  *
  * Security: binds 127.0.0.1 only, rejects proxied requests (X-Forwarded-For /
  * X-Real-IP), and requires x-internal-token when a token is configured
@@ -50,14 +53,18 @@ public final class PilotServer {
 
 	static final int MAX_BODY_BYTES = 60 * 1024 * 1024;
 	static final int MAX_FILES = 200;
+	static final int MAX_LIBRARY_IDS = 1000;
 
 	private static volatile SysMLInteractive pilot;
 	private static volatile String loadError;
 	/** Set when the library canary fails after a request; the process then exits for PM2 to restart it. */
 	private static volatile boolean libraryLost;
+	/** Library elements by id; built from the resources present right after the library load. */
+	private static volatile LibraryIndex libraryIndex;
 	private static final Object PARSE_LOCK = new Object();
 	private static final AtomicLong requests = new AtomicLong();
 	private static final Gson gson = new Gson();
+	private static final Gson gsonNulls = new com.google.gson.GsonBuilder().serializeNulls().create();
 	private static String token;
 
 	public static void main(String[] args) throws IOException {
@@ -69,6 +76,7 @@ public final class PilotServer {
 		server.setExecutor(Executors.newFixedThreadPool(4));
 		server.createContext("/health", PilotServer::health);
 		server.createContext("/parse", PilotServer::parse);
+		server.createContext("/library/elements", PilotServer::libraryElements);
 		server.start();
 		System.out.println("[sysml-pilot] listening on 127.0.0.1:" + port + " (pilot " + PILOT_VERSION
 				+ ", token " + (token == null ? "not set" : "required") + ")");
@@ -80,8 +88,21 @@ public final class PilotServer {
 			// Absolute path: a relative one becomes a relative EMF URI whose %20-encoded
 			// spaces ("Kernel Libraries") are not decoded when the file is opened.
 			si.loadLibrary(new java.io.File(library).getAbsolutePath() + java.io.File.separator);
+			LibraryIndex index = new LibraryIndex(new ArrayList<>(si.getResourceSet().getResources()));
+			libraryIndex = index;
 			pilot = si;
 			System.out.println("[sysml-pilot] library loaded in " + (System.nanoTime() - t0) / 1_000_000 + " ms");
+			// Warm the library index (~15 s) in the background, so the first lookup does not wait.
+			Thread warm = new Thread(() -> {
+				long t1 = System.nanoTime();
+				synchronized (PARSE_LOCK) {
+					int n = index.size();
+					System.out.println("[sysml-pilot] library index: " + n + " elements in "
+							+ (System.nanoTime() - t1) / 1_000_000 + " ms");
+				}
+			}, "library-index");
+			warm.setDaemon(true);
+			warm.start();
 		} catch (Throwable t) {
 			loadError = t.toString();
 			System.err.println("[sysml-pilot] library load failed: " + t);
@@ -163,6 +184,53 @@ public final class PilotServer {
 					t.setDaemon(true);
 					t.start();
 				}
+			}
+		}
+	}
+
+	private static void libraryElements(HttpExchange ex) throws IOException {
+		try (ex) {
+			if (!"POST".equals(ex.getRequestMethod())) { send(ex, 405, error("Method not allowed")); return; }
+			if (ex.getRequestHeaders().containsKey("X-forwarded-for") || ex.getRequestHeaders().containsKey("X-real-ip")) {
+				send(ex, 403, error("Forbidden")); return;
+			}
+			if (token != null && !constantTimeEquals(token, ex.getRequestHeaders().getFirst("x-internal-token"))) {
+				send(ex, 401, error("Unauthorized")); return;
+			}
+			LibraryIndex index = libraryIndex;
+			if (libraryLost) { send(ex, 503, error("Pilot is restarting")); return; }
+			if (pilot == null || index == null) { send(ex, 503, error(loadError != null ? "Pilot failed to load" : "Pilot is loading")); return; }
+
+			byte[] body = readLimited(ex.getRequestBody());
+			List<String> ids = new ArrayList<>();
+			try {
+				if (body == null) throw new IllegalArgumentException("too large");
+				JsonArray arr = gson.fromJson(new String(body, StandardCharsets.UTF_8), JsonObject.class).getAsJsonArray("ids");
+				if (arr == null || arr.size() > MAX_LIBRARY_IDS) throw new IllegalArgumentException("ids");
+				for (JsonElement el : arr) ids.add(el.getAsString());
+			} catch (RuntimeException bad) {
+				send(ex, 400, error("Expected {ids: [uuid, ...]} (at most " + MAX_LIBRARY_IDS + " ids)"));
+				return;
+			}
+
+			JsonArray elements = new JsonArray();
+			JsonArray missing = new JsonArray();
+			synchronized (PARSE_LOCK) { // the pilot is not thread-safe
+				for (String id : ids) {
+					org.omg.sysml.lang.sysml.Element e = index.find(id);
+					if (e == null) missing.add(id);
+					else elements.add(gsonNulls.toJsonTree(LibraryIndex.summary(e)));
+				}
+			}
+			JsonObject o = new JsonObject();
+			o.addProperty("pilotVersion", PILOT_VERSION);
+			o.add("elements", elements);
+			o.add("missing", missing);
+			byte[] bytes = gsonNulls.toJson(o).getBytes(StandardCharsets.UTF_8);
+			ex.getResponseHeaders().set("content-type", "application/json; charset=utf-8");
+			ex.sendResponseHeaders(200, bytes.length);
+			try (OutputStream os = ex.getResponseBody()) {
+				os.write(bytes);
 			}
 		}
 	}

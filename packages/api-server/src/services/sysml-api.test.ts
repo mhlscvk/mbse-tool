@@ -11,14 +11,20 @@ vi.mock('../db.js', () => ({
 }));
 vi.mock('../lib/auth-helpers.js', () => ({ assertProjectAccess: vi.fn() }));
 vi.mock('./sysml-commits.js', () => ({ ensureInitialCommit: vi.fn() }));
+vi.mock('./sysml-library.js', () => ({
+  getLibraryElement: vi.fn(),
+  LibraryUnavailable: class LibraryUnavailable extends Error {},
+}));
 
 import { prisma } from '../db.js';
 import { assertProjectAccess } from '../lib/auth-helpers.js';
 import * as api from './sysml-api.js';
+import { getLibraryElement, LibraryUnavailable } from './sysml-library.js';
 import { projectUuid, mainBranchUuid } from '../lib/sysml-uuid.js';
 
 const p = prisma as any;
 const access = assertProjectAccess as unknown as ReturnType<typeof vi.fn>;
+const library = getLibraryElement as unknown as ReturnType<typeof vi.fn>;
 
 const PROJECT = {
   id: 'cmprojpayandacore000001', name: 'PayandaCore', description: null,
@@ -33,6 +39,7 @@ beforeEach(() => {
   access.mockResolvedValue({ allowed: true, isSystem: false, isAdmin: false });
   p.project.findUnique.mockResolvedValue(PROJECT);
   p.startupMember.findMany.mockResolvedValue([]);
+  library.mockResolvedValue(null);
 });
 
 describe('pagination', () => {
@@ -148,6 +155,38 @@ describe('elements', () => {
     p.sysmlCommitElement.findUnique.mockResolvedValue(null);
     await expect(api.getElement(PID, COMMIT_ID, '99999999-2222-4333-8444-555555555555', 'u1'))
       .rejects.toMatchObject({ status: 404 });
+  });
+
+  it('an id not in the commit resolves to its standard library element (kg in `0.9 [kg]`)', async () => {
+    const KG = 'bb1d79c2-1306-5b35-a807-93e46fc3431c';
+    const summary = {
+      '@id': KG, '@type': 'AttributeUsage', elementId: KG, declaredName: 'kilogram', declaredShortName: 'kg',
+      name: 'kilogram', shortName: 'kg', qualifiedName: 'SI::kilogram', isLibraryElement: true,
+    };
+    p.sysmlCommitElement.findUnique.mockResolvedValue(null);
+    library.mockResolvedValue(summary);
+    await expect(api.getElement(PID, COMMIT_ID, KG.toUpperCase(), 'u1')).resolves.toEqual(summary);
+    expect(library).toHaveBeenCalledWith(KG.toUpperCase());
+  });
+
+  it('elements of the commit never go to the library', async () => {
+    p.sysmlCommitElement.findUnique.mockResolvedValue({ dataSha256: 'h1' });
+    p.sysmlElementData.findMany.mockResolvedValue([{ sha256: 'h1', data: { '@id': 'x', '@type': 'PartUsage' } }]);
+    await api.getElement(PID, COMMIT_ID, '99999999-2222-4333-8444-555555555555', 'u1');
+    expect(library).not.toHaveBeenCalled();
+  });
+
+  it('library lookup unavailable is 503, not 404', async () => {
+    p.sysmlCommitElement.findUnique.mockResolvedValue(null);
+    library.mockRejectedValue(new LibraryUnavailable('down'));
+    await expect(api.getElement(PID, COMMIT_ID, '99999999-2222-4333-8444-555555555555', 'u1'))
+      .rejects.toMatchObject({ status: 503 });
+  });
+
+  it('library lookup needs project access first', async () => {
+    access.mockRejectedValue(Object.assign(new Error('Forbidden'), { statusCode: 403 }));
+    await expect(api.getElement(PID, COMMIT_ID, 'bb1d79c2-1306-5b35-a807-93e46fc3431c', 'u1')).rejects.toThrow();
+    expect(library).not.toHaveBeenCalled();
   });
 
   it('commit of another project is 404', async () => {
