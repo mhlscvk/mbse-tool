@@ -41,14 +41,15 @@ The Systemodel MCP server has a `sysml_api_get` tool that answers the same GET p
   - Web editor saves within 2 seconds of each other are combined into one commit.
   - A save that leaves every file unchanged creates no commit. Writes return the current head instead.
 - **Parsing:** elements are produced in the background by the OMG SysML v2 Pilot Implementation (`jupyter-sysml-kernel` 0.63.1, unmodified). While a commit is being parsed, `x-systemodel-parse.status` is `pending`. The element endpoints wait up to 20 s for a pending commit before answering `503`.
-- **Pilot unavailable:** if the pilot cannot be reached for about 5 minutes (30 retries, 10 s apart), the commit becomes `failed`. `x-systemodel-parse.errors` then says `SysML pilot unavailable after 30 retries`. Once the pilot reports healthy again, such commits go back to `pending` and are parsed. Commits that failed for any other reason stay `failed`.
+- **Pilot unavailable:** if the pilot cannot be reached for about 5 minutes (30 retries, 10 s apart), the commit becomes `failed`. `x-systemodel-parse.issues` then holds one error with source `Systemodel`: `SysML pilot unavailable after 30 retries`. Once the pilot reports healthy again, such commits go back to `pending` and are parsed. Commits that failed for any other reason stay `failed`.
 - **Immutability:** commits are never changed or deleted. Only the parse fields change: from `pending` to a final state, and from `failed` (pilot unavailable) back to `pending`. Deleting a project deletes its commits.
 
 ```json
 "x-systemodel-parse": {
   "status": "ok | partial | failed | pending",
-  "errors":   [ { "file", "severity": "error", "line", "column", "message" } ],
-  "issues":   [ /* all pilot errors, warnings and infos */ ],
+  "issues":   [ { "file", "severity": "error | warning | info", "line", "column", "message",
+                  "source": "SysML Pilot | Systemodel" } ],
+  "errors":   2,  /* count of issues with severity "error" */
   "warnings": [ /* identity warnings, e.g. duplicate keys */ ],
   "files":    [ { "name", "status": "ok | failed" } ],
   "idScheme": 1, "pilotVersion": "0.63.1", "elementCount": 946,
@@ -61,6 +62,7 @@ The Systemodel MCP server has a `sysml_api_get` tool that answers the same GET p
   - `partial`: some files have errors.
   - `failed`: no file could be used.
 - **Failed files:** elements of files with errors are left out of the commit.
+- **Issues:** each issue appears once, in `issues`, with `severity` and `source`. `errors` is the number of error issues (until 2026-12-06 it was a second list repeating them).
 - **File-level comments:** a comment outside every package (e.g. a `/* … */` header above `package X`) annotates the file, not a model element, and is not exported. `roots` lists the top-level packages only.
 - **Schema note:** the OMG `Commit` schema sets `additionalProperties: false`, so `x-systemodel-parse` is a deliberate extension. Clients generated from the schema, such as the OMG Python client, ignore it.
 

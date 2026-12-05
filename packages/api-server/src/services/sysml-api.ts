@@ -186,8 +186,22 @@ const COMMIT_SELECT = {
   parseResult: true, idScheme: true, pilotVersion: true, elementCount: true, parsedAt: true, source: true,
 } as const;
 
+type ParseIssue = { severity?: string; source?: string } & Record<string, unknown>;
+
+/**
+ * One list of issues, each with its source: the pilot's validation issues
+ * ("SysML Pilot"), or Systemodel's own message when the parse itself failed
+ * (pilot unavailable or erroring; parseResult.reason is set then). `errors` is
+ * only the count of error issues (it used to repeat them as a second list).
+ */
+function parseIssues(r: { issues?: unknown[]; reason?: string }): ParseIssue[] {
+  const fallback = r.reason ? 'Systemodel' : 'SysML Pilot';
+  return (r.issues ?? []).map(i => ({ ...(i as ParseIssue), source: (i as ParseIssue).source ?? fallback }));
+}
+
 function commitJson(c: CommitRow, projectApiId: string) {
-  const r = (c.parseResult ?? {}) as { issues?: unknown[]; warnings?: unknown[]; files?: unknown[] };
+  const r = (c.parseResult ?? {}) as { issues?: unknown[]; warnings?: unknown[]; files?: unknown[]; reason?: string };
+  const issues = parseIssues(r);
   return {
     '@id': c.id,
     '@type': 'Commit',
@@ -199,8 +213,8 @@ function commitJson(c: CommitRow, projectApiId: string) {
     previousCommit: c.previousCommitId ? [{ '@id': c.previousCommitId }] : [],
     'x-systemodel-parse': {
       status: c.parseStatus,
-      errors: (r.issues ?? []).filter(i => (i as { severity?: string }).severity === 'error'),
-      issues: r.issues ?? [],
+      errors: issues.filter(i => i.severity === 'error').length,
+      issues,
       warnings: r.warnings ?? [],
       files: r.files ?? [],
       idScheme: c.idScheme,

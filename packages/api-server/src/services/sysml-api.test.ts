@@ -105,7 +105,34 @@ describe('branches and commits', () => {
     expect(Object.keys(c).filter(k => !k.startsWith('x-')).sort())
       .toEqual(['@id', '@type', 'alias', 'created', 'description', 'name', 'owningProject', 'previousCommit'].sort());
     expect(c.previousCommit).toEqual([{ '@id': 'prev' }]);
-    expect(c['x-systemodel-parse']).toMatchObject({ status: 'ok', idScheme: 1, elementCount: 946, errors: [{ severity: 'error', message: 'e' }] });
+    expect(c['x-systemodel-parse']).toMatchObject({ status: 'ok', idScheme: 1, elementCount: 946, errors: 1 });
+  });
+
+  it('x-systemodel-parse lists each issue once, with its source; errors is the count', async () => {
+    const base = {
+      id: COMMIT_ID, createdAt: new Date('2026-12-04T12:00:00Z'), description: null, previousCommitId: null,
+      idScheme: 1, pilotVersion: '0.63.1', elementCount: 0, parsedAt: null, source: 'mcp',
+    };
+    p.sysmlCommit.findFirst.mockResolvedValue({
+      ...base, parseStatus: 'partial',
+      parseResult: { issues: [{ severity: 'error', line: 3, message: 'e' }, { severity: 'warning', line: 5, message: 'w' }], warnings: [], files: [] },
+    });
+    const x = (await api.getCommit(PID, COMMIT_ID, 'u1'))['x-systemodel-parse'];
+    expect(x.issues).toEqual([
+      { severity: 'error', line: 3, message: 'e', source: 'SysML Pilot' },
+      { severity: 'warning', line: 5, message: 'w', source: 'SysML Pilot' },
+    ]);
+    expect(x.errors).toBe(1);
+    expect(JSON.stringify(x).match(/"message":"e"/g)).toHaveLength(1); // not repeated
+
+    // A failed parse (pilot unavailable): Systemodel's own message.
+    p.sysmlCommit.findFirst.mockResolvedValue({
+      ...base, parseStatus: 'failed',
+      parseResult: { reason: 'pilot_unavailable', issues: [{ file: '', severity: 'error', line: 0, column: 0, message: 'SysML pilot unavailable' }], warnings: [], files: [] },
+    });
+    const f = (await api.getCommit(PID, COMMIT_ID, 'u1'))['x-systemodel-parse'];
+    expect(f.issues[0].source).toBe('Systemodel');
+    expect(f.errors).toBe(1);
   });
 });
 
