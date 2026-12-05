@@ -63,11 +63,6 @@ else
   FAIL=1
 fi
 
-# ROLLBACK DRILL (temporary, reverted by the next PR): always fails, so the
-# deploy of this commit must roll back on its own.
-echo "Rollback drill ... FAIL (intentional)"
-FAIL=1
-
 # 5. PM2 process status
 echo -n "PM2 processes ... "
 PM2_COUNT=$(pm2 jlist 2>/dev/null | node -e "
