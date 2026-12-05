@@ -63,6 +63,11 @@ else
   FAIL=1
 fi
 
+# ROLLBACK DRILL (temporary, reverted by the next PR): an endpoint that does
+# not exist, so this check fails and the deploy must roll back on its own.
+echo -n "Rollback drill ... "
+if curl -fs http://127.0.0.1:3003/__rollback_drill >/dev/null 2>&1; then echo "OK"; else echo "FAIL (intentional)"; FAIL=1; fi
+
 # 5. PM2 process status
 echo -n "PM2 processes ... "
 PM2_COUNT=$(pm2 jlist 2>/dev/null | node -e "
