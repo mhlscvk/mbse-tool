@@ -21,7 +21,9 @@ import java.util.Set;
 import java.util.UUID;
 
 import org.eclipse.emf.ecore.EObject;
+import org.eclipse.emf.ecore.EcorePackage;
 import org.eclipse.emf.ecore.resource.Resource;
+import org.eclipse.xtext.naming.QualifiedName;
 import org.eclipse.xtext.resource.XtextResource;
 import org.eclipse.xtext.resource.impl.ResourceDescriptionsData;
 import org.eclipse.xtext.util.CancelIndicator;
@@ -96,7 +98,14 @@ final class ModelExporter {
 					si.next(SysMLInteractive.SYSML_EXTENSION);
 					si.parse(f.content());
 					Resource r = si.getResource();
-					si.addResourceToIndex(r);
+					// A file with syntax errors is not added to the shared index: its
+					// error-recovered parse can export names that collide with library
+					// packages (e.g. "ScalarValues" from a broken `import ScalarValues::*;`),
+					// and removing it from the index afterwards then drops the library's
+					// entry too, so every later request fails to resolve the library until
+					// the pilot restarts. It is still validated and its issues reported;
+					// only sibling files cannot import from it (they fail anyway).
+					if (r.getErrors().isEmpty()) si.addResourceToIndex(r);
 					resources.put(r, f);
 				} catch (Exception ex) {
 					issuesByFile.get(f).add(issue("error", 0, 0, "Parse failed: " + ex.getMessage()));
@@ -271,6 +280,18 @@ final class ModelExporter {
 				// best effort; PM2 max_memory_restart is the backstop
 			}
 		}
+	}
+
+	/**
+	 * Canary: the standard library is still visible in the shared index. If a
+	 * request ever damages the index again, every later parse would report
+	 * the library as unresolved; PilotServer restarts the process instead.
+	 */
+	static boolean libraryIntact(SysMLInteractive si) {
+		ResourceDescriptionsData index = indexOf(si);
+		if (index == null) return true; // cannot check
+		return index.getExportedObjects(EcorePackage.Literals.EOBJECT, QualifiedName.create("ScalarValues"), false)
+				.iterator().hasNext();
 	}
 
 	private static ResourceDescriptionsData indexOf(SysMLInteractive si) {
