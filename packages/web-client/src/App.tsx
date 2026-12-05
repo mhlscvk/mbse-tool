@@ -10,6 +10,7 @@ import ProjectsPage from './pages/ProjectsPage.js';
 import EditorPage from './pages/EditorPage.js';
 import TrainingPage from './pages/TrainingPage.js';
 import SettingsPage from './pages/SettingsPage.js';
+import OAuthConsentPage from './pages/OAuthConsentPage.js';
 
 function ProtectedRoute({ children }: { children: React.ReactNode }) {
   const token = useAuthStore((s) => s.token);
@@ -44,6 +45,8 @@ export default function App() {
           <Route path="/projects/:projectId/files/:fileId" element={<ProtectedRoute><EditorPage /></ProtectedRoute>} />
           <Route path="/settings" element={<ProtectedRoute><SettingsPage /></ProtectedRoute>} />
           <Route path="/training" element={<TrainingPage />} />
+          {/* OAuth consent for remote MCP clients; handles its own sign-in redirect (keeps ?req=) */}
+          <Route path="/oauth/consent" element={<OAuthConsentPage />} />
           <Route path="*" element={<Navigate to="/projects" replace />} />
         </Routes>
         <AuthenticatedBugButton />

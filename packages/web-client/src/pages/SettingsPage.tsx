@@ -3,7 +3,7 @@ import { useSearchParams } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import Header from '../components/Layout/Header.js';
 import { formatDate, formatDateTime } from '../utils/locale.js';
-import { api, type McpTokenInfo, type McpTokenCreated, type BugReportInfo, type StartupInvitation } from '../services/api-client.js';
+import { api, type McpTokenInfo, type McpTokenCreated, type BugReportInfo, type StartupInvitation, type OAuthConnection } from '../services/api-client.js';
 import type { AiKeyInfo } from '../services/api-client.js';
 import { useTheme, type ThemeColors } from '../store/theme.js';
 import { useAuthStore } from '../store/auth.js';
@@ -300,6 +300,76 @@ function RendererBetaSection() {
   );
 }
 
+// ─── Connected Apps (OAuth, e.g. claude.ai custom connector) ─────────────────
+
+function ConnectedAppsSection({ serverUrl }: { serverUrl: string }) {
+  const t = useTheme();
+  const { t: tr } = useTranslation();
+  const [apps, setApps] = useState<OAuthConnection[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
+
+  const load = useCallback(async () => {
+    try {
+      setApps(await api.oauth.connections());
+    } catch {
+      setError(tr('settings.err_load_connections'));
+    } finally {
+      setLoading(false);
+    }
+  }, [tr]);
+
+  useEffect(() => { load(); }, [load]);
+
+  const disconnect = async (clientId: string) => {
+    setError('');
+    try {
+      await api.oauth.disconnect(clientId);
+      await load();
+    } catch {
+      setError(tr('settings.err_disconnect'));
+    }
+  };
+
+  return (
+    <div style={{ background: t.bgSecondary, border: `1px solid ${t.border}`, borderRadius: 6, padding: 20, marginBottom: 24 }}>
+      <h3 style={{ color: t.text, fontSize: 14, marginBottom: 8 }}>{tr('settings.section_connected_apps')}</h3>
+      <p style={{ color: t.textSecondary, fontSize: 12, marginBottom: 8, lineHeight: 1.5 }}>{tr('settings.connected_apps_description')}</p>
+      <p style={{ color: t.textSecondary, fontSize: 12, marginBottom: 12, lineHeight: 1.5 }}>
+        {tr('settings.connected_apps_how', { url: `${serverUrl}/mcp` })}
+      </p>
+      {error && <div style={{ color: t.error, fontSize: 13, marginBottom: 12 }}>{error}</div>}
+      {loading ? (
+        <p style={{ color: t.textSecondary, fontSize: 13 }}>{tr('settings.tokens_loading')}</p>
+      ) : apps.length === 0 ? (
+        <p style={{ color: t.textSecondary, fontSize: 13 }}>{tr('settings.no_connected_apps')}</p>
+      ) : (
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+          {apps.map(app => (
+            <div key={app.clientId} style={{
+              display: 'flex', alignItems: 'center', gap: 12, padding: '10px 12px', background: t.bgInput, borderRadius: 4,
+            }}>
+              <div style={{ flex: 1 }}>
+                <div style={{ color: t.text, fontSize: 13, fontWeight: 500 }}>{app.clientName}</div>
+                <div style={{ color: t.textSecondary, fontSize: 11, marginTop: 2 }}>
+                  {tr('settings.connected_app_meta', { host: app.redirectHost, date: formatDate(app.connectedAt) })}
+                  {app.lastUsedAt && <> &middot; {tr('settings.connected_app_last_used', { date: formatDate(app.lastUsedAt) })}</>}
+                </div>
+              </div>
+              <button onClick={() => disconnect(app.clientId)} style={{
+                background: 'transparent', color: t.error, border: `1px solid ${t.error}`, borderRadius: 4,
+                padding: '4px 10px', fontSize: 12, cursor: 'pointer', whiteSpace: 'nowrap' as const,
+              }}>
+                {tr('settings.btn_disconnect')}
+              </button>
+            </div>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
 // ─── MCP Section ─────────────────────────────────────────────────────────────
 
 function McpSection() {
@@ -383,6 +453,9 @@ function McpSection() {
       </p>
 
       {error && <div style={{ color: t.error, fontSize: 13, marginBottom: 16, padding: '8px 12px', background: t.errorBg, borderRadius: 4 }}>{error}</div>}
+
+      {/* Connected Apps (OAuth): no token to copy, e.g. the claude.ai connector */}
+      <ConnectedAppsSection serverUrl={serverUrl} />
 
       {/* Create Token */}
       <div style={{ background: t.bgSecondary, border: `1px solid ${t.border}`, borderRadius: 6, padding: 20, marginBottom: 24 }}>

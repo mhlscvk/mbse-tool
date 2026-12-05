@@ -34,6 +34,8 @@ model User {
   sentNotifications     LockNotification[] @relation("NotificationSender")
   receivedNotifications LockNotification[] @relation("NotificationReceiver")
   auditLogs       AuditLog[]
+  oauthAuthRequests OAuthAuthRequest[]
+  oauthTokens     OAuthToken[]
 
   @@map("users")
 }
@@ -351,4 +353,70 @@ model SysmlCommitElement {
   @@index([sourceIds], type: Gin)
   @@index([targetIds], type: Gin)
   @@map("sysml_commit_elements")
+}
+
+// ── OAuth 2.0 for remote MCP clients (claude.ai custom connector) ──────────
+// Systemodel is its own authorization server (services/oauth-ops.ts).
+// Clients register dynamically (RFC 7591) and are always public (PKCE, no secret).
+// Codes and tokens are stored as sha256 hashes only.
+
+model OAuthClient {
+  id           String             @id // client_id (UUID issued at registration)
+  clientName   String?
+  redirectUris String[]
+  /// Registered client metadata as returned to the client (never a secret)
+  metadata     Json
+  createdAt    DateTime           @default(now())
+  lastUsedAt   DateTime?
+  authRequests OAuthAuthRequest[]
+  tokens       OAuthToken[]
+
+  @@map("oauth_clients")
+}
+
+/// A pending /authorize request, approved on the consent page, then redeemed once for tokens.
+model OAuthAuthRequest {
+  id            String      @id // random, carried in the consent page URL
+  client        OAuthClient @relation(fields: [clientId], references: [id], onDelete: Cascade)
+  clientId      String
+  redirectUri   String
+  codeChallenge String
+  state         String?
+  scopes        String[]
+  resource      String
+  expiresAt     DateTime
+  user          User?       @relation(fields: [userId], references: [id], onDelete: Cascade)
+  userId        String?
+  codeHash      String?     @unique
+  codeExpiresAt DateTime?
+  usedAt        DateTime?
+  createdAt     DateTime    @default(now())
+
+  @@index([expiresAt])
+  @@map("oauth_auth_requests")
+}
+
+model OAuthToken {
+  id         String      @id @default(cuid())
+  kind       String // access | refresh
+  tokenHash  String      @unique
+  /// All tokens descending from one authorization share a family (revoked together)
+  familyId   String
+  client     OAuthClient @relation(fields: [clientId], references: [id], onDelete: Cascade)
+  clientId   String
+  user       User        @relation(fields: [userId], references: [id], onDelete: Cascade)
+  userId     String
+  scopes     String[]
+  resource   String
+  expiresAt  DateTime
+  /// Refresh tokens: set when rotated; a second use revokes the family
+  usedAt     DateTime?
+  revokedAt  DateTime?
+  createdAt  DateTime    @default(now())
+  lastUsedAt DateTime?
+
+  @@index([familyId])
+  @@index([userId, clientId])
+  @@index([expiresAt])
+  @@map("oauth_tokens")
 }

@@ -1,0 +1,71 @@
+# Systemodel MCP as a remote connector (OAuth 2.0)
+
+claude.ai (web, desktop, mobile) and Claude Code can add Systemodel as a remote MCP connector. Users press **Connect**, sign in to Systemodel and approve; nobody copies a token.
+
+Plan and decisions: `claude_md_files/systemodel-mcp-oauth-plan.md`. Code: `services/oauth-ops.ts`, `routes/oauth.ts`, `web-client/src/pages/OAuthConsentPage.tsx`.
+
+## How it works
+- Systemodel is its own authorization server. Issuer: `APP_URL` (`https://systemodel.com`).
+- The protected resource is the MCP endpoint, `https://systemodel.com/mcp`.
+- **Discovery:**
+  - An unauthenticated `/mcp` request answers `401` with `WWW-Authenticate: Bearer resource_metadata="https://systemodel.com/.well-known/oauth-protected-resource/mcp"`.
+  - Authorization server metadata is at `/.well-known/oauth-authorization-server`.
+- **Registration:** dynamic client registration (RFC 7591) at `/api/oauth/register`.
+  - Every client is public: no client secret.
+  - Redirect URIs must be `https://claude.ai/api/mcp/auth_callback` or http loopback (`localhost` / `127.0.0.1`, any port).
+- **Authorization:** `/api/oauth/authorize` with PKCE S256 stores the request and sends the browser to `/oauth/consent?req=…`.
+  - The consent page needs the web session; a signed-out user goes through `/login?next=…` and comes back.
+  - **Connect** issues a single-use code (60 s) and returns the browser to the client.
+- **Tokens:** `/api/oauth/token` issues opaque tokens. Only their sha256 hashes are stored.
+  - Access tokens (`smo_at_…`) live 1 hour.
+  - Refresh tokens (`smo_rt_…`) live 30 days and rotate on every use. Reusing an old one revokes the whole connection.
+  - Revocation (RFC 7009) is at `/api/oauth/revoke`.
+- **Scope of a token:**
+  - Tokens are bound to the `/mcp` resource and are refused by `/api/sysml/v2` and the web API.
+  - They carry the user's identity only, so the MCP least-privilege policy applies unchanged.
+- **Disconnecting:** users see and disconnect connections under **Settings → MCP → Connected Apps**.
+
+## Deploy
+1. **Migration:** `20261205120000_add_mcp_oauth` (`prisma migrate deploy`). It only adds tables.
+2. **nginx** (`/etc/nginx/sites-enabled/systemodel`, 443 server block): add the two blocks below, then run `nginx -t && systemctl reload nginx`.
+
+   ```nginx
+   # OAuth discovery for remote MCP clients (RFC 8414 / RFC 9728)
+   location ^~ /.well-known/oauth- {
+       proxy_pass http://127.0.0.1:3003;
+       proxy_set_header Host $host;
+       proxy_set_header X-Real-IP $remote_addr;
+       proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+       proxy_set_header X-Forwarded-Proto $scheme;
+   }
+
+   # OAuth consent page (SPA route): never cached, never framed
+   location = /oauth/consent {
+       add_header Cache-Control "no-cache, no-store, must-revalidate";
+       add_header Content-Security-Policy "frame-ancestors 'none'" always;
+       add_header X-Frame-Options "DENY" always;
+       try_files /index.html =404;
+   }
+   ```
+
+   `/api/oauth/*` already passes through the existing `/api/` block.
+3. **Environment:** `APP_URL` must be the public origin (default `https://systemodel.com`). No new secrets.
+4. **Checks:**
+   ```bash
+   curl -si https://systemodel.com/mcp -X POST | grep -i www-authenticate
+   curl -s https://systemodel.com/.well-known/oauth-protected-resource/mcp
+   curl -s https://systemodel.com/.well-known/oauth-authorization-server
+   ```
+
+## Adding the connector (claude.ai, also from a phone)
+1. claude.ai → **Settings → Connectors → Add custom connector**.
+2. Name `Systemodel`, URL `https://systemodel.com/mcp` → **Add**.
+3. **Connect**. The Systemodel sign-in opens; if you are signed in, the consent page opens directly.
+4. Check that the page says you return to `claude.ai`, then press **Connect**.
+
+Use `https://systemodel.com/mcp` exactly, not `www.`: the token is bound to that address.
+
+## Claude's network requirements
+- Claude reaches the server from `160.79.104.0/21` and `153.61.208.0/20`. There is no IP restriction on systemodel.com.
+- The server needs a public A record.
+- Discovery, registration and token responses must arrive within 10 s.

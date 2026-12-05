@@ -86,3 +86,25 @@ export const MCP_SYSML_API_DEFAULT_PAGE_SIZE = 25;
 export const MCP_SYSML_API_MAX_CHARS = 1_000_000;
 /** Identity rule version written to projects and commits (see packages/sysml-pilot StableIds). */
 export const SYSML_ID_SCHEME = 1;
+
+// ── OAuth 2.0 for remote MCP clients (claude.ai custom connector) ───────────
+/** Access tokens live 1 hour; Claude refreshes ~5 minutes before expiry. */
+export const OAUTH_ACCESS_TOKEN_TTL_S = 60 * 60;
+/** Refresh tokens live 30 days and rotate on every use. */
+export const OAUTH_REFRESH_TOKEN_TTL_S = 30 * 24 * 60 * 60;
+/** An /authorize request must be approved on the consent page within this window. */
+export const OAUTH_AUTH_REQUEST_TTL_MS = 10 * 60 * 1000;
+/** Authorization codes are single-use and short-lived. */
+export const OAUTH_CODE_TTL_MS = 60 * 1000;
+/** `mcp` = the MCP tools; `offline_access` is advertised so clients ask for refresh tokens. */
+export const OAUTH_SCOPES = ['mcp', 'offline_access'] as const;
+/**
+ * Redirect URIs a dynamically registered client may use: claude.ai (web, desktop,
+ * mobile) exactly, plus http loopback on any port (Claude Code, RFC 8252).
+ */
+export const OAUTH_ALLOWED_REDIRECT_URIS = ['https://claude.ai/api/mcp/auth_callback'];
+export const OAUTH_LOOPBACK_HOSTS = ['localhost', '127.0.0.1'];
+export const OAUTH_MAX_CLIENT_NAME = 200;
+/** Expired requests and tokens are deleted this long after expiry. */
+export const OAUTH_CLEANUP_GRACE_MS = 24 * 60 * 60 * 1000;
+export const OAUTH_CLEANUP_INTERVAL_MS = 6 * 60 * 60 * 1000;

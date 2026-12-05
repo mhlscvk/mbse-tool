@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
+import { safeNextPath } from '../utils/safe-next.js';
 import { api, ApiError } from '../services/api-client.js';
 import { useAuthStore } from '../store/auth.js';
 import { useTheme } from '../store/theme.js';
@@ -59,13 +60,13 @@ export default function LoginPage() {
     try {
       const result = await api.auth.google(response.credential);
       setAuth(result.accessToken, result.user);
-      navigate('/projects');
+      navigate(safeNextPath(searchParams.get('next')));
     } catch (err) {
       setError(describeError(err, 'auth.google_failed', tr));
     } finally {
       setLoading(false);
     }
-  }, [setAuth, navigate, tr]);
+  }, [setAuth, navigate, tr, searchParams]);
 
   // Load Google Identity Services script
   const scriptRef = useRef<HTMLScriptElement | null>(null);
@@ -132,7 +133,7 @@ export default function LoginPage() {
       } else {
         const result = await api.auth.login(form.email, form.password);
         setAuth(result.accessToken, result.user);
-        navigate('/projects');
+        navigate(safeNextPath(searchParams.get('next')));
       }
     } catch (err) {
       setError(describeError(err, 'auth.failed', tr));
