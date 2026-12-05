@@ -37,7 +37,7 @@ package ParalelDurumlar {
       first bozulmus then normal;
   }
 
-  state def AracDurumlari paralel {
+  state def AracDurumlari parallel {
     state calismaDurumlari : AracCalismaDurumlari;
     state saglikDurumlari : AracSaglikDurumlari;
   }
