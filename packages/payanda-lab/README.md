@@ -72,7 +72,7 @@ pnpm --filter @systemodel/payanda-lab preview   # serve the built dist/ locally
 pnpm --filter @systemodel/payanda-lab build   # produces dist/ that Nginx serves
 ```
 
-`scripts/deploy.sh` diğer paketlerle birlikte bu paketi de build ediyor.
+`master`'a birleştirmeden sonraki otomatik deploy (`scripts/ci/server-deploy.sh`), `packages/payanda-lab` değiştiğinde bu paketi yeniden build ediyor.
 
 ## First-launch setup (one-time, on the server)
 

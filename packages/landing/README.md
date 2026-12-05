@@ -67,8 +67,8 @@ has a `build` script and lives in the workspace.
 
 The production Nginx server block points directly at
 `packages/landing/dist`, so deployment is just a build on the server — no file
-copying. `scripts/deploy.sh` already runs the landing build alongside the other
-packages.
+copying. The automatic deploy after a merge to `master`
+(`scripts/ci/server-deploy.sh`) rebuilds it whenever `packages/landing` changes.
 
 ```bash
 pnpm --filter @systemodel/landing build   # produces dist/ that Nginx serves
