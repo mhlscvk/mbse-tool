@@ -20,7 +20,9 @@ import notificationRoutes from './routes/notifications.js';
 import healthRoutes from './routes/health.js';
 import sysmlApiRoutes from './routes/sysml-api.js';
 import { setProjectChangeHandler } from './services/project-change.js';
-import { recordProjectChange, resumePendingCommits } from './services/sysml-commits.js';
+import {
+  recordProjectChange, resumePendingCommits, requeueUnavailableCommits, startPilotRecoveryWatch,
+} from './services/sysml-commits.js';
 import { errorHandler } from './middleware/error.js';
 
 const PORT = parseInt(process.env.PORT ?? '3003', 10);
@@ -201,4 +203,7 @@ app.listen(PORT, () => {
   resumePendingCommits()
     .then(n => { if (n > 0) console.log(`[sysml-api] resumed ${n} pending commit(s)`); })
     .catch(err => console.error('[sysml-api] resume failed:', err instanceof Error ? err.message : err));
+  // Commits that failed while the pilot was down are parsed again once it is back.
+  startPilotRecoveryWatch();
+  void requeueUnavailableCommits();
 });

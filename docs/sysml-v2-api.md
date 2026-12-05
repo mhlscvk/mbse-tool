@@ -26,6 +26,14 @@ Authentication: `Authorization: Bearer <token>`, using either a session JWT or a
 - **Errors:** errors use the standard shape `{"@type": "Error", "description": "…"}`.
 - **Other methods:** any method other than GET returns `405`.
 
+## MCP access
+
+The Systemodel MCP server has a `sysml_api_get` tool that answers the same GET paths with the same access rules, for clients that cannot call the REST API directly.
+- `path`: e.g. `/projects/{projectId}/commits`. A query string, `/api/sysml/v2/...` or a full URL is accepted too.
+- `query` (optional): e.g. `{"page[size]": "10", "direction": "out"}`.
+- Lists default to 25 items per call. The result is `{status, body, links: {next, prev}}`; pass `links.next` as the next `path`.
+- Responses over 1 MB are refused with status `413`; use a smaller `page[size]`.
+
 ## Commits
 
 - **When a commit is made:** saving any file of a project freezes **all** of the project's files into one commit.
@@ -33,7 +41,8 @@ Authentication: `Authorization: Bearer <token>`, using either a session JWT or a
   - Web editor saves within 2 seconds of each other are combined into one commit.
   - A save that leaves every file unchanged creates no commit. Writes return the current head instead.
 - **Parsing:** elements are produced in the background by the OMG SysML v2 Pilot Implementation (`jupyter-sysml-kernel` 0.63.1, unmodified). While a commit is being parsed, `x-systemodel-parse.status` is `pending`. The element endpoints wait up to 20 s for a pending commit before answering `503`.
-- **Immutability:** commits are never changed or deleted. Only the parse fields move from `pending` to a final state. Deleting a project deletes its commits.
+- **Pilot unavailable:** if the pilot cannot be reached for about 5 minutes (30 retries, 10 s apart), the commit becomes `failed`. `x-systemodel-parse.errors` then says `SysML pilot unavailable after 30 retries`. Once the pilot reports healthy again, such commits go back to `pending` and are parsed. Commits that failed for any other reason stay `failed`.
+- **Immutability:** commits are never changed or deleted. Only the parse fields change: from `pending` to a final state, and from `failed` (pilot unavailable) back to `pending`. Deleting a project deletes its commits.
 
 ```json
 "x-systemodel-parse": {

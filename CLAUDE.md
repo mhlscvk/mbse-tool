@@ -161,7 +161,7 @@ Internal CUIDs remain the primary keys; display IDs are unique secondary identif
 
 MCP and AI chat tools are least-privilege (decision 2026-12-04, `claude_md_files/systemodel-mcp-diagnostics-kararlar.md`):
 - **AI chat allowed**: list_projects, list_files, read_file, update_file, apply_edit, search_files. Create and delete are blocked.
-- **MCP allowed**: the same six plus `get_diagnostics`, `validate_content` (read-only), `create_project`, `create_file`.
+- **MCP allowed**: the same six plus `get_diagnostics`, `validate_content`, `sysml_api_get` (read-only), `create_project`, `create_file`.
 - **create_file exception: MCP only.** Allowed only into a personal (USER) project the caller owns, never over an existing file name (409), `.sysml` name, same 10 MB size limit as update_file. `ai_chat` create stays blocked.
 - **create_project (MCP)**: top-level USER project only, no parent, display ID via the shared `projectOwnerRef()`.
 - **delete_file**: blocked for both `mcp` and `ai_chat`.
@@ -187,7 +187,8 @@ OMG Systems Modeling API and Services 1.0 at `/api/sysml/v2` (`routes/sysml-api.
   - MCP / AI chat writes commit immediately and return `commitId` (MCP write tools show it). Web saves are debounced 2 s per project. Unchanged snapshots reuse the head.
   - File contents (`sysml_blobs`) and element JSON (`sysml_element_data`) are content-addressed by sha256.
 - **Parsing:** an in-process queue posts snapshots to `packages/sysml-pilot` (Java, loopback :3004, `x-internal-token`).
-  - Pilot is down or loading → the commit stays `pending` and is retried. Pending commits resume at startup.
+  - Pilot is down or loading → the commit stays `pending` and is retried (30 × 10 s). After that it becomes `failed` with `parseResult.reason = 'pilot_unavailable'`; `requeueUnavailableCommits()` (every 60 s and after any successful parse) puts those back to `pending` once pilot `/health` is `ok`. Other failures are `reason: 'pilot_error'` and final. Pending commits resume at startup.
+  - REST route and MCP `sysml_api_get` share one path table: `dispatchGet()` / `getByUrl()` in `services/sysml-api.ts` (MCP: default page size 25, 1 MB cap).
   - Results go to `x-systemodel-parse` (`ok` / `partial` / `failed`; warnings keep `ok`). Files with errors are left out.
 - **Identity (idScheme 1):** `StableIds.java`. `@id = UUIDv5(projectUuid, "1|" + natural key)`; project @id = `UUIDv5(SYSTEMODEL_NS, "project:" + id)` (`lib/sysml-uuid.ts`). Collisions get a position suffix and a warning. `Project.sysmlIdScheme` is fixed once set.
 - **Access:** listing = owned + startup-member projects; single project = `assertProjectAccess`. Auth is a JWT or `mcp_` token (`lib/request-auth.ts`, shared with `/mcp`).

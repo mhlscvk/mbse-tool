@@ -71,9 +71,18 @@ export const SYSML_PILOT_TIMEOUT_MS = 180_000;
 /** Retries while the pilot is down or still loading its library (every 10 s). */
 export const SYSML_PILOT_RETRY_MS = 10_000;
 export const SYSML_PILOT_MAX_RETRIES = 30;
+/**
+ * How often to check whether the pilot is back, so commits that failed only
+ * because it was unavailable are parsed again.
+ */
+export const SYSML_PILOT_RECOVERY_CHECK_MS = 60_000;
 /** Element endpoints wait this long for a pending commit to finish parsing. */
 export const SYSML_PARSE_WAIT_MS = 20_000;
 export const SYSML_PAGE_SIZE_DEFAULT = 100;
 export const SYSML_PAGE_SIZE_MAX = 1000;
+/** MCP sysml_api_get: default page size when the path gives none (element JSON is large). */
+export const MCP_SYSML_API_DEFAULT_PAGE_SIZE = 25;
+/** MCP sysml_api_get: larger responses are refused with a hint to use a smaller page[size]. */
+export const MCP_SYSML_API_MAX_CHARS = 1_000_000;
 /** Identity rule version written to projects and commits (see packages/sysml-pilot StableIds). */
 export const SYSML_ID_SCHEME = 1;

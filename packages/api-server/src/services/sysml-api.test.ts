@@ -155,3 +155,55 @@ describe('elements', () => {
     await expect(api.listElements(PID, COMMIT_ID, 'u1', undefined, page())).rejects.toMatchObject({ status: 404 });
   });
 });
+
+describe('getByUrl (MCP sysml_api_get)', () => {
+  const opts = { defaultPageSize: 25, maxChars: 1_000_000 };
+  const three = () => [PROJECT, { ...PROJECT, id: 'p2', sysmlUuid: projectUuid('p2') }, { ...PROJECT, id: 'p3', sysmlUuid: projectUuid('p3') }];
+
+  it('accepts /projects, /api/sysml/v2/projects and a full URL alike', async () => {
+    p.project.findMany.mockResolvedValue([PROJECT]);
+    for (const path of ['/projects', '/api/sysml/v2/projects', 'https://systemodel.com/api/sysml/v2/projects']) {
+      const r = await api.getByUrl(path, 'u1', undefined, opts);
+      expect(r.status).toBe(200);
+      expect((r.body as any[])[0]['@id']).toBe(PID);
+    }
+  });
+
+  it('applies the same access rule as REST: another user\'s project is 404', async () => {
+    access.mockResolvedValue({ allowed: false, isSystem: false, isAdmin: false });
+    const r = await api.getByUrl(`/projects/${PID}`, 'intruder', undefined, opts);
+    expect(r).toEqual({ status: 404, body: { '@type': 'Error', description: 'Project not found' } });
+  });
+
+  it('pages lists and returns links that carry the page size and other params', async () => {
+    p.project.findMany.mockResolvedValue(three());
+    const r = await api.getByUrl('/projects', 'u1', undefined, { ...opts, query: { 'page[size]': '2' } });
+    const first = (r.body as any[]).map(x => x['@id']);
+    expect(first.length).toBe(2);
+    expect(r.links?.next).toBe(`/projects?page[after]=${first[1]}&page[size]=2`);
+    const r2 = await api.getByUrl(r.links!.next!, 'u1', undefined, opts);
+    const second = (r2.body as any[]).map(x => x['@id']);
+    expect(second.length).toBe(1);
+    expect(first).not.toContain(second[0]);
+    expect(r2.links?.prev).toBe(`/projects?page[before]=${second[0]}&page[size]=2`);
+  });
+
+  it('uses the MCP default page size when none is given', async () => {
+    p.project.findMany.mockResolvedValue(three());
+    const r = await api.getByUrl('/projects', 'u1', undefined, { ...opts, defaultPageSize: 1 });
+    expect((r.body as unknown[]).length).toBe(1);
+  });
+
+  it('refuses a response over the size limit with a hint', async () => {
+    p.project.findMany.mockResolvedValue(three());
+    const r = await api.getByUrl('/projects', 'u1', undefined, { ...opts, maxChars: 100 });
+    expect(r.status).toBe(413);
+    expect((r.body as any).description).toMatch(/smaller page\[size\]/);
+  });
+
+  it('unknown paths and bad parameters come back as API errors, not exceptions', async () => {
+    expect((await api.getByUrl('/nope', 'u1', undefined, opts)).status).toBe(404);
+    expect((await api.getByUrl('/projects/x/commits/y/elements/z/relationships?direction=up', 'u1', undefined, opts)).status).toBe(400);
+    expect((await api.getByUrl('/projects', 'u1', undefined, { ...opts, query: { 'page[size]': '0' } })).status).toBe(400);
+  });
+});

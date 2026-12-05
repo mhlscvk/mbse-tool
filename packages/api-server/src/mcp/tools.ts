@@ -4,6 +4,8 @@ import { prisma } from '../db.js';
 import * as fileOps from '../services/file-ops.js';
 import * as diagnosticsOps from '../services/diagnostics-ops.js';
 import { createUserProject } from '../services/project-ops.js';
+import * as sysmlApi from '../services/sysml-api.js';
+import { MCP_SYSML_API_DEFAULT_PAGE_SIZE, MCP_SYSML_API_MAX_CHARS } from '../config/constants.js';
 
 /** Helper to build MCP text content response */
 function mcpText(text: string, isError = false) {
@@ -187,6 +189,35 @@ export function registerTools(server: McpServer, userId: string, userRole?: stri
       } catch (err) {
         const msg = errorMessage(err);
         return mcpText(msg.includes('not found') ? 'Error: File not found or access denied' : `Error: ${msg}`, true);
+      }
+    },
+  );
+
+  // ─── sysml_api_get ──────────────────────────────────────────────────────────
+  server.tool(
+    'sysml_api_get',
+    'Read the SysML v2 API (OMG Systems Modeling API 1.0, read-only) with the same access rules as '
+      + 'GET https://systemodel.com/api/sysml/v2/... Paths: /projects, /projects/{projectId}, '
+      + '/projects/{projectId}/branches[/{branchId}], /projects/{projectId}/commits[/{commitId}], '
+      + '/projects/{projectId}/commits/{commitId}/elements[/{elementId}], '
+      + '/projects/{projectId}/commits/{commitId}/roots, '
+      + '/projects/{projectId}/commits/{commitId}/elements/{elementId}/relationships?direction=in|out|both. '
+      + `Lists are paged: page[size] (default ${MCP_SYSML_API_DEFAULT_PAGE_SIZE} here, max 1000), page[after], page[before]; `
+      + 'follow "links.next" for the next page. Responses over 1 MB are refused (use a smaller page[size]). Commits carry x-systemodel-parse (status ok|partial|failed|pending).',
+    {
+      path: z.string().min(1).max(2000).describe('API path, e.g. /projects/{projectId}/commits (a query string is allowed too)'),
+      query: z.record(z.string().max(500)).optional()
+        .describe('Optional query parameters, e.g. {"page[size]": "10", "direction": "out"}; they override the path query'),
+    },
+    async ({ path, query }) => {
+      try {
+        const out = await sysmlApi.getByUrl(path, userId, userRole, {
+          defaultPageSize: MCP_SYSML_API_DEFAULT_PAGE_SIZE, maxChars: MCP_SYSML_API_MAX_CHARS, query,
+        });
+        return { ...mcpJson(out), ...(out.status >= 400 ? { isError: true } : {}) };
+      } catch (err) {
+        console.error('[mcp] sysml_api_get failed:', errorMessage(err));
+        return mcpText('Error: Internal error', true);
       }
     },
   );
