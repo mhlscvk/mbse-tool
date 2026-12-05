@@ -320,3 +320,123 @@ export async function listRelationships(
     : [{ sourceIds: { has: id } }, { targetIds: { has: id } }];
   return pageOfElements({ commitId: c.id, OR: cond }, page);
 }
+
+// ── Path dispatch (shared by the REST route and the MCP sysml_api_get tool) ──
+
+export interface GetResult {
+  body: unknown;
+  /** Set for paged lists: cursors for the next / previous page. */
+  page?: { next?: string; prev?: string; size: number };
+}
+
+type Handler = (seg: string[], q: Record<string, unknown>, userId: string, role: string | undefined, page: Page) => Promise<unknown>;
+
+/** Path patterns after /api/sysml/v2; `:x` matches one segment. */
+const ROUTES: [string, Handler][] = [
+  ['projects', (_s, _q, u, _r, pg) => listProjects(u, pg)],
+  ['projects/:p', (s, _q, u, r) => getProject(s[1], u, r)],
+  ['projects/:p/branches', (s, _q, u, r, pg) => listBranches(s[1], u, r, pg)],
+  ['projects/:p/branches/:b', (s, _q, u, r) => getBranch(s[1], s[3], u, r)],
+  ['projects/:p/commits', (s, _q, u, r, pg) => listCommits(s[1], u, r, pg)],
+  ['projects/:p/commits/:c', (s, _q, u, r) => getCommit(s[1], s[3], u, r)],
+  ['projects/:p/commits/:c/elements', (s, _q, u, r, pg) => listElements(s[1], s[3], u, r, pg)],
+  ['projects/:p/commits/:c/elements/:e', (s, _q, u, r) => getElement(s[1], s[3], s[5], u, r)],
+  ['projects/:p/commits/:c/elements/:e/relationships', (s, q, u, r, pg) =>
+    listRelationships(s[1], s[3], s[5], parseDirection(q.direction), u, r, pg)],
+  ['projects/:p/commits/:c/roots', (s, _q, u, r, pg) => listRoots(s[1], s[3], u, r, pg)],
+];
+
+function matches(pattern: string, seg: string[]): boolean {
+  const parts = pattern.split('/');
+  return parts.length === seg.length && parts.every((p, i) => p.startsWith(':') || p === seg[i]);
+}
+
+/**
+ * Resolve a read-only SysML v2 API path (relative to /api/sysml/v2, e.g.
+ * `/projects/{id}/commits`) for a user. Throws ApiError (404 for unknown paths).
+ */
+export async function dispatchGet(
+  path: string, query: Record<string, unknown>, userId: string, userRole?: string,
+): Promise<GetResult> {
+  let seg: string[];
+  try {
+    seg = path.split('/').filter(Boolean).map(decodeURIComponent);
+  } catch {
+    throw new ApiError(404, 'Not found');
+  }
+  const route = ROUTES.find(([pattern]) => matches(pattern, seg));
+  if (!route) throw new ApiError(404, 'Not found');
+  const page = parsePage(query);
+  const out = await route[1](seg, query, userId, userRole, page);
+  if (out && typeof out === 'object' && 'items' in out && Array.isArray((out as PageResult<unknown>).items)) {
+    const pr = out as PageResult<unknown>;
+    return { body: pr.items, page: { next: pr.next, prev: pr.prev, size: page.size } };
+  }
+  return { body: out };
+}
+
+export interface UrlGetResult {
+  status: number;
+  body: unknown;
+  /** Paths (with query) for the next / previous page of a list. */
+  links?: { next?: string; prev?: string };
+}
+
+const API_PREFIX = '/api/sysml/v2';
+
+/**
+ * GET a SysML v2 API path given as a URL string, as the REST API would answer
+ * it for this user (same access rules). Used by the MCP sysml_api_get tool.
+ * Accepts `/projects/...`, `/api/sysml/v2/projects/...` or a full URL.
+ * Errors come back as `{status, body: {@type: Error, description}}`, never thrown.
+ */
+export async function getByUrl(
+  rawUrl: string, userId: string, userRole: string | undefined,
+  opts: { defaultPageSize: number; maxChars: number; query?: Record<string, string> },
+): Promise<UrlGetResult> {
+  const error = (status: number, description: string): UrlGetResult =>
+    ({ status, body: { '@type': 'Error', description } });
+
+  let url: URL;
+  try {
+    url = new URL(rawUrl.trim(), 'http://sysml.local');
+  } catch {
+    return error(400, 'Invalid path');
+  }
+  let path = url.pathname;
+  if (path === API_PREFIX || path.startsWith(`${API_PREFIX}/`)) path = path.slice(API_PREFIX.length);
+
+  const query: Record<string, unknown> = {};
+  url.searchParams.forEach((v, k) => { query[k] = v; });
+  for (const [k, v] of Object.entries(opts.query ?? {})) query[k] = String(v);
+  if (query['page[size]'] === undefined) query['page[size]'] = String(opts.defaultPageSize);
+
+  try {
+    const out = await dispatchGet(path, query, userId, userRole);
+    const result: UrlGetResult = { status: 200, body: out.body };
+    if (out.page && (out.page.next || out.page.prev)) {
+      const link = (key: string, cursor: string) => {
+        const q = new URLSearchParams();
+        for (const [k, v] of Object.entries(query)) {
+          if (!k.startsWith('page[') && typeof v === 'string') q.set(k, v);
+        }
+        q.set(key, cursor);
+        q.set('page[size]', String(out.page!.size));
+        return `${path}?${q.toString().replace(/%5B/g, '[').replace(/%5D/g, ']')}`;
+      };
+      result.links = {
+        ...(out.page.next ? { next: link('page[after]', out.page.next) } : {}),
+        ...(out.page.prev ? { prev: link('page[before]', out.page.prev) } : {}),
+      };
+    }
+    const size = JSON.stringify(result.body).length;
+    if (size > opts.maxChars) {
+      return error(413, `Response is ${size} characters (limit ${opts.maxChars}). `
+        + 'Use a smaller page[size] or fetch single elements.');
+    }
+    return result;
+  } catch (err) {
+    if (err instanceof ApiError) return error(err.status, err.message);
+    throw err;
+  }
+}

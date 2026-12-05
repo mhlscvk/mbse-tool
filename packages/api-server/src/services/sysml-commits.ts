@@ -19,6 +19,7 @@ import {
   SYSML_PILOT_TIMEOUT_MS,
   SYSML_PILOT_RETRY_MS,
   SYSML_PILOT_MAX_RETRIES,
+  SYSML_PILOT_RECOVERY_CHECK_MS,
   SYSML_ID_SCHEME,
 } from '../config/constants.js';
 import { projectUuid } from '../lib/sysml-uuid.js';
@@ -166,6 +167,15 @@ export async function recordProjectChange(
   return null;
 }
 
+/**
+ * Current parse status of a commit, for write-tool responses. A write that
+ * changed nothing returns the existing head, which may be parsed already.
+ */
+export async function commitParseStatus(commitId: string): Promise<string> {
+  const c = await prisma.sysmlCommit.findUnique({ where: { id: commitId }, select: { parseStatus: true } });
+  return c?.parseStatus ?? 'pending';
+}
+
 /** A project with no commits gets one on first API access, so branches have a head. */
 export async function ensureInitialCommit(projectId: string): Promise<void> {
   const any = await prisma.sysmlCommit.findFirst({ where: { projectId }, select: { id: true } });
@@ -265,18 +275,29 @@ async function parseCommit(commitId: string): Promise<void> {
     result = await callPilot(projectUuid(commit.projectId), files);
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
+    const unavailable = err instanceof PilotUnavailable;
     const attempt = (retries.get(commitId) ?? 0) + 1;
-    if (err instanceof PilotUnavailable && attempt <= SYSML_PILOT_MAX_RETRIES) {
+    if (unavailable && attempt <= SYSML_PILOT_MAX_RETRIES) {
       retries.set(commitId, attempt);
       setTimeout(() => enqueueParse(commitId), SYSML_PILOT_RETRY_MS).unref?.();
       return;
     }
     retries.delete(commitId);
+    // A commit that failed only because the pilot was unreachable is marked
+    // `pilot_unavailable` and re-queued when the pilot is back
+    // (requeueUnavailableCommits). Other failures are final.
+    const reason: FailReason = unavailable ? 'pilot_unavailable' : 'pilot_error';
+    const text = unavailable ? `SysML pilot unavailable after ${SYSML_PILOT_MAX_RETRIES} retries (${message})` : message;
     await prisma.sysmlCommit.update({
       where: { id: commitId },
       data: {
         parseStatus: 'failed',
-        parseResult: { issues: [{ file: '', severity: 'error', line: 0, column: 0, message }], warnings: [], files: [] },
+        parseResult: {
+          reason,
+          issues: [{ file: '', severity: 'error', line: 0, column: 0, message: text }],
+          warnings: [],
+          files: [],
+        },
         elementCount: 0,
         parsedAt: new Date(),
       },
@@ -285,6 +306,63 @@ async function parseCommit(commitId: string): Promise<void> {
   }
   retries.delete(commitId);
   await storeParseResult(commitId, result);
+  // The pilot answered, so commits that failed while it was down can go now.
+  void requeueUnavailableCommits();
+}
+
+type FailReason = 'pilot_unavailable' | 'pilot_error';
+
+export async function pilotHealthy(): Promise<boolean> {
+  try {
+    const res = await fetch(`${pilotUrl()}/health`, { signal: AbortSignal.timeout(5_000) });
+    if (!res.ok) return false;
+    const body = await res.json() as { status?: string };
+    return body.status === 'ok';
+  } catch {
+    return false;
+  }
+}
+
+let recovering = false;
+
+/**
+ * Re-queue commits that failed only because the pilot was unavailable, once
+ * the pilot reports healthy. Commits that failed for any other reason (pilot
+ * error, timeout) are left alone. Returns the number re-queued.
+ */
+export async function requeueUnavailableCommits(): Promise<number> {
+  if (recovering) return 0;
+  recovering = true;
+  try {
+    const failed = await prisma.sysmlCommit.findMany({
+      where: { parseStatus: 'failed', parseResult: { path: ['reason'], equals: 'pilot_unavailable' } },
+      orderBy: { seq: 'asc' },
+      select: { id: true },
+    });
+    if (failed.length === 0 || !(await pilotHealthy())) return 0;
+    const ids = failed.map(c => c.id);
+    await prisma.sysmlCommit.updateMany({
+      where: { id: { in: ids }, parseStatus: 'failed' },
+      data: { parseStatus: 'pending', parseResult: { issues: [], warnings: [], files: [] }, parsedAt: null, elementCount: null },
+    });
+    ids.forEach(enqueueParse);
+    console.log(`[sysml-api] pilot is back: re-queued ${ids.length} commit(s)`);
+    return ids.length;
+  } catch (err) {
+    console.error('[sysml-api] re-queue failed:', err instanceof Error ? err.message : err);
+    return 0;
+  } finally {
+    recovering = false;
+  }
+}
+
+let recoveryTimer: NodeJS.Timeout | null = null;
+
+/** Periodically re-queue pilot_unavailable commits. Called once at startup. */
+export function startPilotRecoveryWatch(intervalMs = SYSML_PILOT_RECOVERY_CHECK_MS): void {
+  if (recoveryTimer) return;
+  recoveryTimer = setInterval(() => { void requeueUnavailableCommits(); }, intervalMs);
+  recoveryTimer.unref?.();
 }
 
 /** Persist the pilot's elements for a commit and finish its parse state. */
@@ -347,4 +425,6 @@ export function _resetForTests(): void {
   retries.clear();
   projectLocks.clear();
   draining = false;
+  recovering = false;
+  if (recoveryTimer) { clearInterval(recoveryTimer); recoveryTimer = null; }
 }

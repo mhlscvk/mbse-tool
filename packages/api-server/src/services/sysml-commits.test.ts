@@ -4,7 +4,9 @@ vi.mock('../db.js', () => {
   const prisma: Record<string, any> = {
     project: { findUnique: vi.fn(), update: vi.fn() },
     sysMLFile: { findMany: vi.fn() },
-    sysmlCommit: { findFirst: vi.fn(), create: vi.fn(), findUnique: vi.fn(), update: vi.fn(), findMany: vi.fn() },
+    sysmlCommit: {
+      findFirst: vi.fn(), create: vi.fn(), findUnique: vi.fn(), update: vi.fn(), findMany: vi.fn(), updateMany: vi.fn(),
+    },
     sysmlBlob: { createMany: vi.fn(), findMany: vi.fn() },
     sysmlElementData: { createMany: vi.fn() },
     sysmlCommitElement: { createMany: vi.fn() },
@@ -16,6 +18,7 @@ vi.mock('../db.js', () => {
 import { prisma } from '../db.js';
 import {
   createCommit, recordProjectChange, storeParseResult, enqueueParse, sha256, _resetForTests, type PilotResult,
+  requeueUnavailableCommits, commitParseStatus,
 } from './sysml-commits.js';
 import { projectUuid } from '../lib/sysml-uuid.js';
 
@@ -49,6 +52,7 @@ beforeEach(() => {
   p.sysmlCommit.findFirst.mockResolvedValue(null);
   p.sysmlCommit.create.mockImplementation(async ({ data }: any) => ({ id: data.id }));
   p.sysmlCommit.findUnique.mockResolvedValue(null); // parse worker: nothing to do unless a test says so
+  p.sysmlCommit.findMany.mockResolvedValue([]); // no pilot_unavailable commits to re-queue
   fetchMock = vi.fn();
   vi.stubGlobal('fetch', fetchMock);
 });
@@ -188,5 +192,80 @@ describe('parse worker', () => {
     await vi.advanceTimersByTimeAsync(10_500);
     expect(fetchMock).toHaveBeenCalledTimes(2);
     expect(p.sysmlCommit.update.mock.calls[0][0].data.parseStatus).toBe('ok');
+  });
+
+  it('marks the commit failed with reason pilot_unavailable after the last retry (never pending forever)', async () => {
+    vi.useFakeTimers();
+    p.sysmlCommit.findUnique.mockResolvedValue(pending);
+    p.sysmlBlob.findMany.mockResolvedValue([]);
+    fetchMock.mockRejectedValue(new TypeError('fetch failed'));
+    enqueueParse('c1');
+    await vi.advanceTimersByTimeAsync(31 * 10_000 + 500);
+    expect(fetchMock).toHaveBeenCalledTimes(31); // first try + 30 retries
+    expect(p.sysmlCommit.update).toHaveBeenCalledTimes(1);
+    const data = p.sysmlCommit.update.mock.calls[0][0].data;
+    expect(data.parseStatus).toBe('failed');
+    expect(data.parseResult.reason).toBe('pilot_unavailable');
+    expect(data.parseResult.issues[0]).toMatchObject({ severity: 'error' });
+    expect(data.parseResult.issues[0].message).toMatch(/unavailable after 30 retries/);
+  });
+
+  it('marks a pilot error as pilot_error (not re-queued later)', async () => {
+    p.sysmlCommit.findUnique.mockResolvedValue(pending);
+    p.sysmlBlob.findMany.mockResolvedValue([]);
+    fetchMock.mockResolvedValue(new Response('boom', { status: 500 }));
+    enqueueParse('c1');
+    await vi.waitFor(() => expect(p.sysmlCommit.update).toHaveBeenCalled());
+    expect(p.sysmlCommit.update.mock.calls[0][0].data.parseResult.reason).toBe('pilot_error');
+  });
+});
+
+describe('requeueUnavailableCommits', () => {
+  const healthy = () => new Response(JSON.stringify({ status: 'ok' }), { status: 200 });
+
+  it('selects only failed commits whose reason is pilot_unavailable', async () => {
+    fetchMock.mockResolvedValue(healthy());
+    await requeueUnavailableCommits();
+    expect(p.sysmlCommit.findMany).toHaveBeenCalledWith(expect.objectContaining({
+      where: { parseStatus: 'failed', parseResult: { path: ['reason'], equals: 'pilot_unavailable' } },
+    }));
+  });
+
+  it('re-queues them as pending once the pilot reports healthy', async () => {
+    p.sysmlCommit.findMany.mockResolvedValueOnce([{ id: 'c1' }, { id: 'c2' }]);
+    fetchMock.mockResolvedValue(healthy());
+    expect(await requeueUnavailableCommits()).toBe(2);
+    expect(fetchMock.mock.calls[0][0]).toMatch(/\/health$/);
+    const call = p.sysmlCommit.updateMany.mock.calls[0][0];
+    expect(call.where).toEqual({ id: { in: ['c1', 'c2'] }, parseStatus: 'failed' });
+    expect(call.data.parseStatus).toBe('pending');
+    // the worker picks them up
+    await vi.waitFor(() => expect(p.sysmlCommit.findUnique).toHaveBeenCalledWith({ where: { id: 'c1' } }));
+  });
+
+  it('leaves them failed while the pilot is still down or loading', async () => {
+    p.sysmlCommit.findMany.mockResolvedValue([{ id: 'c1' }]);
+    fetchMock.mockRejectedValueOnce(new TypeError('fetch failed'));
+    expect(await requeueUnavailableCommits()).toBe(0);
+    fetchMock.mockResolvedValueOnce(new Response(JSON.stringify({ status: 'loading' }), { status: 200 }));
+    expect(await requeueUnavailableCommits()).toBe(0);
+    expect(p.sysmlCommit.updateMany).not.toHaveBeenCalled();
+  });
+
+  it('does not probe the pilot when nothing needs re-queuing', async () => {
+    expect(await requeueUnavailableCommits()).toBe(0);
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+});
+
+describe('commitParseStatus (MCP write responses)', () => {
+  it('reports the stored status, so an unchanged write shows its parsed head as ok', async () => {
+    p.sysmlCommit.findUnique.mockResolvedValueOnce({ parseStatus: 'ok' });
+    expect(await commitParseStatus('head')).toBe('ok');
+    expect(p.sysmlCommit.findUnique).toHaveBeenCalledWith({ where: { id: 'head' }, select: { parseStatus: true } });
+  });
+
+  it('falls back to pending for an unknown id', async () => {
+    expect(await commitParseStatus('missing')).toBe('pending');
   });
 });
