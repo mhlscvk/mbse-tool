@@ -2,7 +2,48 @@
 
 ## What This Project Is
 
-Systemodel is a web-based SysML v2 modeling platform. It parses SysML v2 text, generates AST, lays out diagrams, and provides AI-assisted editing via chat and MCP. It runs as a pnpm monorepo with 5 packages.
+Systemodel is a web-based SysML v2 modeling platform. It parses SysML v2 text, generates AST, lays out diagrams, and provides AI-assisted editing via chat and MCP. It runs as a pnpm monorepo: five TypeScript packages, the Java `sysml-pilot` service, and the static sites `landing` and `payanda-lab`. Production: https://systemodel.com.
+
+## Working in this repo (agents, cloud sessions)
+
+**Setup on a fresh clone** (no Docker, no database, no `.env`): `bash scripts/dev-setup.sh`.
+- It installs dependencies, builds `shared-types` and generates the Prisma client.
+- `--check` also typechecks and runs all tests, like CI's `test` job (about 2 min).
+- `--pilot` also fetches and compiles the SysML pilot (needs JDK 21, curl, python3, tar with zstd).
+
+**Prerequisites:**
+- Node ≥ 20.10 (CI and production use 22) and pnpm 9 (via corepack).
+- Network access to the npm registry and Prisma's engine download.
+- No Postgres and no env vars for tests: unit tests mock Prisma and set their own environment.
+
+**Running the app** with a database is separate and not needed for tests: `pnpm run local-setup` (Docker Postgres, `.env`, migrations, seed), then `pnpm dev`.
+
+**Tests and typecheck:**
+- Tests: `pnpm --filter @systemodel/api-server test`, `pnpm --filter @systemodel/diagram-service test`, `pnpm --filter @systemodel/web-client test`.
+- Typecheck: `cd packages/<pkg> && npx tsc --noEmit -p .` for api-server, diagram-service, lsp-server, web-client.
+- The husky pre-commit hook runs the three test suites on every commit.
+
+**Git and PR rules:**
+- Work on a branch and open a PR to `master`. Never push to `master`, and never merge PRs yourself: the owner merges.
+- `master` is protected: PR required, `test`/`build`/`pilot` must be green, no force push, admins included.
+- A merge deploys to production automatically and rolls back on a failed health check (see Deployment → CI/CD).
+- Fill in the PR template: summary, tests, deploy impact, rollback.
+- Stage explicit paths. Never `git commit -a` or `git add -A` at the root: local files such as `.claude/settings.local.json` can contain tokens. Check `git show --stat` before pushing.
+- Database migrations must be additive: a rollback does not revert the schema.
+- After changing `packages/sysml-pilot/src`, rebuild `prebuilt/sysml-pilot.jar` (`scripts/build.sh`) and commit it; production has a JRE only.
+
+**Secrets:**
+- Never in code, commits, PRs, logs or chat.
+- Server secrets live in `packages/*/.env` on the server; deploy secrets in the GitHub `production` environment.
+- Never ask the owner for a token; generate secrets and write them straight to their target.
+
+**Coding rules:**
+- Business logic goes in `services/`; route handlers stay thin and use `asyncHandler`.
+- Errors are `AppError` factories, thrown as `throw NotFound('File')` (no `new`).
+- Every magic number goes in `config/constants.ts`.
+- MCP and AI tools follow the least-privilege policy below; do not widen tool permissions without an explicit decision.
+- UI text needs both `en.json` and `tr.json`. The UI is light theme only (no dark mode, no mobile views).
+- SysML: stay within SysML v2 (no KerML-only keywords). The OMG SysML v2 Pilot is the reference; `get_diagnostics` shows its verdict as source "SysML Pilot".
 
 ## Monorepo Structure
 
@@ -238,11 +279,9 @@ All backend services expose `/health` (liveness) and `/ready` (readiness) endpoi
 
 ## Testing
 
-**Total: 1154 tests** (pre-commit hook full coverage; 1014 via root `pnpm test` = api-server + diagram-service) — all passing, 0 skipped.
+**Total: 1360 tests** (2026-12-05): api-server **478** (33 files), diagram-service **736** (28 files), web-client **146** (15 files). All passing. CI runs all three on every PR (`scripts/dev-setup.sh --check`). The per-suite lists below come from an older baseline and were not re-derived; trust these totals.
 
-> **Count note (updated 2026-05-26, Faz 2 Slice 5 D-FILTER-01 revoke; prod HEAD `588c5b7`):** Authoritative current totals are the per-package subtotals below — api-server **345**, diagram-service **674**, web-client **135** = **1154**. Slice 5 added +3 to web-client (132 → 135): `pseudo-initial.test.tsx` (D-FILTER-01 revoked — entry-action sub-state pseudo-initial renders). Slice 4 added +5 to api-server (340 → 345). Slice 3b added the web-client RTL harness (128 → 132). The per-suite enumerations that follow reflect the earlier 1009 baseline and have not been line-by-line re-derived; trust the bolded package subtotals for current counts.
-
-- `api-server`: 345 tests across 24 suites
+- `api-server`: 478 tests across 33 files
   - `ai/encryption.test.ts` (14): AES-256-GCM encrypt/decrypt, tampering, key masking
   - `ai/tools.test.ts` (17): tool execution, access control, size limits, least-privilege enforcement
   - `ai/providers.test.ts` (5): tool schema validation, least-privilege tool exclusion
@@ -263,14 +302,14 @@ All backend services expose `/health` (liveness) and `/ready` (readiness) endpoi
   - `routes/auth.test.ts` (10): registration security (disposable domains, timing-safe login), password reset token validation, JWT format, safe user object
   - `routes/ai-keys.test.ts` (8): key encryption, masking, provider validation, upsert pattern, schema validation
   - `routes/mcp-tokens.test.ts` (11): token masking, limit enforcement, format, expiration, soft delete, user scoping, schema validation
-- `web-client`: 135 tests across 13 suites
+- `web-client`: 146 tests across 15 files
   - Theme store (4), recent files (13), sysml helpers (22), cursor fix (6), line diff (13)
   - `edgeLabelPlacement.test.ts` (23): candidate-based placement, collision avoidance, obstacles, direction helpers
   - `resolveEdgeLabelOverlaps.test.ts` (14): overlap detection, group resolution, determinism
   - `Diagram/DiagramViewer.data-node-id.test.tsx` (2): data-node-id ↔ model.children node id parity (Slice 3a W1 backfill)
   - `Diagram/bug-render-01.test.tsx` (2): model A→B switch reconciliation repro — no stale A entry-action node persists (settled + rapid switch); clean-reconciliation baseline guard (Slice 3b W5)
   - `Diagram/pseudo-initial.test.tsx` (3): D-FILTER-01 revoked (Slice 5) — startnode-cssClass node renders with data-node-id; 2 sub-state pseudo-initials; lone startnode (frontend does not orphan-prune)
-- `diagram-service`: 674 tests across 24 suites
+- `diagram-service`: 736 tests across 28 files
   - Parser: 6 suites (391 tests) — core parser, state, new features, robustness, security, OMG vehicle model
   - Transformer: 5 suites (124 tests) — BDD core, state, new features, robustness, audit
   - View filters (59), WebSocket server (17), ELK layout (7)
@@ -300,15 +339,7 @@ pnpm --filter @systemodel/web-client test
 
 ## Branch History
 
-Working branch: `master`
-
-Commits (chronological):
-1. `b799124` — Fix security, auth, and reliability issues from code review (20 files, +512/-57)
-2. `bb33968` — Deep audit: fix security vulnerabilities, bugs, and expand test coverage (11 files, +393/-31)
-3. `6fdcee4` — Add architecture plan for easy-to-develop modular refactor
-4. `25d3da6` — Refactor api-server: service layer, shared config, and asyncHandler (18 files, +964/-1142)
-5. `f729a65` — Add CLAUDE.md memory file and update README with new architecture
-6. (latest) — Add project types, startup isolation, element-level locking, display IDs, notifications, audit log
+Default branch `master` (protected). History lives in git and in the merged PRs at https://github.com/mhlscvk/mbse-tool/pulls.
 
 ## Deployment
 

@@ -26,31 +26,10 @@ jobs:
           node-version: 22
           cache: pnpm
 
-      - name: Install dependencies
-        run: pnpm install --frozen-lockfile
-
-      - name: Build shared-types
-        run: pnpm --filter @systemodel/shared-types build
-
-      - name: Generate Prisma client
-        run: pnpm --filter @systemodel/api-server exec prisma generate
-
-      - name: Typecheck
-        run: |
-          for p in api-server diagram-service lsp-server web-client; do
-            echo "::group::tsc $p"
-            (cd packages/$p && npx tsc --noEmit -p .)
-            echo "::endgroup::"
-          done
-
-      - name: Test api-server
-        run: pnpm --filter @systemodel/api-server test
-
-      - name: Test diagram-service
-        run: pnpm --filter @systemodel/diagram-service test
-
-      - name: Test web-client
-        run: pnpm --filter @systemodel/web-client test
+      # The same script a fresh clone / Claude cloud session uses, so it stays working:
+      # install, shared-types, prisma generate, typecheck, all tests.
+      - name: Setup, typecheck and test (scripts/dev-setup.sh --check)
+        run: bash scripts/dev-setup.sh --check
 
   build:
     runs-on: ubuntu-latest
@@ -77,7 +56,7 @@ jobs:
           pnpm --filter @systemodel/payanda-lab build
 
       - name: Check deploy scripts
-        run: bash -n scripts/ci/server-deploy.sh scripts/ci/systemodel-deploy scripts/health-check.sh
+        run: bash -n scripts/ci/server-deploy.sh scripts/ci/systemodel-deploy scripts/health-check.sh scripts/dev-setup.sh
 
   pilot:
     runs-on: ubuntu-latest
