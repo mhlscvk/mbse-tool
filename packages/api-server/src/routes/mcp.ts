@@ -64,6 +64,19 @@ function unauthorized(req: Request, res: Response): void {
   res.status(401).json({ error: 'Unauthorized', message: 'Valid Bearer token required' });
 }
 
+/** 404 for an unknown Mcp-Session-Id, with the JSON-RPC error body the MCP SDK uses. */
+function sessionNotFound(res: Response): void {
+  res.status(404).json({ jsonrpc: '2.0', error: { code: -32001, message: 'Session not found' }, id: null });
+}
+
+/** Test hook: drop every session, as an api restart does. */
+export function _resetSessionsForTests(): void {
+  for (const [id, s] of sessions) {
+    s.server.close().catch(() => undefined);
+    untrackSession(id);
+  }
+}
+
 // ─── POST /mcp — handle MCP JSON-RPC requests ────────────────────────────────
 
 router.post('/', async (req: Request, res: Response) => {
@@ -76,6 +89,15 @@ router.post('/', async (req: Request, res: Response) => {
 
   // Check for existing session
   const sessionId = req.headers['mcp-session-id'] as string | undefined;
+
+  // Unknown or expired session (api restart/deploy, TTL, eviction): 404 per the
+  // MCP Streamable HTTP spec, so the client re-initializes by itself. Falling
+  // through to a new transport would answer 400 "Server not initialized" and
+  // claude.ai would stay disconnected.
+  if (sessionId && !sessions.has(sessionId)) {
+    sessionNotFound(res);
+    return;
+  }
 
   if (sessionId && sessions.has(sessionId)) {
     const session = sessions.get(sessionId)!;
@@ -160,7 +182,7 @@ router.get('/', async (req: Request, res: Response) => {
 
   const sessionId = req.headers['mcp-session-id'] as string | undefined;
   if (!sessionId || !sessions.has(sessionId)) {
-    res.status(404).json({ error: 'Session not found', message: 'Send an initialize request first (POST)' });
+    sessionNotFound(res);
     return;
   }
 
@@ -184,7 +206,7 @@ router.delete('/', async (req: Request, res: Response) => {
 
   const sessionId = req.headers['mcp-session-id'] as string | undefined;
   if (!sessionId || !sessions.has(sessionId)) {
-    res.status(404).json({ error: 'Session not found' });
+    sessionNotFound(res);
     return;
   }
 
