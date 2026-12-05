@@ -167,6 +167,15 @@ export async function recordProjectChange(
   return null;
 }
 
+/**
+ * Current parse status of a commit, for write-tool responses. A write that
+ * changed nothing returns the existing head, which may be parsed already.
+ */
+export async function commitParseStatus(commitId: string): Promise<string> {
+  const c = await prisma.sysmlCommit.findUnique({ where: { id: commitId }, select: { parseStatus: true } });
+  return c?.parseStatus ?? 'pending';
+}
+
 /** A project with no commits gets one on first API access, so branches have a head. */
 export async function ensureInitialCommit(projectId: string): Promise<void> {
   const any = await prisma.sysmlCommit.findFirst({ where: { projectId }, select: { id: true } });

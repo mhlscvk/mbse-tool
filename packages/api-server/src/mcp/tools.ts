@@ -5,6 +5,7 @@ import * as fileOps from '../services/file-ops.js';
 import * as diagnosticsOps from '../services/diagnostics-ops.js';
 import { createUserProject } from '../services/project-ops.js';
 import * as sysmlApi from '../services/sysml-api.js';
+import { commitParseStatus } from '../services/sysml-commits.js';
 import { MCP_SYSML_API_DEFAULT_PAGE_SIZE, MCP_SYSML_API_MAX_CHARS } from '../config/constants.js';
 
 /** Helper to build MCP text content response */
@@ -21,9 +22,14 @@ function errorMessage(err: unknown): string {
 }
 
 /** Appended to write-tool responses: the SysML v2 API commit this write produced. */
-function commitBlock(commitId: string | null | undefined): string {
+async function commitBlock(commitId: string | null | undefined): Promise<string> {
   if (!commitId) return '';
-  return `\n\nSysML v2 API commit:\n${JSON.stringify({ commitId, parseStatus: 'pending' }, null, 2)}`;
+  // Read the real status: a write that changed nothing returns the existing head, often parsed already.
+  const parseStatus = await commitParseStatus(commitId);
+  return `\n\nSysML v2 API commit:\n${JSON.stringify({ commitId, parseStatus }, null, 2)}`
+    + (parseStatus === 'pending'
+      ? '\nParsing runs in the background; check it with sysml_api_get /projects/{projectId}/commits/{commitId}.'
+      : '');
 }
 
 /** Appended to write-tool responses: post-write summary + first diagnostics. */
@@ -106,7 +112,7 @@ export function registerTools(server: McpServer, userId: string, userRole?: stri
         const updated = await fileOps.updateFileContent(fileId, content, userId, 'mcp');
         return mcpText(`File "${updated.name}" updated (${updated.size} bytes)`
           + await diagnosticsBlock(updated.id, updated.name, updated.projectId)
-          + commitBlock(updated.commitId));
+          + await commitBlock(updated.commitId));
       } catch (err) {
         return mcpText(`Error: ${errorMessage(err)}`, true);
       }
@@ -147,9 +153,9 @@ export function registerTools(server: McpServer, userId: string, userRole?: stri
           .join('\n');
         return mcpText(`Edit applied successfully. Preview around edit:\n\n${preview}`
           + await diagnosticsBlock(file.id, file.name, file.projectId)
-          + commitBlock(commitId));
+          + await commitBlock(commitId));
       } catch {
-        return mcpText('Edit applied successfully.' + commitBlock(commitId));
+        return mcpText('Edit applied successfully.' + await commitBlock(commitId));
       }
     },
   );
@@ -284,7 +290,7 @@ export function registerTools(server: McpServer, userId: string, userRole?: stri
         const block = await diagnosticsOps.writeDiagnosticsSummary(file.id, file.name, file.projectId);
         return mcpJson({
           id: file.id, displayId: file.displayId, name: file.name, size: file.size, ...block,
-          ...(file.commitId ? { commitId: file.commitId, parseStatus: 'pending' } : {}),
+          ...(file.commitId ? { commitId: file.commitId, parseStatus: await commitParseStatus(file.commitId) } : {}),
         });
       } catch (err) {
         return mcpText(`Error: ${errorMessage(err)}`, true);

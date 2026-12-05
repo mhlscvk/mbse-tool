@@ -18,7 +18,7 @@ vi.mock('../db.js', () => {
 import { prisma } from '../db.js';
 import {
   createCommit, recordProjectChange, storeParseResult, enqueueParse, sha256, _resetForTests, type PilotResult,
-  requeueUnavailableCommits,
+  requeueUnavailableCommits, commitParseStatus,
 } from './sysml-commits.js';
 import { projectUuid } from '../lib/sysml-uuid.js';
 
@@ -255,5 +255,17 @@ describe('requeueUnavailableCommits', () => {
   it('does not probe the pilot when nothing needs re-queuing', async () => {
     expect(await requeueUnavailableCommits()).toBe(0);
     expect(fetchMock).not.toHaveBeenCalled();
+  });
+});
+
+describe('commitParseStatus (MCP write responses)', () => {
+  it('reports the stored status, so an unchanged write shows its parsed head as ok', async () => {
+    p.sysmlCommit.findUnique.mockResolvedValueOnce({ parseStatus: 'ok' });
+    expect(await commitParseStatus('head')).toBe('ok');
+    expect(p.sysmlCommit.findUnique).toHaveBeenCalledWith({ where: { id: 'head' }, select: { parseStatus: true } });
+  });
+
+  it('falls back to pending for an unknown id', async () => {
+    expect(await commitParseStatus('missing')).toBe('pending');
   });
 });
