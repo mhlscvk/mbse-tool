@@ -3,12 +3,14 @@ import express from 'express';
 import cors from 'cors';
 import helmet from 'helmet';
 import rateLimit from 'express-rate-limit';
-import { RATE_LIMIT } from './config/constants.js';
+import { RATE_LIMIT, OAUTH_CLEANUP_INTERVAL_MS } from './config/constants.js';
 import authRoutes from './routes/auth.js';
 import userRoutes from './routes/users.js';
 import projectRoutes from './routes/projects.js';
 import fileRoutes from './routes/files.js';
 import mcpRoutes from './routes/mcp.js';
+import { oauthProtocolRouter, oauthAccountRouter } from './routes/oauth.js';
+import { cleanupExpired as cleanupOAuth } from './services/oauth-ops.js';
 import mcpTokenRoutes from './routes/mcp-tokens.js';
 import aiChatRoutes from './routes/ai-chat.js';
 import aiKeysRoutes from './routes/ai-keys.js';
@@ -89,6 +91,11 @@ if (process.env.NODE_ENV === 'production') {
   });
 }
 
+// OAuth 2.0 protocol endpoints for remote MCP clients (routes/oauth.ts).
+// Before CORS, the JSON parser and the CSRF rule: called cross-origin by design,
+// /token is form-encoded (RFC 6749), and no cookies are involved.
+app.use(oauthProtocolRouter());
+
 // CORS
 app.use(cors({
   origin: ALLOWED_ORIGINS,
@@ -164,6 +171,7 @@ app.use('/api/projects/:projectId/files', express.json({ limit: '10mb' }));
 app.use('/api/projects/:projectId/files', fileRoutes);
 app.use('/api/projects', projectRoutes);
 app.use('/api/mcp-tokens', apiLimiter, mcpTokenRoutes);
+app.use('/api/oauth', apiLimiter, oauthAccountRouter);
 app.use('/api/ai', aiChatLimiter, express.json({ limit: '2mb' }), aiChatRoutes);
 app.use('/api/ai/keys', apiLimiter, aiKeysRoutes);
 app.use('/api/admin', apiLimiter, adminRoutes);
@@ -190,7 +198,7 @@ app.use('/mcp', cors({
   },
   credentials: true,
   allowedHeaders: ['Content-Type', 'Authorization', 'Mcp-Session-Id'],
-  exposedHeaders: ['Mcp-Session-Id'],
+  exposedHeaders: ['Mcp-Session-Id', 'WWW-Authenticate'],
 }), mcpLimiter, mcpRoutes);
 
 app.use(errorHandler);
@@ -205,5 +213,9 @@ app.listen(PORT, () => {
     .catch(err => console.error('[sysml-api] resume failed:', err instanceof Error ? err.message : err));
   // Commits that failed while the pilot was down are parsed again once it is back.
   startPilotRecoveryWatch();
+  // Expired OAuth requests and tokens are deleted a day after expiry.
+  setInterval(() => {
+    cleanupOAuth().catch(err => console.error('[oauth] cleanup failed:', err instanceof Error ? err.message : err));
+  }, OAUTH_CLEANUP_INTERVAL_MS).unref();
   void requeueUnavailableCommits();
 });

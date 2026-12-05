@@ -1,0 +1,403 @@
+/**
+ * OAuth 2.0 authorization server for remote MCP clients (claude.ai custom
+ * connector, Claude Code). Systemodel authenticates the user with its own
+ * login; the SDK handlers (routes/oauth.ts) do the protocol work and call the
+ * provider below for storage.
+ *
+ * - Dynamic client registration (RFC 7591). Every client is public
+ *   (token_endpoint_auth_method "none"); no client secret is issued or stored.
+ *   Redirect URIs are limited to claude.ai's callback and http loopback.
+ * - Authorization code + PKCE S256. /authorize stores the request and sends the
+ *   user to the consent page (web-client /oauth/consent); approving it issues
+ *   a single-use code (60 s).
+ * - Opaque tokens, stored as sha256 hashes. Access 1 h, refresh 30 d, rotated
+ *   on every use; reusing a rotated refresh token revokes its whole family.
+ * - Tokens are bound to the MCP resource (RFC 8707) and accepted only on /mcp.
+ *   They carry the user's identity only: MCP least-privilege rules still apply.
+ */
+import { createHash, randomBytes, randomUUID } from 'crypto';
+import type { Response } from 'express';
+import type { OAuthServerProvider, AuthorizationParams } from '@modelcontextprotocol/sdk/server/auth/provider.js';
+import type { OAuthRegisteredClientsStore } from '@modelcontextprotocol/sdk/server/auth/clients.js';
+import type { AuthInfo } from '@modelcontextprotocol/sdk/server/auth/types.js';
+import type {
+  OAuthClientInformationFull, OAuthTokens, OAuthTokenRevocationRequest,
+} from '@modelcontextprotocol/sdk/shared/auth.js';
+import {
+  InvalidClientMetadataError, InvalidGrantError, InvalidScopeError, InvalidTargetError, InvalidTokenError,
+} from '@modelcontextprotocol/sdk/server/auth/errors.js';
+import { prisma } from '../db.js';
+import { NotFound, BadRequest } from '../lib/errors.js';
+import {
+  OAUTH_ACCESS_TOKEN_TTL_S, OAUTH_REFRESH_TOKEN_TTL_S, OAUTH_AUTH_REQUEST_TTL_MS, OAUTH_CODE_TTL_MS,
+  OAUTH_SCOPES, OAUTH_ALLOWED_REDIRECT_URIS, OAUTH_LOOPBACK_HOSTS, OAUTH_MAX_CLIENT_NAME, OAUTH_CLEANUP_GRACE_MS,
+} from '../config/constants.js';
+
+// ── URLs ────────────────────────────────────────────────────────────────────
+
+export function oauthUrls() {
+  const base = (process.env.APP_URL ?? 'https://systemodel.com').replace(/\/+$/, '');
+  return {
+    issuer: base,
+    /** The protected resource: the MCP endpoint exactly as users enter it. */
+    resource: `${base}/mcp`,
+    api: `${base}/api/oauth`,
+    consent: `${base}/oauth/consent`,
+    resourceMetadata: `${base}/.well-known/oauth-protected-resource/mcp`,
+  };
+}
+
+/** Canonical form for comparing resource URLs (RFC 8707): lowercase host, no trailing slash. */
+export function canonicalResource(value: string | URL): string | null {
+  try {
+    const u = new URL(String(value));
+    if (u.search || u.hash) return null;
+    return `${u.protocol}//${u.host}${u.pathname.replace(/\/+$/, '')}`;
+  } catch {
+    return null;
+  }
+}
+
+function checkResource(resource: string | URL | undefined): string {
+  const expected = canonicalResource(oauthUrls().resource)!;
+  if (resource === undefined) return expected;
+  if (canonicalResource(resource) !== expected) {
+    throw new InvalidTargetError(`Unknown resource; this server issues tokens for ${expected}`);
+  }
+  return expected;
+}
+
+// ── Helpers ─────────────────────────────────────────────────────────────────
+
+export const sha256 = (s: string) => createHash('sha256').update(s, 'utf8').digest('hex');
+const secret = (prefix: string) => `${prefix}${randomBytes(32).toString('base64url')}`;
+
+export const ACCESS_PREFIX = 'smo_at_';
+const REFRESH_PREFIX = 'smo_rt_';
+
+export function isAllowedRedirectUri(uri: string): boolean {
+  if (OAUTH_ALLOWED_REDIRECT_URIS.includes(uri)) return true;
+  try {
+    const u = new URL(uri);
+    // RFC 8252 loopback redirect: http, localhost / 127.0.0.1, any port.
+    return u.protocol === 'http:' && OAUTH_LOOPBACK_HOSTS.includes(u.hostname) && !u.username && !u.password && !u.hash;
+  } catch {
+    return false;
+  }
+}
+
+function checkScopes(requested: string[] | undefined): string[] {
+  const scopes = (requested ?? []).filter(Boolean);
+  const unknown = scopes.filter(s => !(OAUTH_SCOPES as readonly string[]).includes(s));
+  if (unknown.length) throw new InvalidScopeError(`Unsupported scope: ${unknown.join(' ')}`);
+  // `mcp` is always granted: it is the only thing a token can do.
+  return [...new Set(['mcp', ...scopes])];
+}
+
+// ── Client store (dynamic registration) ─────────────────────────────────────
+
+type ClientRow = { id: string; metadata: unknown; redirectUris: string[] };
+
+function clientInfo(row: ClientRow): OAuthClientInformationFull {
+  return { ...(row.metadata as object), client_id: row.id, redirect_uris: row.redirectUris } as OAuthClientInformationFull;
+}
+
+export const clientsStore: OAuthRegisteredClientsStore = {
+  async getClient(clientId: string) {
+    if (typeof clientId !== 'string' || clientId.length > 100) return undefined;
+    const row = await prisma.oAuthClient.findUnique({ where: { id: clientId } });
+    return row ? clientInfo(row) : undefined;
+  },
+
+  async registerClient(client: Omit<OAuthClientInformationFull, 'client_id' | 'client_id_issued_at'>) {
+    const info = client as OAuthClientInformationFull;
+    const redirectUris = (info.redirect_uris ?? []).map(String);
+    if (redirectUris.length === 0 || redirectUris.length > 10) {
+      throw new InvalidClientMetadataError('redirect_uris must list 1 to 10 URIs');
+    }
+    const bad = redirectUris.find(u => !isAllowedRedirectUri(u));
+    if (bad) throw new InvalidClientMetadataError(`redirect_uri not allowed: ${bad}`);
+    const grants = info.grant_types ?? ['authorization_code', 'refresh_token'];
+    if (grants.some(g => g !== 'authorization_code' && g !== 'refresh_token')) {
+      throw new InvalidClientMetadataError('Only authorization_code and refresh_token grants are supported');
+    }
+
+    // Every client is public: drop any secret the SDK generated (RFC 7591 lets
+    // the server override requested metadata). PKCE protects the code instead.
+    const {
+      client_secret: _secret, client_secret_expires_at: _exp, ...rest
+    } = info as OAuthClientInformationFull & { client_secret?: string; client_secret_expires_at?: number };
+    const clientName = typeof rest.client_name === 'string' ? rest.client_name.slice(0, OAUTH_MAX_CLIENT_NAME) : undefined;
+    const stored: OAuthClientInformationFull = {
+      ...rest,
+      client_id: info.client_id ?? randomUUID(),
+      client_name: clientName,
+      redirect_uris: redirectUris,
+      grant_types: ['authorization_code', 'refresh_token'],
+      response_types: ['code'],
+      token_endpoint_auth_method: 'none',
+    } as OAuthClientInformationFull;
+
+    await prisma.oAuthClient.create({
+      data: {
+        id: stored.client_id,
+        clientName: clientName ?? null,
+        redirectUris,
+        metadata: JSON.parse(JSON.stringify(stored)),
+      },
+    });
+    return stored;
+  },
+};
+
+// ── Authorization (consent) ────────────────────────────────────────────────
+
+/** Store the validated /authorize request and send the user to the consent page. */
+export async function startAuthorization(client: OAuthClientInformationFull, params: AuthorizationParams, res: Response) {
+  const scopes = checkScopes(params.scopes);
+  const resource = checkResource(params.resource);
+  const id = randomBytes(24).toString('base64url');
+  await prisma.oAuthAuthRequest.create({
+    data: {
+      id,
+      clientId: client.client_id,
+      redirectUri: params.redirectUri,
+      codeChallenge: params.codeChallenge,
+      state: params.state ?? null,
+      scopes,
+      resource,
+      expiresAt: new Date(Date.now() + OAUTH_AUTH_REQUEST_TTL_MS),
+    },
+  });
+  res.redirect(302, `${oauthUrls().consent}?req=${encodeURIComponent(id)}`);
+}
+
+async function openRequest(id: string) {
+  if (typeof id !== 'string' || id.length > 100) throw NotFound('Authorization request');
+  const req = await prisma.oAuthAuthRequest.findUnique({
+    where: { id },
+    include: { client: { select: { clientName: true } } },
+  });
+  if (!req || req.usedAt || req.codeHash || req.expiresAt < new Date()) {
+    throw NotFound('Authorization request');
+  }
+  return req;
+}
+
+/** What the consent page shows: who asks, where the user is sent back to, what is granted. */
+export async function getConsentInfo(id: string) {
+  const req = await openRequest(id);
+  return {
+    clientName: req.client.clientName ?? 'MCP client',
+    redirectHost: new URL(req.redirectUri).host,
+    scopes: req.scopes,
+    resource: req.resource,
+    expiresAt: req.expiresAt.toISOString(),
+  };
+}
+
+function redirectWith(redirectUri: string, params: Record<string, string | null | undefined>): string {
+  const u = new URL(redirectUri);
+  for (const [k, v] of Object.entries(params)) if (v != null) u.searchParams.set(k, v);
+  return u.href;
+}
+
+/**
+ * The signed-in user approves (or denies) a request. Returns the URL to send the
+ * browser to: the client's redirect URI with `code` (or `error=access_denied`).
+ */
+export async function decideConsent(id: string, userId: string, approve: boolean): Promise<{ redirectUrl: string }> {
+  const req = await openRequest(id);
+  const iss = oauthUrls().issuer;
+  if (!approve) {
+    await prisma.oAuthAuthRequest.updateMany({ where: { id, usedAt: null }, data: { usedAt: new Date(), userId } });
+    return { redirectUrl: redirectWith(req.redirectUri, { error: 'access_denied', state: req.state, iss }) };
+  }
+  const code = secret('smo_ac_');
+  // Atomic: only one approval can attach a code to the request.
+  const updated = await prisma.oAuthAuthRequest.updateMany({
+    where: { id, codeHash: null, usedAt: null, expiresAt: { gt: new Date() } },
+    data: { userId, codeHash: sha256(code), codeExpiresAt: new Date(Date.now() + OAUTH_CODE_TTL_MS) },
+  });
+  if (updated.count !== 1) throw BadRequest('Authorization request was already answered');
+  return { redirectUrl: redirectWith(req.redirectUri, { code, state: req.state, iss }) };
+}
+
+// ── Tokens ──────────────────────────────────────────────────────────────────
+
+async function issueTokens(clientId: string, userId: string, scopes: string[], resource: string, familyId: string): Promise<OAuthTokens> {
+  const access = secret(ACCESS_PREFIX);
+  const refresh = secret(REFRESH_PREFIX);
+  const now = Date.now();
+  await prisma.$transaction([
+    prisma.oAuthToken.create({
+      data: {
+        kind: 'access', tokenHash: sha256(access), familyId, clientId, userId, scopes, resource,
+        expiresAt: new Date(now + OAUTH_ACCESS_TOKEN_TTL_S * 1000),
+      },
+    }),
+    prisma.oAuthToken.create({
+      data: {
+        kind: 'refresh', tokenHash: sha256(refresh), familyId, clientId, userId, scopes, resource,
+        expiresAt: new Date(now + OAUTH_REFRESH_TOKEN_TTL_S * 1000),
+      },
+    }),
+    prisma.oAuthClient.update({ where: { id: clientId }, data: { lastUsedAt: new Date(now) } }),
+  ]);
+  return {
+    access_token: access,
+    token_type: 'Bearer',
+    expires_in: OAUTH_ACCESS_TOKEN_TTL_S,
+    refresh_token: refresh,
+    scope: scopes.join(' '),
+  };
+}
+
+async function revokeFamily(familyId: string): Promise<void> {
+  await prisma.oAuthToken.updateMany({ where: { familyId, revokedAt: null }, data: { revokedAt: new Date() } });
+}
+
+async function codeRequest(client: OAuthClientInformationFull, code: string) {
+  const req = await prisma.oAuthAuthRequest.findUnique({ where: { codeHash: sha256(String(code)) } });
+  if (!req || req.clientId !== client.client_id || req.usedAt || !req.userId
+    || !req.codeExpiresAt || req.codeExpiresAt < new Date()) {
+    throw new InvalidGrantError('Invalid or expired authorization code');
+  }
+  return req;
+}
+
+export const oauthProvider: OAuthServerProvider = {
+  get clientsStore() { return clientsStore; },
+
+  authorize: startAuthorization,
+
+  async challengeForAuthorizationCode(client, code) {
+    return (await codeRequest(client, code)).codeChallenge;
+  },
+
+  async exchangeAuthorizationCode(client, code, _verifier, redirectUri, resource) {
+    const req = await codeRequest(client, code);
+    if (redirectUri !== undefined && redirectUri !== req.redirectUri) {
+      throw new InvalidGrantError('redirect_uri does not match the authorization request');
+    }
+    if (resource !== undefined && canonicalResource(resource) !== req.resource) {
+      throw new InvalidTargetError('resource does not match the authorization request');
+    }
+    // Single use: the first exchange wins.
+    const used = await prisma.oAuthAuthRequest.updateMany({
+      where: { id: req.id, usedAt: null }, data: { usedAt: new Date() },
+    });
+    if (used.count !== 1) throw new InvalidGrantError('Authorization code already used');
+    return issueTokens(client.client_id, req.userId!, req.scopes, req.resource, randomUUID());
+  },
+
+  async exchangeRefreshToken(client, refreshToken, scopes, resource) {
+    const row = await prisma.oAuthToken.findUnique({ where: { tokenHash: sha256(String(refreshToken)) } });
+    if (!row || row.kind !== 'refresh' || row.clientId !== client.client_id
+      || row.revokedAt || row.expiresAt < new Date()) {
+      throw new InvalidGrantError('Invalid or expired refresh token');
+    }
+    if (resource !== undefined && canonicalResource(resource) !== row.resource) {
+      throw new InvalidTargetError('resource does not match the original grant');
+    }
+    const granted = scopes?.length ? checkScopes(scopes) : row.scopes;
+    if (granted.some(s => !row.scopes.includes(s))) throw new InvalidScopeError('Scope exceeds the original grant');
+
+    // Rotation: a refresh token works once. A second use means it leaked, so
+    // the whole family (every token of this connection) is revoked.
+    const rotated = await prisma.oAuthToken.updateMany({ where: { id: row.id, usedAt: null }, data: { usedAt: new Date() } });
+    if (rotated.count !== 1) {
+      await revokeFamily(row.familyId);
+      throw new InvalidGrantError('Refresh token already used; the connection was revoked');
+    }
+    return issueTokens(client.client_id, row.userId, granted, row.resource, row.familyId);
+  },
+
+  async verifyAccessToken(token) {
+    const info = await verifyAccessToken(token);
+    if (!info) throw new InvalidTokenError('Invalid or expired access token');
+    return info.auth;
+  },
+
+  async revokeToken(client, request: OAuthTokenRevocationRequest) {
+    const row = await prisma.oAuthToken.findUnique({ where: { tokenHash: sha256(String(request.token)) } });
+    // RFC 7009: unknown tokens are not an error.
+    if (row && row.clientId === client.client_id) await revokeFamily(row.familyId);
+  },
+};
+
+/**
+ * Resolve an access token to its user. Null if unknown, expired, revoked or
+ * issued for another resource. Used by lib/request-auth.ts for /mcp.
+ */
+export async function verifyAccessToken(token: string): Promise<{ userId: string; userRole: string; auth: AuthInfo } | null> {
+  if (typeof token !== 'string' || !token.startsWith(ACCESS_PREFIX)) return null;
+  const row = await prisma.oAuthToken.findUnique({
+    where: { tokenHash: sha256(token) },
+    include: { user: { select: { role: true } } },
+  });
+  if (!row || row.kind !== 'access' || row.revokedAt || row.expiresAt < new Date()) return null;
+  if (row.resource !== canonicalResource(oauthUrls().resource)) return null;
+
+  prisma.oAuthToken.update({ where: { id: row.id }, data: { lastUsedAt: new Date() } })
+    .catch(err => console.error('[oauth] lastUsedAt update failed:', err instanceof Error ? err.message : err));
+
+  return {
+    userId: row.userId,
+    userRole: row.user.role,
+    auth: {
+      token, clientId: row.clientId, scopes: row.scopes,
+      expiresAt: Math.floor(row.expiresAt.getTime() / 1000),
+      resource: new URL(row.resource),
+      extra: { userId: row.userId },
+    },
+  };
+}
+
+// ── Connected apps (Settings) ───────────────────────────────────────────────
+
+/** Clients the user has a live connection with (an unexpired, unrevoked refresh token). */
+export async function listConnections(userId: string) {
+  const rows = await prisma.oAuthToken.findMany({
+    where: { userId, kind: 'refresh', revokedAt: null, usedAt: null, expiresAt: { gt: new Date() } },
+    include: { client: { select: { id: true, clientName: true, redirectUris: true, createdAt: true } } },
+    orderBy: { createdAt: 'desc' },
+  });
+  const byClient = new Map<string, { clientId: string; clientName: string; redirectHost: string; connectedAt: string; lastUsedAt: string | null }>();
+  for (const r of rows) {
+    if (byClient.has(r.clientId)) continue;
+    const access = await prisma.oAuthToken.findFirst({
+      where: { familyId: r.familyId, kind: 'access', lastUsedAt: { not: null } },
+      orderBy: { lastUsedAt: 'desc' }, select: { lastUsedAt: true },
+    });
+    let host = '';
+    try { host = new URL(r.client.redirectUris[0]).host; } catch { /* stored URIs are validated */ }
+    byClient.set(r.clientId, {
+      clientId: r.clientId,
+      clientName: r.client.clientName ?? 'MCP client',
+      redirectHost: host,
+      connectedAt: r.client.createdAt.toISOString(),
+      lastUsedAt: access?.lastUsedAt?.toISOString() ?? null,
+    });
+  }
+  return [...byClient.values()];
+}
+
+/** Disconnect: revoke every token the user holds for this client. */
+export async function revokeConnection(userId: string, clientId: string): Promise<number> {
+  const r = await prisma.oAuthToken.updateMany({
+    where: { userId, clientId, revokedAt: null }, data: { revokedAt: new Date() },
+  });
+  if (r.count === 0) throw NotFound('Connection');
+  return r.count;
+}
+
+/** Delete requests and tokens that expired more than a day ago. */
+export async function cleanupExpired(): Promise<{ requests: number; tokens: number }> {
+  const cutoff = new Date(Date.now() - OAUTH_CLEANUP_GRACE_MS);
+  const [requests, tokens] = await Promise.all([
+    prisma.oAuthAuthRequest.deleteMany({ where: { expiresAt: { lt: cutoff } } }),
+    prisma.oAuthToken.deleteMany({ where: { expiresAt: { lt: cutoff } } }),
+  ]);
+  return { requests: requests.count, tokens: tokens.count };
+}

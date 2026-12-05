@@ -41,7 +41,9 @@ async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
         const store = useAuthStore.getState();
         if (store.token) {
           store.clearAuth();
-          window.location.href = '/login';
+          // Come back here after signing in again (e.g. the OAuth consent page).
+          const here = window.location.pathname + window.location.search;
+          window.location.href = here.startsWith('/login') ? '/login' : `/login?next=${encodeURIComponent(here)}`;
         }
       }
       // Normalize Express error codes (e.g. "Bad Request" → "BadRequest") so they
@@ -178,6 +180,16 @@ export const api = {
     revoke: (id: string) =>
       request<{ success: boolean }>(`/mcp-tokens/${id}`, { method: 'DELETE' }),
   },
+  oauth: {
+    request: (id: string) => request<OAuthConsentInfo>(`/oauth/requests/${encodeURIComponent(id)}`),
+    decide: (requestId: string, approve: boolean) =>
+      request<{ redirectUrl: string }>('/oauth/consent', {
+        method: 'POST', body: JSON.stringify({ request: requestId, approve }),
+      }),
+    connections: () => request<OAuthConnection[]>('/oauth/connections'),
+    disconnect: (clientId: string) =>
+      request<{ revoked: boolean }>(`/oauth/connections/${encodeURIComponent(clientId)}`, { method: 'DELETE' }),
+  },
   startups: {
     list: () => request<import('@systemodel/shared-types').Startup[]>('/startups'),
     create: (name: string, slug: string) =>
@@ -288,6 +300,22 @@ export interface AiKeySaveResult {
   provider: string;
   maskedKey: string;
   model: string;
+}
+
+export interface OAuthConsentInfo {
+  clientName: string;
+  redirectHost: string;
+  scopes: string[];
+  resource: string;
+  expiresAt: string;
+}
+
+export interface OAuthConnection {
+  clientId: string;
+  clientName: string;
+  redirectHost: string;
+  connectedAt: string;
+  lastUsedAt: string | null;
 }
 
 export interface McpTokenInfo {

@@ -3,6 +3,7 @@ import { randomUUID } from 'crypto';
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
 import { createMcpServer } from '../mcp/server.js';
 import { authenticateBearer } from '../lib/request-auth.js';
+import { oauthUrls } from '../services/oauth-ops.js';
 
 const router: IRouter = Router();
 
@@ -48,15 +49,27 @@ setInterval(() => {
 }, 30 * 60 * 1000);
 
 // ─── Auth helper ──────────────────────────────────────────────────────────────
-// Supports both JWT (Bearer <jwt>) and MCP tokens (Bearer mcp_...).
-const extractUser = authenticateBearer;
+// Supports JWT, MCP tokens (mcp_...) and OAuth access tokens (smo_at_...).
+const extractUser = (req: Request) => authenticateBearer(req, { allowOAuth: true });
+
+/**
+ * 401 with the RFC 9728 pointer, so OAuth clients (claude.ai connector) can
+ * discover the authorization server. Must be a transport-level 401: a 200 with
+ * an error never triggers sign-in.
+ */
+function unauthorized(req: Request, res: Response): void {
+  const hadToken = req.headers.authorization?.startsWith('Bearer ');
+  res.setHeader('WWW-Authenticate', `Bearer resource_metadata="${oauthUrls().resourceMetadata}"`
+    + (hadToken ? ', error="invalid_token"' : ''));
+  res.status(401).json({ error: 'Unauthorized', message: 'Valid Bearer token required' });
+}
 
 // ─── POST /mcp — handle MCP JSON-RPC requests ────────────────────────────────
 
 router.post('/', async (req: Request, res: Response) => {
   const auth = await extractUser(req);
   if (!auth) {
-    res.status(401).json({ error: 'Unauthorized', message: 'Valid Bearer token required' });
+    unauthorized(req, res);
     return;
   }
   const { userId, userRole } = auth;
@@ -141,7 +154,7 @@ router.post('/', async (req: Request, res: Response) => {
 router.get('/', async (req: Request, res: Response) => {
   const auth = await extractUser(req); const userId = auth?.userId;
   if (!userId) {
-    res.status(401).json({ error: 'Unauthorized', message: 'Valid Bearer token required' });
+    unauthorized(req, res);
     return;
   }
 
@@ -165,7 +178,7 @@ router.get('/', async (req: Request, res: Response) => {
 router.delete('/', async (req: Request, res: Response) => {
   const auth = await extractUser(req); const userId = auth?.userId;
   if (!userId) {
-    res.status(401).json({ error: 'Unauthorized', message: 'Valid Bearer token required' });
+    unauthorized(req, res);
     return;
   }
 

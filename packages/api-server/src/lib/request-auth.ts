@@ -1,18 +1,30 @@
 /**
  * Bearer authentication shared by MCP and the SysML v2 API:
  * a long-lived MCP token (`mcp_…`, stored in the DB) or a session JWT.
+ * OAuth access tokens (`smo_at_…`, services/oauth-ops.ts) are bound to the MCP
+ * resource, so they are accepted only when the caller passes `allowOAuth`.
  */
 import type { Request } from 'express';
 import jwt from 'jsonwebtoken';
 import { prisma } from '../db.js';
+import { ACCESS_PREFIX, verifyAccessToken } from '../services/oauth-ops.js';
 
 export interface BearerUser { userId: string; userRole?: string }
 
-export async function authenticateBearer(req: Request): Promise<BearerUser | null> {
+export async function authenticateBearer(
+  req: Request, opts: { allowOAuth?: boolean } = {},
+): Promise<BearerUser | null> {
   const authHeader = req.headers.authorization;
   if (!authHeader?.startsWith('Bearer ')) return null;
 
   const token = authHeader.slice(7);
+
+  // OAuth access token (remote MCP connector): valid for /mcp only
+  if (token.startsWith(ACCESS_PREFIX)) {
+    if (!opts.allowOAuth) return null;
+    const oauth = await verifyAccessToken(token);
+    return oauth ? { userId: oauth.userId, userRole: oauth.userRole } : null;
+  }
 
   // MCP access token (long-lived, stored in DB)
   if (token.startsWith('mcp_')) {

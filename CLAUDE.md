@@ -89,7 +89,7 @@ src/
 
 PostgreSQL via Prisma ORM. Schema at `packages/api-server/prisma/schema.prisma`.
 
-**Models**: User, Startup, StartupMember, Project (recursive tree), SysMLFile, ElementLock, LockNotification, AuditLog, AiUsage, AiChatMessage, McpToken, AiProviderKey
+**Models**: User, Startup, StartupMember, Project (recursive tree), SysMLFile, ElementLock, LockNotification, AuditLog, AiUsage, AiChatMessage, McpToken, AiProviderKey, OAuthClient, OAuthAuthRequest, OAuthToken
 
 **Enums**: Role (VIEWER/EDITOR/ADMIN), ProjectType (SYSTEM/STARTUP/USER), StartupRole (SITE_ADMIN/STARTUP_ADMIN/STARTUP_USER), LockOperation (CHECK_OUT/CHECK_IN)
 
@@ -105,6 +105,7 @@ PostgreSQL via Prisma ORM. Schema at `packages/api-server/prisma/schema.prisma`.
 - `20260318160000_add_ai_provider_keys` — AI provider key storage
 - `20260320120000_add_reset_token_and_indexes` — Password reset tokens
 - `20260321120000_add_startups_element_locks_project_types` — **Startups, element locks, project types, display IDs, notifications, audit log**
+- `20261205120000_add_mcp_oauth` — OAuth clients, authorization requests, tokens (remote MCP connector)
 
 Run `prisma migrate deploy` when deploying.
 
@@ -169,6 +170,14 @@ MCP and AI chat tools are least-privilege (decision 2026-12-04, `claude_md_files
 - **Defense-in-depth**: `file-ops.ts` enforces it too: `CREATE_BLOCKED_SOURCES = {ai_chat}`, `DELETE_BLOCKED_SOURCES = {mcp, ai_chat}`, and `createFile(…, 'mcp')` re-checks ownership and duplicate names.
 - **API keys**: AES-256-GCM encrypted at rest, decrypted only in-memory during API call, never logged or sent to clients
 - File deletion remains available via REST API routes only
+
+### MCP OAuth (remote connector)
+claude.ai / Claude Code connect to `/mcp` via OAuth 2.0 (docs: `docs/mcp-oauth.md`; plan: `claude_md_files/systemodel-mcp-oauth-plan.md`). Systemodel is its own authorization server.
+- `services/oauth-ops.ts` implements the SDK's `OAuthServerProvider`; `routes/oauth.ts` mounts the SDK handlers under `/api/oauth/{authorize,token,register,revoke}` plus `/.well-known/oauth-*`. That router is mounted in `index.ts` **before** CORS, the JSON parser and the CSRF rule (cross-origin by design, `/token` is form-encoded). The SDK's `mcpAuthRouter` is not used: it would put the endpoints at the site root.
+- DCR only; every client is public (no secret). Redirect URIs: `https://claude.ai/api/mcp/auth_callback` or http loopback.
+- Opaque tokens stored as sha256 only: access `smo_at_` 1 h, refresh `smo_rt_` 30 d rotating; reuse revokes the family. `authenticateBearer(req, { allowOAuth: true })` only on `/mcp`; OAuth tokens are refused elsewhere. They carry identity only, so MCP least-privilege applies.
+- Consent: web route `/oauth/consent?req=` (JWT session; `/login?next=` via `utils/safe-next.ts`). Settings → MCP → Connected Apps lists and disconnects (`/api/oauth/connections`).
+- `/mcp` 401s carry `WWW-Authenticate: Bearer resource_metadata=…`. nginx needs the `/.well-known/oauth-` and `/oauth/consent` blocks from `docs/mcp-oauth.md`.
 
 ### MCP diagnostics
 - Same engine as the editor: diagram-service's parser (`parseSysMLText`). The `lsp-server` package is not used by the editor (dead code).
