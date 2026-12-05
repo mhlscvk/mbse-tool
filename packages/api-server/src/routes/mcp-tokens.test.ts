@@ -28,7 +28,7 @@ describe('mcp-tokens route — token management', () => {
 
   it('GET / masks tokens in response', async () => {
     mock.mcpToken.findMany.mockResolvedValue([
-      { id: 't1', name: 'Dev Token', token: 'mcp_ABCDEFGHIJKLMNOPQRSTUVWXYZabcdef12345678', lastUsed: null, expiresAt: null, revoked: false, createdAt: new Date() },
+      { id: 't1', name: 'Dev Token', token: 'mcp_ABCDEFGHIJKLMNOPQRSTUVWXYZabcdef12345678', lastUsed: null, expiresAt: null, revoked: false, createdAt: new Date() }, // secret-scan:allow (fake token fixture)
     ]);
     const tokens = await prisma.mcpToken.findMany({ where: { userId: 'user1' } });
     const masked = tokens.map((t: typeof tokens[number]) => ({
