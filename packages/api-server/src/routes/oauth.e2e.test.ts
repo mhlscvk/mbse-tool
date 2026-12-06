@@ -95,7 +95,7 @@ describe('OAuth for remote MCP clients (SDK client, real HTTP)', () => {
     expect(prm).toMatchObject({ resource: `${base}/mcp`, authorization_servers: [base] });
     const asm: any = await (await fetch(`${base}/.well-known/oauth-authorization-server`)).json();
     expect(asm).toMatchObject({
-      issuer: base, code_challenge_methods_supported: ['S256'], token_endpoint_auth_methods_supported: ['none'],
+      issuer: base, code_challenge_methods_supported: ['S256'], token_endpoint_auth_methods_supported: ['none', 'client_secret_post'],
       registration_endpoint: `${base}/api/oauth/register`, token_endpoint: `${base}/api/oauth/token`,
     });
   });

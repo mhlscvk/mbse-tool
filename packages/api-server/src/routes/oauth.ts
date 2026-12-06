@@ -11,6 +11,7 @@
  *   POST /api/oauth/token       code / refresh_token grants
  *   POST /api/oauth/register    dynamic client registration (RFC 7591)
  *   POST /api/oauth/revoke      (RFC 7009)
+ *   GET  /api/oauth/userinfo    sign-in clients only (sub, name, email)
  *
  * oauthAccountRouter (/api/oauth, signed-in web user, JSON + CSRF rules):
  *   GET    /requests/:id            consent page data
@@ -18,7 +19,7 @@
  *   GET    /connections             connected apps
  *   DELETE /connections/:clientId   disconnect
  */
-import { Router, type IRouter } from 'express';
+import express, { Router, type IRouter, type RequestHandler } from 'express';
 import { z } from 'zod';
 import { authorizationHandler } from '@modelcontextprotocol/sdk/server/auth/handlers/authorize.js';
 import { tokenHandler } from '@modelcontextprotocol/sdk/server/auth/handlers/token.js';
@@ -28,7 +29,8 @@ import { metadataHandler } from '@modelcontextprotocol/sdk/server/auth/handlers/
 import { requireAuth, type AuthRequest } from '../middleware/auth.js';
 import { asyncHandler } from '../lib/errors.js';
 import * as oauth from '../services/oauth-ops.js';
-import { OAUTH_SCOPES } from '../config/constants.js';
+import rateLimit from 'express-rate-limit';
+import { OAUTH_SCOPES, OAUTH_SIGNIN_SCOPES, RATE_LIMIT } from '../config/constants.js';
 
 /** RFC 8414 authorization server metadata. Endpoints live under /api/oauth. */
 export function authorizationServerMetadata() {
@@ -39,12 +41,14 @@ export function authorizationServerMetadata() {
     token_endpoint: `${u.api}/token`,
     registration_endpoint: `${u.api}/register`,
     revocation_endpoint: `${u.api}/revoke`,
+    userinfo_endpoint: u.userinfo,
     response_types_supported: ['code'],
     grant_types_supported: ['authorization_code', 'refresh_token'],
     code_challenge_methods_supported: ['S256'],
-    token_endpoint_auth_methods_supported: ['none'],
-    revocation_endpoint_auth_methods_supported: ['none'],
-    scopes_supported: [...OAUTH_SCOPES],
+    // none: public MCP clients; client_secret_post: pre-registered sign-in clients
+    token_endpoint_auth_methods_supported: ['none', 'client_secret_post'],
+    revocation_endpoint_auth_methods_supported: ['none', 'client_secret_post'],
+    scopes_supported: [...OAUTH_SCOPES, ...OAUTH_SIGNIN_SCOPES],
     authorization_response_iss_parameter_supported: true,
   };
 }
@@ -61,6 +65,42 @@ export function protectedResourceMetadata() {
   };
 }
 
+/**
+ * Sign-in clients are confidential: check their client_secret before the SDK
+ * handler, which compares secrets in plain text and so is never given one
+ * (the store keeps only a hash). Other clients pass through unchanged.
+ */
+function confidentialClientAuth(): RequestHandler[] {
+  return [
+    express.urlencoded({ extended: false }),
+    (req, res, next) => {
+      const body = (req.body ?? {}) as Record<string, unknown>;
+      oauth.checkClientSecret(body.client_id, body.client_secret).then((r) => {
+        if (r === 'invalid') {
+          res.status(401).set('Cache-Control', 'no-store')
+            .json({ error: 'invalid_client', error_description: 'Invalid client credentials' });
+          return;
+        }
+        next();
+      }).catch(next);
+    },
+  ];
+}
+
+/** GET /api/oauth/userinfo with a sign-in client's Bearer token. */
+const userinfoHandler: RequestHandler = (req, res, next) => {
+  const h = req.headers.authorization;
+  const token = h?.startsWith('Bearer ') ? h.slice(7) : '';
+  oauth.userinfo(token).then((info) => {
+    res.set('Cache-Control', 'no-store');
+    if (!info) {
+      res.status(401).set('WWW-Authenticate', 'Bearer error="invalid_token"').json({ error: 'invalid_token' });
+      return;
+    }
+    res.json(info);
+  }).catch(next);
+};
+
 export function oauthProtocolRouter(): IRouter {
   const router: IRouter = Router();
   const asMeta = metadataHandler(authorizationServerMetadata());
@@ -69,9 +109,11 @@ export function oauthProtocolRouter(): IRouter {
   router.use('/.well-known/oauth-protected-resource/mcp', prMeta);
   router.use('/.well-known/oauth-protected-resource', prMeta);
   router.use('/api/oauth/authorize', authorizationHandler({ provider: oauth.oauthProvider }));
-  router.use('/api/oauth/token', tokenHandler({ provider: oauth.oauthProvider }));
+  router.use('/api/oauth/token', confidentialClientAuth(), tokenHandler({ provider: oauth.oauthProvider }));
   router.use('/api/oauth/register', clientRegistrationHandler({ clientsStore: oauth.clientsStore }));
-  router.use('/api/oauth/revoke', revocationHandler({ provider: oauth.oauthProvider }));
+  router.use('/api/oauth/revoke', confidentialClientAuth(), revocationHandler({ provider: oauth.oauthProvider }));
+  router.get('/api/oauth/userinfo',
+    rateLimit({ ...RATE_LIMIT.api, standardHeaders: true, legacyHeaders: false }), userinfoHandler);
   return router;
 }
 

@@ -151,6 +151,7 @@ PostgreSQL via Prisma ORM. Schema at `packages/api-server/prisma/schema.prisma`.
 - `20261206120000_restore_project_updated_at` — data only: restores `updatedAt` of projects bumped by the sysmlUuid backfill on 2026-12-05 08:14:59
 - `20261206130000_restore_project_updated_at_2` — data only: same repair for two projects bumped on 2026-12-06 07:07:55, just before that fix was deployed
 - `20261206140000_add_mcp_token_scope` — additive: `mcp_tokens.scope` (null = full access; `sysml-api:read` = SysML v2 API only)
+- `20261206180000_add_oauth_client_kind` — additive: `oauth_clients.kind` (`mcp` default, `signin`) and `secretHash`
 
 Run `prisma migrate deploy` when deploying.
 
@@ -222,6 +223,7 @@ claude.ai / Claude Code connect to `/mcp` via OAuth 2.0 (docs: `docs/mcp-oauth.m
 - DCR only; every client is public (no secret). Redirect URIs: `https://claude.ai/api/mcp/auth_callback` or http loopback.
 - Opaque tokens stored as sha256 only: access `smo_at_` 1 h, refresh `smo_rt_` 30 d rotating; reuse revokes the family. `authenticateBearer(req, { allowOAuth: true })` only on `/mcp`; OAuth tokens are refused elsewhere. They carry identity only, so MCP least-privilege applies.
 - Consent: web route `/oauth/consent?req=` (JWT session; `/login?next=` via `utils/safe-next.ts`). Settings → MCP → Connected Apps lists and disconnects (`/api/oauth/connections`).
+- **Sign-in clients** (`kind = 'signin'`, e.g. `payanda-plm` for plm.payandalab.com): pre-registered with `prisma/oauth-client.ts` (secret on stdin, only its sha256 stored), confidential (`client_secret_post`, checked before the SDK token handler), scopes `openid profile email`. They get one 5-minute access token (no refresh) bound to `/api/oauth/userinfo` (`sub`, `name`, `email`); `/mcp` and the SysML v2 API refuse it. Docs: `docs/mcp-oauth.md` → Sign-in clients.
 - `/mcp` 401s carry `WWW-Authenticate: Bearer resource_metadata=…`. nginx needs the `/.well-known/oauth-` and `/oauth/consent` blocks from `docs/mcp-oauth.md`.
 
 ### MCP diagnostics
