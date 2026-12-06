@@ -1,5 +1,6 @@
 import type { SysMLModel, SysMLNode, SysMLConnection, SysMLNodeKind, DiagramDiagnostic } from '@systemodel/shared-types';
 import { ISQ_SUBPACKAGES, ISQ_OWN, SI_UNITS, QUANTITIES_DEFS } from './stdlib-quantities.generated.js';
+import { checkSatisfySubjectShadowing } from './satisfy-subject-check.js';
 
 // ─── Helpers ───────────────────────────────────────────────────────────────
 
@@ -3383,6 +3384,9 @@ export function parseSysMLText(uri: string, source: string, options: ParseOption
       }
     }
   }
+
+  // `satisfy R by X` where X is R's own (inherited) subject binds nothing.
+  if (!isStdlibFile) diagnostics.push(...checkSatisfySubjectShadowing(clean, nameMap, i => lineCol(source, i)));
 
   return { model: { uri, nodes, connections: uniqueConnections }, diagnostics };
 }
