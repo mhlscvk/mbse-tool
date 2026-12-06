@@ -122,5 +122,35 @@ await parse([{ name: 'Poison.sysml', content: ['package R {', '  import ISQ::*;'
 const r7 = await parse([libUser]);
 check(r7.status === 'ok', `library still resolves after broken library imports (got ${r7.status}: ${r7.issues.map(i => i.message).join('; ')})`);
 
+// Standard library lookup: the unit in `4.5 [kg]` references SI::kilogram by the
+// library's own id, which is not in the commit; /library/elements resolves it.
+async function library(ids) {
+  const res = await fetch(`${url}/library/elements`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', ...(token ? { 'x-internal-token': token } : {}) },
+    body: JSON.stringify({ ids }),
+  });
+  if (!res.ok) throw new Error(`library HTTP ${res.status}: ${await res.text()}`);
+  return res.json();
+}
+const inCommit = new Set(r1.elements.map(e => e['@id']));
+const unitRefs = r1.elements.filter(e => e['@type'] === 'FeatureReferenceExpression')
+  .map(e => e.referent?.['@id']).filter(id => id && !inCommit.has(id));
+const lib = await library([...new Set(unitRefs)]);
+const kgEl = lib.elements.find(e => e.qualifiedName === 'SI::kilogram');
+check(kgEl?.declaredShortName === 'kg' && kgEl['@type'] === 'AttributeUsage', `library: [kg] referent resolves to SI::kilogram <kg> (${lib.elements.length}/${new Set(unitRefs).size} referents found)`);
+// The id is derived from the library, so it is the same in every pilot process.
+check(kgEl?.['@id'] === 'bb1d79c2-1306-5b35-a807-93e46fc3431c', 'library: SI::kilogram has its stable id');
+const external = new Set();
+for (const e of r1.elements) for (const v of Object.values(e)) for (const r of [v].flat()) {
+  if (r && typeof r === 'object' && r['@id'] && !inCommit.has(r['@id'])) external.add(r['@id']);
+}
+const all = await library([...external].slice(0, 1000));
+console.log(`library: ${all.elements.length}/${Math.min(external.size, 1000)} external references resolved`);
+check(all.elements.length > 0 && all.elements.every(e => e.isLibraryElement && (!e.name || e.qualifiedName)),
+  'library: resolved references are library elements; named ones carry a qualified name');
+const user = await library([r1.elements[0]['@id']]);
+check(user.elements.length === 0 && user.missing.length === 1, 'library: a user element id is not answered from the library');
+
 console.log(failed ? `\n${failed} check(s) FAILED` : '\nALL SMOKE CHECKS PASSED');
 process.exit(failed ? 1 : 0);

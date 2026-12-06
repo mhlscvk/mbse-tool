@@ -2,7 +2,8 @@
  * Read side of the SysML v2 API (Systems Modeling API and Services 1.0,
  * read-only subset): projects, the single `main` branch, commits, elements,
  * roots and relationships. Response shapes follow the OMG OpenAPI schemas;
- * the only addition is `x-systemodel-parse` on commits.
+ * the additions are `x-systemodel-parse` on commits and standard library
+ * element summaries from elements/{id} (see sysml-library.ts).
  *
  * Access: listing = projects the caller owns plus projects of startups they
  * belong to (other users' projects are never listed). Single-project access =
@@ -13,6 +14,7 @@ import { assertProjectAccess } from '../lib/auth-helpers.js';
 import { projectUuid, mainBranchUuid, UUID_RE } from '../lib/sysml-uuid.js';
 import { SYSML_PAGE_SIZE_DEFAULT, SYSML_PAGE_SIZE_MAX, SYSML_PARSE_WAIT_MS } from '../config/constants.js';
 import { ensureInitialCommit } from './sysml-commits.js';
+import { getLibraryElement, LibraryUnavailable } from './sysml-library.js';
 
 export class ApiError extends Error {
   constructor(public status: number, message: string) { super(message); }
@@ -289,10 +291,28 @@ export async function getElement(apiId: string, commitId: string, elementId: str
     where: { commitId_elementId: { commitId: c.id, elementId: elementId.toLowerCase() } },
     select: { dataSha256: true },
   });
-  if (!row) throw notFound('Element');
+  if (!row) return libraryElementOr404(elementId);
   const [data] = await elementData([row]);
   if (!data) throw notFound('Element');
   return data;
+}
+
+/**
+ * An id that is not in the commit may be a standard library element the model
+ * references (e.g. SI::kilogram in `0.9 [kg]`): answer it with the library
+ * summary from the pilot, else 404.
+ */
+async function libraryElementOr404(elementId: string): Promise<Record<string, unknown>> {
+  try {
+    const lib = await getLibraryElement(elementId);
+    if (lib) return lib;
+  } catch (err) {
+    if (err instanceof LibraryUnavailable) {
+      throw new ApiError(503, 'Element not in this commit; the standard library lookup is unavailable, retry later');
+    }
+    throw err;
+  }
+  throw notFound('Element');
 }
 
 export type Direction = 'in' | 'out' | 'both';
