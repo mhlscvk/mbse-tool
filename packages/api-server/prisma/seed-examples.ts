@@ -146,13 +146,11 @@ export async function importExamples() {
     console.log('Created system user: system@systemodel.com');
   }
 
-  // Import English demo examples (excluding "Standard Libraries" — that is
-  // its own top-level system project, shared across languages).
+  // Import English demo examples.
   const en = await importExamplesFrom({
     sourceDir: EXAMPLES_DIR,
     rootName: 'Examples',
     systemUserId: systemUser.id,
-    excludeDirs: ['Standard Libraries'],
   });
   // Import Turkish demo examples (best-effort: skips if directory absent).
   const tr = await importExamplesFrom({
@@ -160,17 +158,15 @@ export async function importExamples() {
     rootName: 'Örnekler',
     systemUserId: systemUser.id,
   });
-  // Import the OMG Standard Libraries as its own top-level system project.
-  // Source is examples/Standard Libraries/ on disk; surfaced in the UI as
-  // a sibling of Examples/Örnekler that is visible in every language.
-  const stdLibDir = join(EXAMPLES_DIR, 'Standard Libraries');
-  const stdLib = await importExamplesFrom({
-    sourceDir: stdLibDir,
-    rootName: 'Standard Libraries',
-    systemUserId: systemUser.id,
+  // The copies of the OMG standard library ("Standard Libraries") were removed:
+  // the SysML pilot rejects files named like library packages, and the parser
+  // has the library built in. Drop the project left by earlier imports.
+  const removed = await prisma.project.deleteMany({
+    where: { name: 'Standard Libraries', isSystem: true, ownerId: systemUser.id },
   });
+  if (removed.count) console.log(`Removed ${removed.count} "Standard Libraries" project(s).`);
 
-  console.log(`Total: ${en.dirs + tr.dirs + stdLib.dirs} subprojects, ${en.files + tr.files + stdLib.files} files.`);
+  console.log(`Total: ${en.dirs + tr.dirs} subprojects, ${en.files + tr.files} files.`);
 }
 
 // ─── Main ────────────────────────────────────────────────────────────────────

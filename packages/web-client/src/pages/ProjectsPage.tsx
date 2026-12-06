@@ -523,7 +523,6 @@ export default function ProjectsPage() {
             {(() => {
               // Hide the system-examples root that does not match the UI
               // language ("Examples" in TR mode, "Örnekler" in EN mode).
-              // "Standard Libraries" is always visible (language-neutral).
               const hiddenSystemRoot = language === 'tr' ? 'Examples' : 'Örnekler';
               const isHiddenLangSystemRoot = (p: Project) =>
                 p.projectType === 'SYSTEM' && !p.parentId && p.name === hiddenSystemRoot;

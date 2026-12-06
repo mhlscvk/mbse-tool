@@ -170,9 +170,9 @@ for (const clash of [
     `library-name clash is rejected: ${clash.split('\n')[0]}`);
 }
 {
-  // The Examples project ships copies of the library ("Standard Libraries");
-  // parsing them used to break Parts, Allocations, … for every later request.
-  const libDir = join(here, '../../api-server/prisma/examples/Standard Libraries/Systems Library');
+  // Copies of the library's own files (the Examples project used to ship them)
+  // broke Parts, Allocations, … for every later request.
+  const libDir = join(here, '../lib/sysml.library/Systems Library');
   const copies = readdirSync(libDir).filter(f => f.endsWith('.sysml')).sort()
     .map(name => ({ name, content: readFileSync(join(libDir, name), 'utf8') }));
   await parse(copies, { issuesOnly: true });
