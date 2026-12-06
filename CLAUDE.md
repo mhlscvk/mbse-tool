@@ -232,7 +232,7 @@ claude.ai / Claude Code connect to `/mcp` via OAuth 2.0 (docs: `docs/mcp-oauth.m
   - The pilot is stricter than the editor, e.g. a plain `import X::*;` is an error there (needs `private`/`public import`).
 - Pilot index safety: removing a request's file from the pilot's shared index also drops any library entry with the same name, so every later request mis-resolves the library while `/health` still says ok. Two guards:
   - A file with syntax errors is never indexed (its error-recovered parse could export a name like `ScalarValues`).
-  - A file whose top-level element has a library package's name (the Examples project's "Standard Libraries" copies, `package Connections`, `package UseCases`) is neither indexed nor validated; it fails with "'X' is the name of a standard library package … Rename it."
+  - A file whose top-level element has a library package's name (a copy of a library file, `package Connections`, `package UseCases`; the Examples' "Standard Libraries" copies were removed for this reason) is neither indexed nor validated; it fails with "'X' is the name of a standard library package … Rename it."
   - After each request the canary checks that 15 library packages are still indexed (`ModelExporter.CANARY_PACKAGES`); if not, `/health` turns 503 and the process exits (code 70) for PM2 to restart it.
   - `smoke.mjs` covers all three, and checks that every repo example (EN and TR, one parse per subproject folder) has no pilot errors.
 - api-server `services/diagnostics-ops.ts` → diagram-service `POST /internal/diagnostics`. That endpoint is loopback-only, rejects requests carrying `X-Forwarded-For`/`X-Real-IP`, and requires `x-internal-token` when `INTERNAL_API_TOKEN` is set. Env: `DIAGRAM_SERVICE_URL` (default `http://localhost:3002`).
