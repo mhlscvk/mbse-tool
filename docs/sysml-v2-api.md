@@ -4,7 +4,7 @@ Systemodel publishes each project's model through the OMG **Systems Modeling API
 
 Base URL: `https://systemodel.com/api/sysml/v2`
 
-Authentication: `Authorization: Bearer <token>`, using either a session JWT or an MCP token (`mcp_…`, created in Settings).
+Authentication: `Authorization: Bearer <token>`, using either a session JWT or an MCP token (`mcp_…`, created in Settings). For a service that only reads the model, create the token with `"scope": "sysml-api:read"` (`POST /api/mcp-tokens`): it works here and nowhere else, so it cannot use MCP or change files.
 
 ## Endpoints
 

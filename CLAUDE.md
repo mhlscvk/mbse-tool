@@ -150,6 +150,7 @@ PostgreSQL via Prisma ORM. Schema at `packages/api-server/prisma/schema.prisma`.
 - `20261205120000_add_mcp_oauth` — OAuth clients, authorization requests, tokens (remote MCP connector)
 - `20261206120000_restore_project_updated_at` — data only: restores `updatedAt` of projects bumped by the sysmlUuid backfill on 2026-12-05 08:14:59
 - `20261206130000_restore_project_updated_at_2` — data only: same repair for two projects bumped on 2026-12-06 07:07:55, just before that fix was deployed
+- `20261206140000_add_mcp_token_scope` — additive: `mcp_tokens.scope` (null = full access; `sysml-api:read` = SysML v2 API only)
 
 Run `prisma migrate deploy` when deploying.
 
@@ -258,6 +259,7 @@ OMG Systems Modeling API and Services 1.0 at `/api/sysml/v2` (`routes/sysml-api.
 - **Standard library ids** (`services/sysml-library.ts`): commits hold only project elements. `GET …/elements/{id}` with an id not in the commit asks pilot `POST /library/elements` (`LibraryIndex.java`, ~108k elements, warmed in the background after load) and returns a summary (`@type`, names, `qualifiedName`, `isLibraryElement: true`); pilot down → 503. Library ids are the pilot's name-based UUIDv5, stable across processes for one library version (docs: `docs/sysml-v2-api.md` → Standard library elements).
 - **Identity (idScheme 1):** `StableIds.java`. `@id = UUIDv5(projectUuid, "1|" + natural key)`; project @id = `UUIDv5(SYSTEMODEL_NS, "project:" + id)` (`lib/sysml-uuid.ts`). Collisions get a position suffix and a warning. `Project.sysmlIdScheme` is fixed once set.
 - **Access:** listing = owned + startup-member projects; single project = `assertProjectAccess`. Auth is a JWT or `mcp_` token (`lib/request-auth.ts`, shared with `/mcp`).
+- **Read-only tokens:** an `mcp_` token with `scope = 'sysml-api:read'` (`McpToken.scope`, `TOKEN_SCOPE_SYSML_API_READ`) is accepted only by the SysML v2 API (`acceptScope`); `/mcp` refuses it. A null scope is a full token, as before. Settings → MCP shows a "read-only" badge; expiry and revoke work as for any token. Used by the Payanda live-sync service (`payanda-live-sync`).
 - **Pilot:** jupyter-sysml-kernel 0.63.1, unmodified. `scripts/fetch-pilot.sh` downloads it (sha256-pinned) into `lib/` (gitignored). The wrapper jar `prebuilt/sysml-pilot.jar` is committed because prod has a JRE only; rebuild with `scripts/build.sh` after editing `src/`. PM2 app `sysml-pilot`: `-Xmx768m`, `max_memory_restart 1200M` (the library index needs headroom; server has 3.8 GB).
 
 ## Security Highlights

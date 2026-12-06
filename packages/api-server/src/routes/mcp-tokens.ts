@@ -4,6 +4,7 @@ import { z } from 'zod';
 import { requireAuth, type AuthRequest } from '../middleware/auth.js';
 import { prisma } from '../db.js';
 import { asyncHandler, NotFound, BadRequest } from '../lib/errors.js';
+import { MCP_TOKEN_SCOPES } from '../config/constants.js';
 
 const router: IRouter = Router();
 router.use(requireAuth);
@@ -14,7 +15,7 @@ router.get('/', asyncHandler(async (req: AuthRequest, res) => {
   const tokens = await prisma.mcpToken.findMany({
     where: { userId: req.userId! },
     orderBy: { createdAt: 'desc' },
-    select: { id: true, name: true, token: true, lastUsed: true, expiresAt: true, revoked: true, createdAt: true },
+    select: { id: true, name: true, token: true, scope: true, lastUsed: true, expiresAt: true, revoked: true, createdAt: true },
   });
 
   const masked = tokens.map((t: typeof tokens[number]) => ({
@@ -30,6 +31,8 @@ router.get('/', asyncHandler(async (req: AuthRequest, res) => {
 const createSchema = z.object({
   name: z.string().min(1).max(100),
   expiresInDays: z.number().int().min(1).max(365).optional(),
+  /** Omit for a full MCP token; `sysml-api:read` for a SysML v2 API read-only token. */
+  scope: z.enum(MCP_TOKEN_SCOPES).optional(),
 });
 
 router.post('/', asyncHandler(async (req: AuthRequest, res) => {
@@ -50,12 +53,12 @@ router.post('/', asyncHandler(async (req: AuthRequest, res) => {
     : null;
 
   const record = await prisma.mcpToken.create({
-    data: { userId: req.userId!, token, name: body.name, expiresAt },
+    data: { userId: req.userId!, token, name: body.name, expiresAt, scope: body.scope ?? null },
   });
 
   res.status(201).json({
     data: {
-      id: record.id, name: record.name, token,
+      id: record.id, name: record.name, token, scope: record.scope,
       expiresAt: record.expiresAt?.toISOString() ?? null,
       createdAt: record.createdAt.toISOString(),
     },

@@ -222,6 +222,8 @@ model McpToken {
   lastUsed  DateTime?
   expiresAt DateTime?
   revoked   Boolean   @default(false)
+  /// null = full MCP + SysML API access; "sysml-api:read" = SysML v2 API (GET) only
+  scope     String?
   createdAt DateTime  @default(now())
 
   @@index([token])

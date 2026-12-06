@@ -7,6 +7,7 @@
 import { Router, type IRouter, type Request, type Response, type NextFunction } from 'express';
 import { authenticateBearer, type BearerUser } from '../lib/request-auth.js';
 import * as api from '../services/sysml-api.js';
+import { TOKEN_SCOPE_SYSML_API_READ } from '../config/constants.js';
 
 const router: IRouter = Router();
 
@@ -18,7 +19,8 @@ function sendError(res: Response, status: number, description: string): void {
 
 router.use(async (req: Authed, res: Response, next: NextFunction) => {
   try {
-    const user = await authenticateBearer(req);
+    // Only GET routes exist below, so a read-only token cannot do more here.
+    const user = await authenticateBearer(req, { acceptScope: TOKEN_SCOPE_SYSML_API_READ });
     if (!user) { sendError(res, 401, 'Valid Bearer token required (session JWT or mcp_ token)'); return; }
     req.sysmlUser = user;
     next();
