@@ -19,6 +19,7 @@ package RequirementsAdvanced {
     /* Requirement with concern */
     concern def SafetyConcern {
         doc /* Stakeholders are concerned about vehicle safety. */
+        subject vehicle : Vehicle;
         stakeholder regulatoryBody;
     }
 
@@ -34,7 +35,7 @@ package RequirementsAdvanced {
     }
 
     requirement brakingSpec : BrakingRequirement {
-        subject brakes : BrakingSystem;
+        doc /* Inherits its subject, brakingSystem, from BrakingRequirement. */
     }
 
     concern safetyConcern : SafetyConcern;
