@@ -79,7 +79,7 @@ export function extractPackageSymbols(content: string): ExternalPackages {
   return result;
 }
 
-function mergeInto(target: ExternalPackages, source: ExternalPackages): void {
+export function mergePackageSymbols(target: ExternalPackages, source: ExternalPackages): void {
   for (const pkgName of Object.keys(source)) {
     const entries = target[pkgName] ?? (target[pkgName] = dict<StdlibEntry>());
     for (const defName of Object.keys(source[pkgName])) {
@@ -100,7 +100,7 @@ export function diagnoseProject(files: ProjectFileInput[], onlyNames?: Set<strin
   files.forEach((file, i) => {
     if (onlyNames && !onlyNames.has(file.name)) return;
     const external: ExternalPackages = dict();
-    symbolsByFile.forEach((symbols, j) => { if (j !== i) mergeInto(external, symbols); });
+    symbolsByFile.forEach((symbols, j) => { if (j !== i) mergePackageSymbols(external, symbols); });
     const { diagnostics } = parseSysMLText(`file:///${file.name}`, file.content, { externalPackages: external });
     out.push({ name: file.name, diagnostics });
   });

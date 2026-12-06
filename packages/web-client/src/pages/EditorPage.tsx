@@ -19,6 +19,9 @@ import { computeDiffHunks, type DiffHunk } from '../utils/line-diff.js';
 
 const AUTOSAVE_DEBOUNCE_MS = 1500;
 const MIN_PANE_PCT = 15; // minimum pane width as % of container
+// Sibling files sent to the diagram service (its message cap is 10 MB).
+const DIAGRAM_CONTEXT_MAX_FILES = 200;
+const DIAGRAM_CONTEXT_MAX_CHARS = 8_000_000;
 
 export default function EditorPage() {
   const { projectId, fileId } = useParams<{ projectId: string; fileId: string }>();
@@ -559,6 +562,34 @@ export default function EditorPage() {
   // the callback (and tearing down the SSE EventSource) on every keystroke.
   const contentRef = useRef(content);
   contentRef.current = content;
+  const diagramOptsRef = useRef({ viewType, showInherited });
+  diagramOptsRef.current = { viewType, showInherited };
+
+  // Give the diagram service the project's other files, so `import Sibling::*`
+  // resolves in the editor as it does in MCP get_diagnostics.
+  useEffect(() => {
+    if (!projectId || !fileId) return;
+    let cancelled = false;
+    (async () => {
+      const list = await api.files.list(projectId);
+      const others = list.filter((f) => f.id !== fileId).slice(0, DIAGRAM_CONTEXT_MAX_FILES);
+      const files = await Promise.all(others.map((f) => api.files.get(projectId, f.id)));
+      const context: { name: string; content: string }[] = [];
+      let total = 0;
+      for (const f of files) {
+        total += f.content.length;
+        if (total > DIAGRAM_CONTEXT_MAX_CHARS) break;
+        context.push({ name: f.name, content: f.content });
+      }
+      if (cancelled) return;
+      diagramClient.setContext(context);
+      if (contentRef.current) {
+        const { viewType: vt, showInherited: si } = diagramOptsRef.current;
+        diagramClient.sendText(`file://${fileId}`, contentRef.current, vt, si);
+      }
+    })().catch(() => { /* no context: sibling imports stay unresolved */ });
+    return () => { cancelled = true; diagramClient.setContext(null); };
+  }, [projectId, fileId]);
 
   const handleAiFileEdited = useCallback(async () => {
     if (!projectId || !fileId) return;

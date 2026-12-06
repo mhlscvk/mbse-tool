@@ -298,3 +298,45 @@ describe('WebSocket Server: rate limiting', () => {
     ws.close();
   });
 });
+
+describe('WebSocket Server: sibling-file context', () => {
+  let srv: Awaited<ReturnType<typeof startServer>> | null = null;
+  afterEach(async () => { if (srv) await srv.close(); srv = null; });
+
+  const MAIN = 'package Main {\n  private import Core::*;\n  part p : Engine;\n}';
+  const CORE = 'package Core {\n  part def Engine;\n}';
+
+  function exchange(port: number, messages: unknown[]): Promise<{ kind: string; message?: string; diagnostics?: { message: string }[] }> {
+    return new Promise((resolve, reject) => {
+      const ws = new WebSocket(`ws://127.0.0.1:${port}/diagram`);
+      ws.on('open', () => { for (const m of messages) ws.send(JSON.stringify(m)); });
+      ws.on('message', (data) => { resolve(JSON.parse(data.toString())); ws.close(); });
+      ws.on('error', reject);
+      setTimeout(() => reject(new Error('timeout')), 5000);
+    });
+  }
+  const text = (r: { diagnostics?: { message: string }[] }) => (r.diagnostics ?? []).map((d) => d.message).join('\n');
+
+  it('without context, a sibling package import is not recognized', async () => {
+    srv = await startServer([]);
+    const r = await exchange(srv.port, [{ kind: 'parse', uri: 'file://main', content: MAIN }]);
+    expect(text(r)).toMatch(/Package 'Core' is not a recognized standard library package/);
+  });
+
+  it('with context, the sibling package and its definitions resolve', async () => {
+    srv = await startServer([]);
+    const r = await exchange(srv.port, [
+      { kind: 'context', files: [{ name: 'Core.sysml', content: CORE }] },
+      { kind: 'parse', uri: 'file://main', content: MAIN },
+    ]);
+    expect(r.kind).toBe('model');
+    expect(text(r)).not.toMatch(/not a recognized standard library package/);
+    expect(text(r)).not.toMatch(/Engine/);
+  });
+
+  it('rejects a malformed context', async () => {
+    srv = await startServer([]);
+    const r = await exchange(srv.port, [{ kind: 'context', files: [{ name: 'x', content: 1 }] }]);
+    expect(r.kind).toBe('error');
+  });
+});

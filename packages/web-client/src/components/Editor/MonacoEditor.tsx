@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useImperativeHandle, forwardRef, useState } from 'react';
 import * as monaco from 'monaco-editor';
 import { parseSysmlElementRanges } from '../../utils/sysml-helpers.js';
+import { SYSML_KEYWORDS } from '../../utils/sysml-keywords.js';
 import type { DiffHunk } from '../../utils/line-diff.js';
 
 // ─── Register SysML v2 language ────────────────────────────────────────────
@@ -13,16 +14,8 @@ monaco.languages.register({
 });
 
 monaco.languages.setMonarchTokensProvider('sysml', {
-  keywords: [
-    'package', 'part', 'attribute', 'connect', 'flow', 'action', 'state',
-    'port', 'def', 'use', 'import', 'public', 'private', 'protected',
-    'abstract', 'ref', 'in', 'out', 'inout', 'return', 'if', 'else',
-    'loop', 'do', 'then', 'first', 'transition', 'specializes', 'redefines', 'about', 'comment',
-    'doc', 'language', 'metadata', 'item', 'connection', 'interface',
-    'allocation', 'satisfy', 'verify', 'concern', 'stakeholder', 'view',
-    'viewpoint', 'render', 'subject', 'expose', 'accept', 'entry', 'exit',
-    'parallel', 'concurrent', 'exhibit', 'perform', 'require', 'subsets',
-  ],
+  // Every reserved keyword of the SysML v2 textual notation (SysML v2.0, 8.2.2.1.2).
+  keywords: SYSML_KEYWORDS,
   typeKeywords: ['Boolean', 'Integer', 'Real', 'String', 'Anything', 'Natural', 'Float', 'Rational', 'Complex'],
   stdlib: ['ScalarValues', 'ISQ', 'ISQBase', 'SI', 'Quantities'],
   tokenizer: {
