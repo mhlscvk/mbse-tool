@@ -24,7 +24,7 @@ It wraps the **OMG SysML v2 Pilot Implementation**, using conda-forge `jupyter-s
 ```bash
 bash scripts/fetch-pilot.sh   # downloads + sha256-checks the pinned pilot into lib/ (idempotent)
 bash scripts/build.sh         # needs a JDK 21; writes prebuilt/sysml-pilot.jar (committed)
-bash scripts/start.sh         # what PM2 runs: java -Xmx512m -cp prebuilt/…:lib/… PilotServer
+bash scripts/start.sh         # what PM2 runs: java -Xmx768m -cp prebuilt/…:lib/… PilotServer
 ```
 
 Production only needs a Java 21 JRE (`openjdk-21-jre-headless`) and the committed `prebuilt/sysml-pilot.jar`. Rebuild and commit the jar whenever `src/` changes.
@@ -37,8 +37,8 @@ These figures come from the Faz 0 measurement: PayandaCore, 3 files, run with `-
 | --- | --- |
 | Library load | 5–8 s on every restart. `/health` reports `loading` meanwhile, and api-server retries. |
 | Parse | about 0.5–1.5 s per file |
-| Heap | about 135 MB live after loading; the heap is capped at 512 MB |
-| Resident memory (RSS) | about 400 MB peak. The PM2 process restarts at `max_memory_restart: 800M`. |
+| Heap | about 135 MB live after loading, plus about 40 MB for the standard library index (built in the background after loading); production measured 342–390 MB used after the index was built. The heap is capped at 768 MB (raised from 512 MB on 2026-12-06). |
+| Resident memory (RSS) | about 400 MB peak in Faz 0; about 600 MB in production with the library index. The PM2 process restarts at `max_memory_restart: 1200M`. |
 
 ## Upgrading the pilot
 
