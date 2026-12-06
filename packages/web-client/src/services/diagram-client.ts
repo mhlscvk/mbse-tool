@@ -21,6 +21,8 @@ export class DiagramClient {
   private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
   private intentionalClose = false;
   private pendingText: { uri: string; content: string; viewType?: ViewType; showInherited?: boolean } | null = null;
+  /** Sibling files of the open file; re-sent on every (re)connect. */
+  private context: { name: string; content: string }[] | null = null;
 
   connect(): void {
     // Clean up any pending reconnect
@@ -44,8 +46,10 @@ export class DiagramClient {
     this.ws.onopen = () => {
       console.log('[Diagram] Connected to diagram service');
       this.reconnectDelay = 2000;
+      if (this.context) this.ws?.send(JSON.stringify({ kind: 'context', files: this.context }));
       if (this.pendingText) {
-        this.sendText(this.pendingText.uri, this.pendingText.content, this.pendingText.viewType);
+        const p = this.pendingText;
+        this.sendText(p.uri, p.content, p.viewType, p.showInherited);
         this.pendingText = null;
       }
     };
@@ -89,6 +93,18 @@ export class DiagramClient {
     this.ws.send(JSON.stringify({ kind: 'parse', uri, content, viewType, showInherited }));
   }
 
+  /**
+   * Set the open file's sibling files (null clears them). Their packages
+   * resolve `import Sibling::*` in the next parses; send the text again after
+   * this to refresh the diagnostics.
+   */
+  setContext(files: { name: string; content: string }[] | null): void {
+    this.context = files;
+    if (this.ws?.readyState === WebSocket.OPEN) {
+      this.ws.send(JSON.stringify({ kind: 'context', files: files ?? [] }));
+    }
+  }
+
   /** Send a pre-built AST model (future: from LSP) */
   sendModel(model: SysMLModel): void {
     if (this.ws?.readyState === WebSocket.OPEN) {
@@ -113,6 +129,7 @@ export class DiagramClient {
 
   disconnect(): void {
     this.intentionalClose = true;
+    this.context = null;
     if (this.reconnectTimer) {
       clearTimeout(this.reconnectTimer);
       this.reconnectTimer = null;
