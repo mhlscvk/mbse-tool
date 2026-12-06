@@ -304,6 +304,8 @@ export interface AiKeySaveResult {
 
 export interface OAuthConsentInfo {
   clientName: string;
+  /** 'signin': the client only learns the user's id, name and email. */
+  kind?: 'mcp' | 'signin';
   redirectHost: string;
   scopes: string[];
   resource: string;

@@ -368,6 +368,11 @@ model OAuthClient {
   redirectUris String[]
   /// Registered client metadata as returned to the client (never a secret)
   metadata     Json
+  /// mcp = public MCP client (dynamic registration); signin = pre-registered
+  /// confidential client that may only read the user's identity (userinfo)
+  kind         String             @default("mcp")
+  /// signin clients: sha256 of the client secret (the secret itself is never stored)
+  secretHash   String?
   createdAt    DateTime           @default(now())
   lastUsedAt   DateTime?
   authRequests OAuthAuthRequest[]

@@ -75,7 +75,7 @@ export function createFakePrisma() {
   const users = new Map<string, Row>();
   const db: Row = {};
   db.oAuthClient = model(
-    d => ({ createdAt: new Date(), lastUsedAt: null, clientName: null }),
+    d => ({ createdAt: new Date(), lastUsedAt: null, clientName: null, kind: 'mcp', secretHash: null }),
     r => r,
   );
   db.oAuthAuthRequest = model(
@@ -92,7 +92,8 @@ export function createFakePrisma() {
     }),
   );
   db.$transaction = async (ops: Promise<unknown>[]) => Promise.all(ops);
-  db.addUser = (id: string, role = 'EDITOR') => users.set(id, { id, role });
+  db.addUser = (id: string, role = 'EDITOR', email = `${id}@example.com`, name = `User ${id}`) =>
+    users.set(id, { id, role, email, name });
   db.reset = () => {
     users.clear();
     for (const m of ['oAuthClient', 'oAuthAuthRequest', 'oAuthToken']) db[m].rows.length = 0;

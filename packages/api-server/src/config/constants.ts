@@ -103,6 +103,14 @@ export const OAUTH_CODE_TTL_MS = 60 * 1000;
 /** `mcp` = the MCP tools; `offline_access` is advertised so clients ask for refresh tokens. */
 export const OAUTH_SCOPES = ['mcp', 'offline_access'] as const;
 /**
+ * Scopes of a sign-in client (`OAuthClient.kind = 'signin'`, e.g. payanda-plm).
+ * Its tokens are bound to the userinfo resource: they read the user's id
+ * (`openid`), name (`profile`) and email (`email`) and nothing else.
+ */
+export const OAUTH_SIGNIN_SCOPES = ['openid', 'profile', 'email'] as const;
+/** Sign-in clients get an access token only (no refresh token), valid this long. */
+export const OAUTH_SIGNIN_ACCESS_TOKEN_TTL_S = 5 * 60;
+/**
  * Redirect URIs a dynamically registered client may use: claude.ai (web, desktop,
  * mobile) exactly, plus http loopback on any port (Claude Code, RFC 8252).
  */

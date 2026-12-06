@@ -69,3 +69,17 @@ Use `https://systemodel.com/mcp` exactly, not `www.`: the token is bound to that
 - Claude reaches the server from `160.79.104.0/21` and `153.61.208.0/20`. There is no IP restriction on systemodel.com.
 - The server needs a public A record.
 - Discovery, registration and token responses must arrive within 10 s.
+
+## Sign-in clients (Payanda plm)
+Besides the public MCP clients, the authorization server has **sign-in clients**: web apps that only need to know who the user is. The first is `payanda-plm` (https://plm.payandalab.com).
+- **Pre-registered on the server, never via dynamic registration.** `OAuthClient.kind = 'signin'`; only the sha256 of the client secret is stored (`secretHash`). Register or rotate:
+  ```
+  <secret> | npx tsx prisma/oauth-client.ts signin payanda-plm "Payanda plm" https://plm.payandalab.com/auth/callback
+  npx tsx prisma/oauth-client.ts list
+  ```
+  Run it in `packages/api-server` with the server's `.env`. The secret comes on stdin and is never printed. Re-running rotates it and revokes the client's live tokens.
+- **Flow:** authorization code + PKCE (S256), `client_secret_post` at `/api/oauth/token`. The redirect URI must match exactly.
+- **Scopes:** `openid profile email` (`openid` is always granted). `mcp` and `offline_access` are refused.
+- **Token:** one access token, 5 minutes, no refresh token. It is bound to the userinfo resource (`/api/oauth/userinfo`), so `/mcp`, the SysML v2 API and every other endpoint refuse it. MCP tokens are refused by userinfo.
+- **Userinfo:** `GET /api/oauth/userinfo` with the Bearer token returns `sub` (Systemodel user id), `name` (with `profile`) and `email` (with `email`). Announced as `userinfo_endpoint` in `/.well-known/oauth-authorization-server`.
+- **Consent page:** shows the client's name and "see your name and email address"; it cannot open projects or files.

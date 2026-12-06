@@ -20,6 +20,7 @@ export default function OAuthConsentPage() {
   const email = useAuthStore(s => s.user?.email);
   const requestId = params.get('req') ?? '';
   const [info, setInfo] = useState<OAuthConsentInfo | null>(null);
+  const signin = info?.kind === 'signin';
   const [state, setState] = useState<'loading' | 'ready' | 'working' | 'expired' | 'error'>('loading');
 
   useEffect(() => {
@@ -59,7 +60,7 @@ export default function OAuthConsentPage() {
   return (
     <div style={{ minHeight: '100vh', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 16, background: t.bg }}>
       <div style={card}>
-        <h1 style={{ color: t.text, fontSize: 20, margin: '0 0 16px' }}>{tr('oauth.title')}</h1>
+        <h1 style={{ color: t.text, fontSize: 20, margin: '0 0 16px' }}>{tr(signin ? 'oauth.signin_title' : 'oauth.title')}</h1>
 
         {state === 'loading' && <p style={{ color: t.textSecondary }}>…</p>}
 
@@ -82,19 +83,30 @@ export default function OAuthConsentPage() {
             </p>
 
             <div style={{ color: t.text, fontSize: 14, marginBottom: 8 }}>{tr('oauth.grants_title')}</div>
-            <ul style={{ color: t.textSecondary, fontSize: 14, lineHeight: 1.6, margin: '0 0 8px', paddingLeft: 20 }}>
-              <li>{tr('oauth.grant_read')}</li>
-              <li>{tr('oauth.grant_write')}</li>
-            </ul>
-            <p style={{ color: t.textSecondary, fontSize: 13, margin: '0 0 4px' }}>{tr('oauth.grant_no_delete')}</p>
-            <p style={{ color: t.textSecondary, fontSize: 12, margin: '0 0 20px' }}>{tr('oauth.revoke_hint')}</p>
+            {signin ? (
+              <>
+                <ul style={{ color: t.textSecondary, fontSize: 14, lineHeight: 1.6, margin: '0 0 8px', paddingLeft: 20 }}>
+                  <li>{tr('oauth.grant_profile')}</li>
+                </ul>
+                <p style={{ color: t.textSecondary, fontSize: 13, margin: '0 0 20px' }}>{tr('oauth.grant_no_projects')}</p>
+              </>
+            ) : (
+              <>
+                <ul style={{ color: t.textSecondary, fontSize: 14, lineHeight: 1.6, margin: '0 0 8px', paddingLeft: 20 }}>
+                  <li>{tr('oauth.grant_read')}</li>
+                  <li>{tr('oauth.grant_write')}</li>
+                </ul>
+                <p style={{ color: t.textSecondary, fontSize: 13, margin: '0 0 4px' }}>{tr('oauth.grant_no_delete')}</p>
+                <p style={{ color: t.textSecondary, fontSize: 12, margin: '0 0 20px' }}>{tr('oauth.revoke_hint')}</p>
+              </>
+            )}
 
             <div style={{ display: 'flex', gap: 12 }}>
               <button type="button" disabled={state === 'working'} onClick={() => decide(false)} style={btn(false)}>
                 {tr('oauth.btn_cancel')}
               </button>
               <button type="button" disabled={state === 'working'} onClick={() => decide(true)} style={btn(true)}>
-                {state === 'working' ? tr('oauth.working') : tr('oauth.btn_connect')}
+                {state === 'working' ? tr('oauth.working') : tr(signin ? 'oauth.btn_signin' : 'oauth.btn_connect')}
               </button>
             </div>
           </>
