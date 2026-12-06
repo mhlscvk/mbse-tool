@@ -149,6 +149,7 @@ PostgreSQL via Prisma ORM. Schema at `packages/api-server/prisma/schema.prisma`.
 - `20260321120000_add_startups_element_locks_project_types` — **Startups, element locks, project types, display IDs, notifications, audit log**
 - `20261205120000_add_mcp_oauth` — OAuth clients, authorization requests, tokens (remote MCP connector)
 - `20261206120000_restore_project_updated_at` — data only: restores `updatedAt` of projects bumped by the sysmlUuid backfill on 2026-12-05 08:14:59
+- `20261206130000_restore_project_updated_at_2` — data only: same repair for two projects bumped on 2026-12-06 07:07:55, just before that fix was deployed
 
 Run `prisma migrate deploy` when deploying.
 
