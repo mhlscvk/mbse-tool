@@ -38,10 +38,10 @@ module.exports = {
       script: 'scripts/start.sh',
       interpreter: 'bash',
       cwd: './packages/sysml-pilot',
-      max_memory_restart: '800M',
+      max_memory_restart: '1200M',
       env: {
         PILOT_PORT: '3004',
-        PILOT_JAVA_OPTS: '-Xms128m -Xmx512m',
+        PILOT_JAVA_OPTS: '-Xms128m -Xmx768m',
       },
     },
   ],
