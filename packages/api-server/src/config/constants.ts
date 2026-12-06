@@ -112,3 +112,8 @@ export const OAUTH_MAX_CLIENT_NAME = 200;
 /** Expired requests and tokens are deleted this long after expiry. */
 export const OAUTH_CLEANUP_GRACE_MS = 24 * 60 * 60 * 1000;
 export const OAUTH_CLEANUP_INTERVAL_MS = 6 * 60 * 60 * 1000;
+
+// ─── Token scopes ───────────────────────────────────────────────────────────
+/** An mcp_ token with this scope reads the SysML v2 API only (no MCP, no writes). */
+export const TOKEN_SCOPE_SYSML_API_READ = 'sysml-api:read';
+export const MCP_TOKEN_SCOPES = [TOKEN_SCOPE_SYSML_API_READ] as const;

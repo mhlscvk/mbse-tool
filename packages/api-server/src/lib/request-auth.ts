@@ -3,16 +3,18 @@
  * a long-lived MCP token (`mcp_…`, stored in the DB) or a session JWT.
  * OAuth access tokens (`smo_at_…`, services/oauth-ops.ts) are bound to the MCP
  * resource, so they are accepted only when the caller passes `allowOAuth`.
+ * An mcp_ token with a scope (e.g. `sysml-api:read`) is accepted only where the
+ * caller names that scope in `acceptScope`; everywhere else it is refused.
  */
 import type { Request } from 'express';
 import jwt from 'jsonwebtoken';
 import { prisma } from '../db.js';
 import { ACCESS_PREFIX, verifyAccessToken } from '../services/oauth-ops.js';
 
-export interface BearerUser { userId: string; userRole?: string }
+export interface BearerUser { userId: string; userRole?: string; scope?: string }
 
 export async function authenticateBearer(
-  req: Request, opts: { allowOAuth?: boolean } = {},
+  req: Request, opts: { allowOAuth?: boolean; acceptScope?: string } = {},
 ): Promise<BearerUser | null> {
   const authHeader = req.headers.authorization;
   if (!authHeader?.startsWith('Bearer ')) return null;
@@ -34,6 +36,7 @@ export async function authenticateBearer(
     });
     if (!record || record.revoked) return null;
     if (record.expiresAt && record.expiresAt < new Date()) return null;
+    if (record.scope && record.scope !== opts.acceptScope) return null;
 
     // Update lastUsed (fire-and-forget)
     prisma.mcpToken.update({
@@ -41,7 +44,9 @@ export async function authenticateBearer(
       data: { lastUsed: new Date() },
     }).catch((err) => { console.error('[auth] mcp token lastUsed update failed:', err); });
 
-    return { userId: record.userId, userRole: record.user.role };
+    return record.scope
+      ? { userId: record.userId, userRole: record.user.role, scope: record.scope }
+      : { userId: record.userId, userRole: record.user.role };
   }
 
   // JWT (short-lived session token)

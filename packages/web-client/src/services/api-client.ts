@@ -322,6 +322,8 @@ export interface McpTokenInfo {
   id: string;
   name: string;
   token: string;
+  /** null: full MCP token; 'sysml-api:read': SysML v2 API read-only */
+  scope?: string | null;
   lastUsed: string | null;
   expiresAt: string | null;
   revoked: boolean;
