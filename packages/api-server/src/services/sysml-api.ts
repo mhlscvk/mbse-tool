@@ -76,7 +76,7 @@ export function paginate<T>(sorted: T[], key: (t: T) => string, page: Page): Pag
 
 // ── Projects ────────────────────────────────────────────────────────────────
 
-type ProjectRow = { id: string; name: string; description: string | null; createdAt: Date; sysmlUuid: string | null };
+type ProjectRow = { id: string; name: string; description: string | null; createdAt: Date; updatedAt: Date; sysmlUuid: string | null };
 
 function projectJson(p: ProjectRow) {
   const id = p.sysmlUuid ?? projectUuid(p.id);
@@ -91,7 +91,18 @@ function projectJson(p: ProjectRow) {
   };
 }
 
-const PROJECT_SELECT = { id: true, name: true, description: true, createdAt: true, sysmlUuid: true } as const;
+const PROJECT_SELECT = { id: true, name: true, description: true, createdAt: true, updatedAt: true, sysmlUuid: true } as const;
+
+/**
+ * Backfill of a system field: keeps updatedAt (Prisma's @updatedAt would set it
+ * to now, and the project would look edited although no user changed it).
+ */
+function storeSysmlUuid(r: ProjectRow): Promise<unknown> {
+  return prisma.project.update({
+    where: { id: r.id },
+    data: { sysmlUuid: r.sysmlUuid, updatedAt: r.updatedAt },
+  }).catch(() => undefined);
+}
 
 export async function listProjects(userId: string, page: Page) {
   const memberships = await prisma.startupMember.findMany({ where: { userId }, select: { startupId: true } });
@@ -110,7 +121,7 @@ export async function listProjects(userId: string, page: Page) {
   const missing = rows.filter(r => !r.sysmlUuid);
   for (const r of missing) {
     r.sysmlUuid = projectUuid(r.id);
-    await prisma.project.update({ where: { id: r.id }, data: { sysmlUuid: r.sysmlUuid } }).catch(() => undefined);
+    await storeSysmlUuid(r);
   }
 
   const sorted = rows.map(projectJson).sort((a, b) => a['@id'].localeCompare(b['@id']));
@@ -130,7 +141,7 @@ export async function resolveProject(apiId: string, userId: string, userRole?: s
   if (!access.allowed) throw notFound('Project');
   if (!row.sysmlUuid) {
     row.sysmlUuid = projectUuid(row.id);
-    await prisma.project.update({ where: { id: row.id }, data: { sysmlUuid: row.sysmlUuid } }).catch(() => undefined);
+    await storeSysmlUuid(row);
   }
   return row;
 }

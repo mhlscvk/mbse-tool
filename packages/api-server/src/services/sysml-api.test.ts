@@ -28,7 +28,8 @@ const library = getLibraryElement as unknown as ReturnType<typeof vi.fn>;
 
 const PROJECT = {
   id: 'cmprojpayandacore000001', name: 'PayandaCore', description: null,
-  createdAt: new Date('2026-12-01T10:00:00Z'), sysmlUuid: projectUuid('cmprojpayandacore000001'),
+  createdAt: new Date('2026-12-01T10:00:00Z'), updatedAt: new Date('2026-12-02T09:00:00Z'),
+  sysmlUuid: projectUuid('cmprojpayandacore000001'),
 };
 const PID = PROJECT.sysmlUuid;
 const COMMIT_ID = '11111111-2222-4333-8444-555555555555';
@@ -70,6 +71,19 @@ describe('projects', () => {
       '@id': PID, '@type': 'Project', alias: [], created: '2026-12-01T10:00:00.000Z',
       defaultBranch: { '@id': mainBranchUuid(PID) }, description: null, name: 'PayandaCore',
     });
+  });
+
+  it('backfilling the API id (listing, lookup by internal id) keeps updatedAt', async () => {
+    const legacy = { ...PROJECT, sysmlUuid: null };
+    p.project.findMany.mockResolvedValue([legacy]);
+    p.project.update.mockResolvedValue({});
+    await api.listProjects('u1', page());
+    p.project.findUnique.mockResolvedValue({ ...PROJECT, sysmlUuid: null });
+    await api.getProject(PROJECT.id, 'u1');
+    expect(p.project.update).toHaveBeenCalledTimes(2);
+    for (const [args] of p.project.update.mock.calls) {
+      expect(args.data).toEqual({ sysmlUuid: PID, updatedAt: PROJECT.updatedAt });
+    }
   });
 
   it('includes projects of startups the user belongs to', async () => {
