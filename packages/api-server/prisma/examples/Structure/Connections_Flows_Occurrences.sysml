@@ -17,8 +17,7 @@ package ConnectionsFlowsOccurrences {
         in item fuelFlow : Fuel;
     }
 
-    /* Conjugated port definition */
-    port def ConjFuelPort conjugates FuelOutPort;
+    /* Conjugated port: SysML v2 derives ~FuelOutPort from FuelOutPort; no separate definition is needed */
 
     part def FuelTank {
         port fuelOut : FuelOutPort;

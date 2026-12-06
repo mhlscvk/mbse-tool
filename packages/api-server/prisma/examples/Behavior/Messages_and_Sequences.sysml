@@ -32,15 +32,15 @@ package MessagesAndSequences {
 
     action def VehicleStartupSequence {
         /* Step 1: Driver sends start request to vehicle */
-        action sendStart send sr : StartRequest to vehicle.controlPort;
+        action sendStart send new StartRequest() via vehicle.controlPort;
         action receiveStart accept sr : StartRequest;
 
         /* Step 2: Vehicle forwards ignition signal to engine */
-        action sendIgnition send ig : IgnitionSignal to vehicle.engine.enginePort;
+        action sendIgnition send new IgnitionSignal() via vehicle.engine.enginePort;
         action receiveIgnition accept ig : IgnitionSignal;
 
         /* Step 3: Engine reports RPM back to vehicle */
-        action sendRPM send rpm : RPMReading to vehicle.controlPort;
+        action sendRPM send new RPMReading() via vehicle.controlPort;
         action receiveRPM accept rpm : RPMReading;
 
         /* Message sequence — defines the interaction diagram */

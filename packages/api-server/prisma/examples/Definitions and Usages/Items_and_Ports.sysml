@@ -27,11 +27,11 @@ package ItemsAndPorts {
   }
 
   port def DrivePwrPort {
-    out item engineTorque : Real;
+    out attribute engineTorque : TorqueValue;
   }
 
   interface def FuelInterface {
-    port fuelOutPort : FuelPort;
-    port fuelInPort : FuelPort;
+    end port fuelOutPort : FuelPort;
+    end port fuelInPort : ~FuelPort;
   }
 }

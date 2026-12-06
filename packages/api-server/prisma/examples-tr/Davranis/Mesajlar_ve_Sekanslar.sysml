@@ -32,15 +32,15 @@ package MesajlarVeSekanslar {
 
     action def AracBaslatmaDizisi {
         /* Adim 1: Surucu sends start request to arac */
-        action baslatmaGonder send sr : BaslatmaIstegi to arac.kontrolPortu;
+        action baslatmaGonder send new BaslatmaIstegi() via arac.kontrolPortu;
         action baslatmaAl accept sr : BaslatmaIstegi;
 
         /* Adim 2: Arac forwards atesle sinyal to motor */
-        action atesleGonder send at : AtesleSinyali to arac.motor.motorPortu;
-        action atesleAl accept at : AtesleSinyali;
+        action atesleGonder send new AtesleSinyali() via arac.motor.motorPortu;
+        action atesleAl accept ates : AtesleSinyali;
 
         /* Adim 3: Motor reports DevSayisi arka to arac */
-        action devSayisiGonder send devSayisi : DevSayisiOkumasi to arac.kontrolPortu;
+        action devSayisiGonder send new DevSayisiOkumasi() via arac.kontrolPortu;
         action devSayisiAl accept devSayisi : DevSayisiOkumasi;
 
         /* Message sequence — defines the interaction diagram */

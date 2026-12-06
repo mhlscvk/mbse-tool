@@ -1,4 +1,5 @@
-package IfThenElse {
+package DecisionAndMerge {
+  private import ScalarValues::*;
 
   action def CheckCondition;
   action def ProcessNormal;
@@ -11,6 +12,7 @@ package IfThenElse {
   }
 
   action handleEvent {
+    attribute status : Status;
     action check : CheckCondition;
     action processNormal : ProcessNormal;
     action processEmergency : ProcessEmergency;
@@ -20,8 +22,8 @@ package IfThenElse {
     first check then decision1;
 
     decide decision1;
-    if isNormal then processNormal;
-    if isEmergency then processEmergency;
+    if status.isNormal then processNormal;
+    if status.isEmergency then processEmergency;
 
     first processNormal then merge1;
     first processEmergency then merge1;

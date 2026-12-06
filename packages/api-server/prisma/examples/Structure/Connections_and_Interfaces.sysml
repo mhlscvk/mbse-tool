@@ -1,4 +1,4 @@
-package Connections {
+package ConnectionsAndInterfaces {
   private import ScalarValues::*;
 
   port def FuelPort;
@@ -25,8 +25,8 @@ package Connections {
   }
 
   interface def FuelInterface {
-    port fuelOut : FuelPort;
-    port fuelIn : FuelPort;
+    end port fuelOut : FuelPort;
+    end port fuelIn : ~FuelPort;
   }
 
   part vehicle {

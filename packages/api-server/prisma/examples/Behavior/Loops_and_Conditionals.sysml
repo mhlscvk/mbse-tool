@@ -1,9 +1,15 @@
 package LoopsAndConditionals {
+    private import ScalarValues::*;
+
     attribute def Temperature;
     attribute def Pressure;
+    part def Sensor;
 
     action def MonitorSystem {
         in attribute threshold : Temperature;
+        in ref part sensorArray : Sensor[*];
+        attribute isStable : Boolean;
+        attribute currentTemp : Temperature;
 
         /* Conditional action: check sensor reading */
         action checkTemp {
@@ -11,14 +17,14 @@ package LoopsAndConditionals {
         }
 
         /* While loop: keep monitoring until stable */
-        while loop monitorLoop {
+        action monitorLoop while not isStable {
             action readSensor;
             action evaluateReading;
             first readSensor then evaluateReading;
         }
 
         /* For loop: iterate over sensor array */
-        for sensor in sensorArray {
+        action calibrateAll for sensor : Sensor in sensorArray {
             action calibrateSensor;
         }
 
@@ -32,6 +38,8 @@ package LoopsAndConditionals {
     }
 
     action def DataProcessing {
+        in attribute isValid : Boolean;
+
         /* If action with guard block */
         if isValid {
             action processData;

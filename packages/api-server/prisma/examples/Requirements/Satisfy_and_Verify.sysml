@@ -33,17 +33,19 @@ package SatisfyAndVerify {
 
   satisfy vehicleSpec by vehicle;
 
-  verification case def MassTest {
+  verification def MassTest {
     doc /* Verify the vehicle mass requirement. */
+    subject vehicle : Vehicle;
   }
 
-  verification case massTest : MassTest {
+  verification massTest : MassTest {
+    objective {
+      verify vehicleSpec.massReq;
+    }
     action weighVehicle;
     action evaluateResult;
     first start then weighVehicle;
     first weighVehicle then evaluateResult;
     first evaluateResult then done;
   }
-
-  verify vehicleSpec.massReq by massTest;
 }

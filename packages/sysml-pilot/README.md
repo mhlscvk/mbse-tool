@@ -5,6 +5,7 @@ A loopback-only Java service that the SysML v2 API (`/api/sysml/v2`, see `docs/s
 It wraps the **OMG SysML v2 Pilot Implementation**, using conda-forge `jupyter-sysml-kernel` **0.63.1**. The pilot is used unmodified (EPL-2.0) and is not committed to git.
 
 - **Parsing:** `SysMLInteractive` handles parsing and validation. All files are indexed before any file is validated, so imports between files resolve regardless of file order.
+- **Shared index:** files are removed from the shared index after each request, and that removal also drops any library entry with the same name. So a file with syntax errors, or one whose top-level name is a library package's (`package Connections`, a copy of a library file), is never indexed; the latter fails with a rename hint. A canary checks 15 library packages after every request and restarts the process if one is gone.
 - **JSON:** element JSON comes from the pilot's own `JsonElementProcessingFacade.createApiModelElement`, the serializer that `%publish` and `%export` use. Derived properties are included.
 - **Identifiers:** `StableIds` replaces the pilot's random element ids with `UUIDv5(projectUuid, "1|" + natural key)`, which is idScheme 1.
 

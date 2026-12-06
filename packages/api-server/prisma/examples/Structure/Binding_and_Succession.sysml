@@ -1,4 +1,5 @@
 package BindingAndSuccession {
+  private import ScalarValues::*;
 
   part def Sensor {
     attribute reading : Real;

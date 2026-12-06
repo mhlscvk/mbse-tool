@@ -358,19 +358,20 @@ const SUCCESSION_FLOW_PATTERN = /\bsuccession\s+flow\s+(?:(\w+)\s+)?(?:(?:of\s+(
 const MESSAGE_PATTERN = /\bmessage\s+(?:(\w+)\s+)?(?:of\s+([\w:]+)\s+)?from\s+(\w+(?:\.\w+)*)\s+to\s+(\w+(?:\.\w+)*)\s*;/g;
 // Extended definition patterns (single-word keywords)
 const EXT_DEF_PATTERN = /\b(abstract\s+)?(requirement|constraint|interface|enum|calc|allocation|flow|concern|view|viewpoint|rendering|metadata|occurrence)\s+def\s+(\w+)(?:\s+(?:specializes\s+|:>(?!>)\s*)([\w:]+))?\s*[{;]/g;
-// Multi-word definition patterns
+// Multi-word definition patterns. `analysis def` / `verification def` are SysML v2;
+// the `analysis case def` / `verification case def` spellings of older examples are kept.
 const USE_CASE_DEF_PATTERN = /\b(abstract\s+)?use\s+case\s+def\s+(\w+)(?:\s+(?:specializes\s+|:>(?!>)\s*)([\w:]+))?\s*[{;]/g;
-const ANALYSIS_CASE_DEF_PATTERN = /\b(abstract\s+)?analysis\s+case\s+def\s+(\w+)(?:\s+(?:specializes\s+|:>(?!>)\s*)([\w:]+))?\s*[{;]/g;
-const VERIFICATION_CASE_DEF_PATTERN = /\b(abstract\s+)?verification\s+case\s+def\s+(\w+)(?:\s+(?:specializes\s+|:>(?!>)\s*)([\w:]+))?\s*[{;]/g;
+const ANALYSIS_CASE_DEF_PATTERN = /\b(abstract\s+)?analysis\s+(?:case\s+)?def\s+(\w+)(?:\s+(?:specializes\s+|:>(?!>)\s*)([\w:]+))?\s*[{;]/g;
+const VERIFICATION_CASE_DEF_PATTERN = /\b(abstract\s+)?verification\s+(?:case\s+)?def\s+(\w+)(?:\s+(?:specializes\s+|:>(?!>)\s*)([\w:]+))?\s*[{;]/g;
 // case def (base case — not use/analysis/verification)
 const CASE_DEF_PATTERN = /\b(abstract\s+)?(?<!use\s+|analysis\s+|verification\s+)case\s+def\s+(\w+)(?:\s+(?:specializes\s+|:>(?!>)\s*)([\w:]+))?\s*[{;]/g;
 // Multi-word usage patterns (use case, analysis case, verification case)
 const USE_CASE_USAGE_PATTERN = /\buse\s+case\s+(\w+)\s*(?:\[[\d..*]+\])?\s*:\s*([\w:]+)\s*(?:\[[\d..*]+\])?\s*[{;]/g;
 const USE_CASE_UNTYPED_PATTERN = /\buse\s+case\s+(?!def\b)(\w+)\s*[{;]/g;
-const ANALYSIS_CASE_USAGE_PATTERN = /\banalysis\s+case\s+(\w+)\s*(?:\[[\d..*]+\])?\s*:\s*([\w:]+)\s*(?:\[[\d..*]+\])?\s*[{;]/g;
-const ANALYSIS_CASE_UNTYPED_PATTERN = /\banalysis\s+case\s+(?!def\b)(\w+)\s*[{;]/g;
-const VERIFICATION_CASE_USAGE_PATTERN = /\bverification\s+case\s+(\w+)\s*(?:\[[\d..*]+\])?\s*:\s*([\w:]+)\s*(?:\[[\d..*]+\])?\s*[{;]/g;
-const VERIFICATION_CASE_UNTYPED_PATTERN = /\bverification\s+case\s+(?!def\b)(\w+)\s*[{;]/g;
+const ANALYSIS_CASE_USAGE_PATTERN = /\banalysis\s+(?:case\s+)?(?!def\b)(\w+)\s*(?:\[[\d..*]+\])?\s*:\s*([\w:]+)\s*(?:\[[\d..*]+\])?\s*[{;]/g;
+const ANALYSIS_CASE_UNTYPED_PATTERN = /\banalysis\s+(?:case\s+)?(?!def\b)(\w+)\s*[{;]/g;
+const VERIFICATION_CASE_USAGE_PATTERN = /\bverification\s+(?:case\s+)?(?!def\b)(\w+)\s*(?:\[[\d..*]+\])?\s*:\s*([\w:]+)\s*(?:\[[\d..*]+\])?\s*[{;]/g;
+const VERIFICATION_CASE_UNTYPED_PATTERN = /\bverification\s+(?:case\s+)?(?!def\b)(\w+)\s*[{;]/g;
 // case usage (base case — not use/analysis/verification)
 const CASE_USAGE_PATTERN = /\b(?<!use\s+|analysis\s+|verification\s+)case\s+(\w+)\s*(?:\[[\d..*]+\])?\s*:\s*([\w:]+)\s*(?:\[[\d..*]+\])?\s*[{;]/g;
 const CASE_UNTYPED_PATTERN = /\b(?<!use\s+|analysis\s+|verification\s+)case\s+(?!def\b)(\w+)\s*[{;]/g;
@@ -384,8 +385,11 @@ const SEND_ACTION_PATTERN = /\bsend\s+(\w+)\s+(?:via\s+(\w+(?:\.\w+)*)\s+)?to\s+
 const ACCEPT_ACTION_PATTERN = /\baccept\s+(?:action\s+)?(\w+)(?:\s*:\s*([\w:]+))?\s*(?:via\s+(\w+(?:\.\w+)*))?\s*;/g;
 const IF_ACTION_PATTERN = /\bif\s+(\w+(?:\.\w+)*)\s*\{/g;
 const ASSIGN_ACTION_PATTERN = /\bassign\s+(\w+(?:\.\w+)*)\s*:=\s*([^;]+);/g;
-const WHILE_LOOP_PATTERN = /\bwhile\s+(?:loop\s+)?(\w+)?\s*\{/g;
-const FOR_LOOP_PATTERN = /\bfor\s+(\w+)\s+in\s+(\w+(?:\.\w+)*)\s*\{/g;
+// Loops. SysML v2: `[action name] while <condition> { … } [until …;]`, `[action name] loop { … } until …;`
+// and `[action name] for v [: T] in <collection> { … }`. The legacy forms `while [loop] name { … }`
+// and `for v in c { … }` (used by older examples) are still recognized.
+const WHILE_LOOP_PATTERN = /(?:\baction\s+(\w+)\s+)?\b(while|loop)\b([^{};]*)\{/g;
+const FOR_LOOP_PATTERN = /(?:\baction\s+(\w+)\s+)?\bfor\s+(\w+)(?:\s*:\s*[\w:]+)?\s+in\s+[^{};]+?\s*\{/g;
 const INCLUDE_USE_CASE_PATTERN = /\binclude\s+(?:use\s+case\s+)?(\w+)(?:\s*:\s*([\w:]+))?\s*[;{]/g;
 const ASSERT_CONSTRAINT_PATTERN = /\bassert\s+(?:constraint\s+)?(\w+)(?:\s*:\s*([\w:]+))?\s*[;{]/g;
 const SATISFY_REQ_USAGE_PATTERN = /\bsatisfy\s+(?:requirement\s+)?(\w+)\s+by\s+(\w+)\s*;/g;
@@ -404,7 +408,7 @@ const ACTOR_PATTERN = /\bactor\s+(\w+)(?:\s*:\s*([\w:]+))?\s*[;{]/g;
 const STAKEHOLDER_PATTERN = /\bstakeholder\s+(\w+)(?:\s*:\s*([\w:]+))?\s*[;{]/g;
 const OBJECTIVE_PATTERN = /\bobjective\s+(\w+)(?:\s*:\s*([\w:]+))?\s*[;{]/g;
 const EXPOSE_PATTERN = /\bexpose\s+([\w:]+?)::(\*{1,2}|\w+)\s*;/g;
-const RENDER_PATTERN = /\brender\s+(?:as\s+)?(\w+)(?:\s*:\s*([\w:]+))?\s*[;{]/g;
+const RENDER_PATTERN = /\brender\s+(?:rendering\s+)?(?:as\s+)?(\w+)(?:\s*:\s*([\w:]+))?\s*[;{]/g;
 const REF_PATTERN = /\bref\s+(\w+)(?:\s*:\s*([\w:]+))?\s*[;{]/g;
 // Transition usage — matches both named and anonymous forms:
 //   transition transName first source accept trigger if guard then target;
@@ -1145,7 +1149,7 @@ export function parseSysMLText(uri: string, source: string, options: ParseOption
       // Only pre-create if the match ends with `{` (block body = container)
       if (cm[0][cm[0].length - 1] !== '{') continue;
       const pre = clean.slice(Math.max(0, cm.index - 9), cm.index);
-      if (/\b(inout|in|out|def|perform|exhibit|entry|exit|do)\s+$/.test(pre)) continue;
+      if (/\b(inout|in|out|def|perform|exhibit|entry|exit|do|render)\s+$/.test(pre)) continue;
       // Skip if the declaration header itself has `: Type` (typed usage, handled elsewhere)
       const header = cm[0]; // e.g. "action fulfillOrder {" — only the header, not body
       const keyword = cm[3];
@@ -1596,7 +1600,11 @@ export function parseSysMLText(uri: string, source: string, options: ParseOption
     WHILE_LOOP_PATTERN.lastIndex = 0;
     let wm: RegExpExecArray | null;
     while ((wm = WHILE_LOOP_PATTERN.exec(clean)) !== null) {
-      const name = wm[1] ? dequote(wm[1], nameMap) : `while_${wm.index}`;
+      const rest = wm[3].trim();
+      // Legacy `while loop name {` / `while name {`: the identifier is the loop's name.
+      const legacy = !wm[1] && wm[2] === 'while' ? /^(?:loop\s+)?(\w+)$/.exec(rest)?.[1] : undefined;
+      const raw = wm[1] ?? legacy;
+      const name = raw ? dequote(raw, nameMap) : `while_${wm.index}`;
       createBehavioralNode('WhileLoopActionUsage', name, wm.index, wm[0].length);
     }
   }
@@ -1606,8 +1614,8 @@ export function parseSysMLText(uri: string, source: string, options: ParseOption
     FOR_LOOP_PATTERN.lastIndex = 0;
     let fm: RegExpExecArray | null;
     while ((fm = FOR_LOOP_PATTERN.exec(clean)) !== null) {
-      const varName = dequote(fm[1], nameMap);
-      const name = `for_${varName}`;
+      const varName = dequote(fm[2], nameMap);
+      const name = fm[1] ? dequote(fm[1], nameMap) : `for_${varName}`;
       createBehavioralNode('ForLoopActionUsage', name, fm.index, fm[0].length);
     }
   }
@@ -1723,12 +1731,15 @@ export function parseSysMLText(uri: string, source: string, options: ParseOption
   }
 
   // expose Pkg::* or expose Pkg::Element; (inside views)
+  // `expose` / `render` outside a view def (e.g. in a view usage, where SysML v2 puts
+  // `expose`): resolved after usages exist, below.
+  const viewUsageMembers: { kind: 'expose' | 'render'; m: RegExpExecArray }[] = [];
   {
     EXPOSE_PATTERN.lastIndex = 0;
     let exm: RegExpExecArray | null;
     while ((exm = EXPOSE_PATTERN.exec(clean)) !== null) {
       const owner = findOwnerDef(exm.index);
-      if (!owner || !owner.kind.includes('View')) continue;
+      if (!owner || !owner.kind.includes('View')) { viewUsageMembers.push({ kind: 'expose', m: exm }); continue; }
       const pkg = exm[1];
       const target = exm[2];
       const isNamespace = target === '*' || target === '**';
@@ -1744,7 +1755,7 @@ export function parseSysMLText(uri: string, source: string, options: ParseOption
     let rm: RegExpExecArray | null;
     while ((rm = RENDER_PATTERN.exec(clean)) !== null) {
       const owner = findOwnerDef(rm.index);
-      if (!owner || !owner.kind.includes('View')) continue;
+      if (!owner || !owner.kind.includes('View')) { viewUsageMembers.push({ kind: 'render', m: rm }); continue; }
       const name = dequote(rm[1], nameMap);
       createBehavioralNode('ViewRenderingMembership', name, rm.index, rm[0].length, rm[2]);
     }
@@ -1763,7 +1774,7 @@ export function parseSysMLText(uri: string, source: string, options: ParseOption
 
     // Skip if preceded by 'in', 'out', 'inout', 'perform', 'exhibit', 'entry', 'exit', 'do' — handled separately
     const pre = clean.slice(Math.max(0, match.index - 12), match.index);
-    if (/\b(inout|in|out|perform|exhibit|entry|exit|do|individual|event)\s+$/.test(pre)) continue;
+    if (/\b(inout|in|out|perform|exhibit|entry|exit|do|individual|event|render)\s+$/.test(pre)) continue;
 
     // Find the innermost enclosing definition or usage block that owns this usage
     const usagePos = match.index;
@@ -1878,7 +1889,7 @@ export function parseSysMLText(uri: string, source: string, options: ParseOption
 
     // Skip if preceded by 'in', 'out', 'inout', 'def', 'perform', 'exhibit', 'entry', 'exit', 'do'
     const pre = clean.slice(Math.max(0, match.index - 12), match.index);
-    if (/\b(inout|in|out|perform|exhibit|entry|exit|do|individual|event)\s+$/.test(pre)) continue;
+    if (/\b(inout|in|out|perform|exhibit|entry|exit|do|individual|event|render)\s+$/.test(pre)) continue;
     if (/\bdef\s+$/.test(pre)) continue;   // skip `part def Foo`
 
     // Skip if this name was already captured as a typed usage or definition
@@ -3052,6 +3063,33 @@ export function parseSysMLText(uri: string, source: string, options: ParseOption
         const [src, tgt] = reverse ? [bNode, aNode] : [aNode, bNode];
         connections.push({ id: makeId(connKind, `${a}_${b}_${match.index}`), sourceId: src.id, targetId: tgt.id, kind: connKind, name: label });
       }
+    }
+  }
+
+  // Deferred `expose` / `render` whose enclosing element is a view usage.
+  for (const { kind, m } of viewUsageMembers) {
+    const owner = findOwnerUsage(m.index, -1)?.node;
+    if (!owner || !owner.kind.includes('View')) continue;
+    if (kind === 'expose') {
+      const isNamespace = m[2] === '*' || m[2] === '**';
+      createBehavioralNode(isNamespace ? 'NamespaceExpose' : 'MembershipExpose', `expose_${m[1]}::${m[2]}`, m.index, m[0].length);
+    } else {
+      createBehavioralNode('ViewRenderingMembership', dequote(m[1], nameMap), m.index, m[0].length, m[2]);
+    }
+  }
+
+  // SysML v2 verification: `verification v : V { objective { verify R; } }` — the
+  // verified requirement is named inside the verification, not with `verify R by v`.
+  {
+    const VERIFY_IN_OBJECTIVE = /\bverify\s+(?:requirement\s+)?([\w:]+(?:\.\w+)*)\s*;/g;
+    let vm: RegExpExecArray | null;
+    while ((vm = VERIFY_IN_OBJECTIVE.exec(clean)) !== null) {
+      const owner = findOwnerUsage(vm.index, -1)?.node ?? findOwnerDef(vm.index);
+      if (!owner || !owner.kind.startsWith('Verification')) continue;
+      const path = vm[1].split('.').map(p => dequote(simpleName(p), nameMap));
+      const req = nodeIndex.get(path[path.length - 1]) ?? nodeIndex.get(path[0]);
+      if (!req) continue;
+      connections.push({ id: makeId('verify', `${req.name}_${owner.name}_${vm.index}`), sourceId: owner.id, targetId: req.id, kind: 'verify', name: '«verify»' });
     }
   }
 

@@ -1,4 +1,5 @@
 package YenidenTanimlamaVeAltKume {
+  private import ScalarValues::*;
 
   part def Silindir;
 

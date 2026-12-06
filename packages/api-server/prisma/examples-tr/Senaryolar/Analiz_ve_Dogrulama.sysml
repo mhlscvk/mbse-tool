@@ -13,27 +13,31 @@ package AnalizVeDogrulama {
 
   requirement aracKutleGer : KutleGereksinimi {
     doc /* Arac kutle shall not exceed 2000 kg. */
-    attribute istenenKutle : Real;
-    attribute mevcutKutle : Real;
+    attribute :>> istenenKutle = 2000.0;
   }
 
   part arac : Arac;
 
-  analysis case def YakitEkonomisiAnalizi {
+  analysis def YakitEkonomisiAnalizi {
     doc /* TahminEt the yakit ekonomi of the arac. */
-  }
-
-  analysis case fuelEconomyAnalysis : YakitEkonomisiAnalizi {
-    doc /* Hesapla yakit ekonomi for the given scenario. */
+    subject arac : Arac;
     in attribute scenario : String;
   }
 
-  verification case def KutleTesti {
-    doc /* Verify the arac kutle meets the requirement. */
+  analysis fuelEconomyAnalysis : YakitEkonomisiAnalizi {
+    doc /* Hesapla yakit ekonomi for the given scenario. */
   }
 
-  verification case kutleTesti : KutleTesti {
+  verification def KutleTesti {
+    doc /* Verify the arac kutle meets the requirement. */
+    subject arac : Arac;
+  }
+
+  verification kutleTesti : KutleTesti {
     doc /* Tart the arac and evaluate pass or fail. */
+    objective {
+      verify aracKutleGer;
+    }
     action araciTart;
     action gectiKaldiyiDegerlendir;
     first start then araciTart;

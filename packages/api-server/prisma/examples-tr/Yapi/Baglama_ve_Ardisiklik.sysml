@@ -1,4 +1,5 @@
 package BaglamaVeArdisiklik {
+  private import ScalarValues::*;
 
   part def Algilayici {
     attribute okuma : Real;
