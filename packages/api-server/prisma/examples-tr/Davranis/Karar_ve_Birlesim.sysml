@@ -1,4 +1,5 @@
-package EgerOHalde {
+package KararVeBirlesim {
+  private import ScalarValues::*;
 
   action def KosulKontrolu;
   action def NormalIsle;
@@ -11,6 +12,7 @@ package EgerOHalde {
   }
 
   action olayIsle {
+    attribute durum : Durum;
     action kontrol : KosulKontrolu;
     action normalIsle : NormalIsle;
     action acilDurumIsle : AcilDurumIsle;
@@ -20,8 +22,8 @@ package EgerOHalde {
     first kontrol then karar1;
 
     decide karar1;
-    if normalMi then normalIsle;
-    if acilMi then acilDurumIsle;
+    if durum.normalMi then normalIsle;
+    if durum.acilMi then acilDurumIsle;
 
     first normalIsle then birlesim1;
     first acilDurumIsle then birlesim1;

@@ -17,8 +17,7 @@ package BaglantilarAkislarOlaylar {
         in item yakitAkis : Yakit;
     }
 
-    /* Conjugated port definition */
-    port def TersYakitPortu conjugates YakitCikisPortu;
+    /* Conjugated port: SysML v2 derives ~YakitCikisPortu from YakitCikisPortu; no separate definition is needed */
 
     part def YakitDeposu {
         port yakitCikis : YakitCikisPortu;
@@ -35,8 +34,8 @@ package BaglantilarAkislarOlaylar {
 
     /* Flow definition */
     flow def YakitAktarimi {
-        son kaynak : YakitDeposu;
-        son target : Motor;
+        end kaynak : YakitDeposu;
+        end target : Motor;
     }
 
     part def Arac {

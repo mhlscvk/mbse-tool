@@ -17,17 +17,17 @@ package SendAcceptActions {
 
         first doorClosed then driverReady;
 
-        action turnOn send vs : VehicleStart to vehicle.controlPort;
+        action turnOn send new VehicleStart() via vehicle.controlPort;
         action waitForStart accept vs : VehicleStart;
 
-        flow of VehicleStart from turnOn.vs to waitForStart.vs;
+        flow of VehicleStart from turnOn.payload to waitForStart.vs;
 
         action startEngine {
             in item vs : VehicleStart;
             out item es : EngineStatus;
         }
 
-        action reportStatus send es : EngineStatus to driver.commandPort;
+        action reportStatus send new EngineStatus() via driver.commandPort;
         action receiveStatus accept es : EngineStatus;
 
         message of VehicleStart from turnOn to waitForStart;

@@ -1,9 +1,15 @@
 package DonglerVeKosullar {
+    private import ScalarValues::*;
+
     attribute def Sicaklik;
     attribute def Basinc;
+    part def Algilayici;
 
     action def IzlemeSistemi {
         in attribute esik : Sicaklik;
+        in ref part algilayiciDizisi : Algilayici[*];
+        attribute kararliMi : Boolean;
+        attribute mevcutSicaklik : Sicaklik;
 
         /* Conditional action: kontrol algilayici okuma */
         action sicaklikKontrol {
@@ -11,14 +17,14 @@ package DonglerVeKosullar {
         }
 
         /* While loop: keep monitoring until stable */
-        while loop izlemeDongusu {
+        action izlemeDongusu while not kararliMi {
             action algilayiciOku;
             action okumayiDegerlendir;
             first algilayiciOku then okumayiDegerlendir;
         }
 
         /* For loop: iterate over algilayici array */
-        for algilayici in algilayiciDizisi {
+        action tumunuKalibreEt for algilayici : Algilayici in algilayiciDizisi {
             action algilayicikalibrasyonu;
         }
 
@@ -32,6 +38,8 @@ package DonglerVeKosullar {
     }
 
     action def VeriIsleme {
+        in attribute gecerliMi : Boolean;
+
         /* If action with guard block */
         if gecerliMi {
             action veriIsle;

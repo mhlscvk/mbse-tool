@@ -17,17 +17,17 @@ package GonderKabulEylemleri {
 
         first kapiKapali then suruculHazir;
 
-        action ac send vs : AracBaslangici to arac.kontrolPortu;
+        action ac send new AracBaslangici() via arac.kontrolPortu;
         action baslamayiBekle accept vs : AracBaslangici;
 
-        flow of AracBaslangici from ac.vs to baslamayiBekle.vs;
+        flow of AracBaslangici from ac.payload to baslamayiBekle.vs;
 
         action motorCalistir {
             in item vs : AracBaslangici;
             out item es : MotorDurumu;
         }
 
-        action durumBildir send es : MotorDurumu to surucu.komutPortu;
+        action durumBildir send new MotorDurumu() via surucu.komutPortu;
         action durumAl accept es : MotorDurumu;
 
         message of AracBaslangici from ac to baslamayiBekle;

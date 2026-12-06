@@ -25,8 +25,8 @@ package Baglantilar {
   }
 
   interface def YakitArayuzu {
-    port yakitCikis : YakitPortu;
-    port yakitGiris : YakitPortu;
+    end port yakitCikis : YakitPortu;
+    end port yakitGiris : ~YakitPortu;
   }
 
   part arac {

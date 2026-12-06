@@ -92,12 +92,33 @@ final class ModelExporter {
 		try {
 			// 1. Parse every file and index it before validating any, so imports
 			//    between files resolve regardless of order.
+			Set<org.eclipse.emf.common.util.URI> requestUris = new HashSet<>();
+			Set<Resource> clashing = new HashSet<>();
 			for (InputFile f : files) {
 				issuesByFile.put(f, new ArrayList<>());
 				try {
 					si.next(SysMLInteractive.SYSML_EXTENSION);
 					si.parse(f.content());
 					Resource r = si.getResource();
+					requestUris.add(r.getURI());
+					// A file whose top-level name is a standard library package's (a copy
+					// of a library file, or `package Connections`) would replace that
+					// package in the shared index, and removing it afterwards drops the
+					// library's entry: every later request then mis-resolves Parts,
+					// Allocations, … until a restart. Such a file is neither indexed nor
+					// validated; it is reported as failed.
+					Element clash = libraryNameClash(r, requestUris);
+					if (clash != null) {
+						String name = clash.getDeclaredName();
+						var node = org.eclipse.xtext.nodemodel.util.NodeModelUtils.getNode(clash);
+						issuesByFile.get(f).add(issue("error", node == null ? 1 : node.getStartLine(), 1,
+								"'" + name + "' is the name of a standard library package; the SysML Pilot does not load"
+										+ " a model element with that name. Rename it."));
+						fileStatus.put(f, "failed");
+						clashing.add(r);
+						resources.put(r, f);
+						continue;
+					}
 					// A file with syntax errors is not added to the shared index: its
 					// error-recovered parse can export names that collide with library
 					// packages (e.g. "ScalarValues" from a broken `import ScalarValues::*;`),
@@ -117,6 +138,7 @@ final class ModelExporter {
 			for (Map.Entry<Resource, InputFile> en : resources.entrySet()) {
 				Resource r = en.getKey();
 				InputFile f = en.getValue();
+				if (clashing.contains(r)) continue; // reported as failed in step 1
 				boolean hasError = false;
 				try {
 					IResourceValidator validator = ((XtextResource) r).getResourceServiceProvider().getResourceValidator();
@@ -290,8 +312,36 @@ final class ModelExporter {
 	static boolean libraryIntact(SysMLInteractive si) {
 		ResourceDescriptionsData index = indexOf(si);
 		if (index == null) return true; // cannot check
-		return index.getExportedObjects(EcorePackage.Literals.EOBJECT, QualifiedName.create("ScalarValues"), false)
-				.iterator().hasNext();
+		for (String pkg : CANARY_PACKAGES) {
+			if (!index.getExportedObjects(EcorePackage.Literals.EOBJECT, QualifiedName.create(pkg), false)
+					.iterator().hasNext()) return false;
+		}
+		return true;
+	}
+
+	/** Library packages the canary checks: the base types every model depends on. */
+	static final List<String> CANARY_PACKAGES = List.of(
+			"ScalarValues", "Base", "Occurrences", "Items", "Parts", "Ports", "Connections", "Interfaces",
+			"Allocations", "Actions", "States", "Requirements", "Views", "ISQ", "SI");
+
+	/**
+	 * The first top-level element of {@code r} whose name is exported by a resource
+	 * outside this request (i.e. by the standard library), or null.
+	 */
+	private Element libraryNameClash(Resource r, Set<org.eclipse.emf.common.util.URI> requestUris) {
+		ResourceDescriptionsData index = indexOf(si);
+		if (index == null) return null;
+		for (EObject root : r.getContents()) {
+			if (!(root instanceof org.omg.sysml.lang.sysml.Namespace ns)) continue;
+			for (Element member : ns.getOwnedMember()) {
+				String name = member.getDeclaredName();
+				if (name == null || name.isEmpty()) continue;
+				for (var d : index.getExportedObjects(EcorePackage.Literals.EOBJECT, QualifiedName.create(name), false)) {
+					if (!requestUris.contains(d.getEObjectURI().trimFragment())) return member;
+				}
+			}
+		}
+		return null;
 	}
 
 	private static ResourceDescriptionsData indexOf(SysMLInteractive si) {

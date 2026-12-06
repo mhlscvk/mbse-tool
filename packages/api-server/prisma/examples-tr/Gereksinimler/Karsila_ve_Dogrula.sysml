@@ -33,17 +33,19 @@ package KarsilaVeDogrula {
 
   satisfy aracSart by arac;
 
-  verification case def KutleTesti {
+  verification def KutleTesti {
     doc /* Verify the arac kutle requirement. */
+    subject arac : Arac;
   }
 
-  verification case kutleTesti : KutleTesti {
+  verification kutleTesti : KutleTesti {
+    objective {
+      verify aracSart.kutleGer;
+    }
     action araciTart;
     action sonucuDegerlendir;
     first start then araciTart;
     first araciTart then sonucuDegerlendir;
     first sonucuDegerlendir then done;
   }
-
-  verify aracSart.kutleGer by kutleTesti;
 }

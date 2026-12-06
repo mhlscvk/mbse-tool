@@ -1,4 +1,5 @@
 package ArayuzlerVeBaglamalar {
+    private import ScalarValues::*;
     item def ElektrikGucu;
     item def VeriSinyali;
 
@@ -16,13 +17,13 @@ package ArayuzlerVeBaglamalar {
 
     /* Interface definition — specifies a connection contract */
     interface def GucArayuzu {
-        son kaynak : GucCikisPortu;
-        son target : GucGirisPortu;
+        end kaynak : GucCikisPortu;
+        end target : GucGirisPortu;
     }
 
     interface def VeriYolu {
-        son ucA : VeriPortu;
-        son ucB : VeriPortu;
+        end ucA : VeriPortu;
+        end ucB : VeriPortu;
     }
 
     part def Batarya {

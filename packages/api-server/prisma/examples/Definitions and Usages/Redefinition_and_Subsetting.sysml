@@ -1,4 +1,5 @@
 package RedefinitionAndSubsetting {
+  private import ScalarValues::*;
 
   part def Cylinder;
 

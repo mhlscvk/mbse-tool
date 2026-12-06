@@ -152,5 +152,59 @@ check(all.elements.length > 0 && all.elements.every(e => e.isLibraryElement && (
 const user = await library([r1.elements[0]['@id']]);
 check(user.elements.length === 0 && user.missing.length === 1, 'library: a user element id is not answered from the library');
 
-console.log(failed ? `\n${failed} check(s) FAILED` : '\nALL SMOKE CHECKS PASSED');
+// Regression: a file whose top-level name is a library package's (a copy of a
+// library file, or `package Connections`) replaced that package in the shared
+// index; removing it dropped the library's entry, and every later request then
+// failed (e.g. "An allocation must be typed by allocation definitions"), while
+// /health still said ok. Such a file is now rejected and never indexed.
+const allocModel = {
+  name: 'Alloc.sysml',
+  content: ['package AllocCheck {', '  part def A;', '  part a : A;', '  part b : A;', '  allocate a to b;', '  connect a to b;', '}', ''].join('\n'),
+};
+for (const clash of [
+  'standard library package Connections {\n  abstract connection def Connection;\n}\n',
+  'package Connections {\n  part def Pipe;\n}\n',
+]) {
+  const rc = await parse([{ name: 'Clash.sysml', content: clash }], { issuesOnly: true });
+  check(rc.status === 'failed' && rc.issues.some(i => /name of a standard library package/.test(i.message)),
+    `library-name clash is rejected: ${clash.split('\n')[0]}`);
+}
+{
+  // The Examples project ships copies of the library ("Standard Libraries");
+  // parsing them used to break Parts, Allocations, … for every later request.
+  const libDir = join(here, '../../api-server/prisma/examples/Standard Libraries/Systems Library');
+  const copies = readdirSync(libDir).filter(f => f.endsWith('.sysml')).sort()
+    .map(name => ({ name, content: readFileSync(join(libDir, name), 'utf8') }));
+  await parse(copies, { issuesOnly: true });
+  const ra = await parse([allocModel], { issuesOnly: true });
+  check(ra.status === 'ok' && ra.issues.length === 0,
+    `library intact after parsing ${copies.length} library copies (${ra.issues.map(i => i.message).join('; ') || 'no issues'})`);
+}
+check((await waitReady()).status === 'ok', 'service healthy after library-name clashes');
+
+// Repo examples (EN + TR, one parse per subproject folder, as the Examples
+// projects commit them) parse without pilot errors.
+{
+  const { statSync } = await import('node:fs');
+  let dirs = 0, errors = 0;
+  for (const root of ['examples', 'examples-tr']) {
+    const base = join(here, '../../api-server/prisma', root);
+    for (const d of readdirSync(base).sort()) {
+      const dir = join(base, d);
+      if (!statSync(dir).isDirectory()) continue;
+      const fs = readdirSync(dir).filter(f => f.endsWith('.sysml')).sort()
+        .map(name => ({ name, content: readFileSync(join(dir, name), 'utf8') }));
+      if (!fs.length) continue;
+      dirs++;
+      const r = await parse(fs, { issuesOnly: true });
+      for (const i of r.issues.filter(x => x.severity === 'error')) {
+        errors++;
+        console.log(`  ${root}/${d}/${i.file}:${i.line}:${i.column} ${i.message}`);
+      }
+    }
+  }
+  check(dirs >= 10 && errors === 0, `repo examples parse without pilot errors (${dirs} folders, ${errors} errors)`);
+}
+
+console.log(failed ?`\n${failed} check(s) FAILED` : '\nALL SMOKE CHECKS PASSED');
 process.exit(failed ? 1 : 0);

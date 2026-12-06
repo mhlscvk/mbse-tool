@@ -10,8 +10,8 @@ package PodModel {
     // COMMENT-MARKER
     requirement def <'POD-001'> MassReq {
         doc /* Total mass shall not exceed 4.5 kg. */
-        subject pod : Pod;
-        require constraint { pod.massBudget <= 4.5 [kg] }
+        subject target : Pod;
+        require constraint { target.massBudget <= 4.5 [kg] }
     }
     requirement def <'POD-002'> PowerReq {
         subject psu : Supply;

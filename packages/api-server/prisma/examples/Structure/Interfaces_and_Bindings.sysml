@@ -1,4 +1,5 @@
 package InterfacesAndBindings {
+    private import ScalarValues::*;
     item def ElectricalPower;
     item def DataSignal;
 

@@ -27,11 +27,11 @@ package OgelerVePortlar {
   }
 
   port def CekisGucPortu {
-    out item motorTorku : Real;
+    out attribute motorTorku : TorqueValue;
   }
 
   interface def YakitArayuzu {
-    port yakitCikisPortu : YakitPortu;
-    port yakitGirisPortu : YakitPortu;
+    end port yakitCikisPortu : YakitPortu;
+    end port yakitGirisPortu : ~YakitPortu;
   }
 }

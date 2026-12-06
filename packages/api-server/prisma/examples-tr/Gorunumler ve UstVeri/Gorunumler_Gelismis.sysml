@@ -1,4 +1,6 @@
 package GorunumlerGelismis {
+    private import ScalarValues::*;
+
     part def Arac;
     part def Motor;
 
@@ -10,6 +12,7 @@ package GorunumlerGelismis {
     viewpoint def GuvenlikBakisAcisi {
         doc /* Odakla acik guvenlik-related elements and their relationships. */
 
+        subject arac : Arac;
         stakeholder guvenlikMuhendisi;
     }
 
@@ -21,22 +24,24 @@ package GorunumlerGelismis {
     rendering def AgacGorselle;
     rendering def TabloGorselle;
 
-    /* View definitions with expose and render */
+    /* View definitions with render */
     view def ParcalarAgaciGorunumu {
-        expose GorunumlerGelismis::*;
-
-        render asTree : AgacGorselle;
+        render rendering asTree : AgacGorselle;
     }
 
     view def GuvenlikGorunumu {
-        expose GorunumlerGelismis::Arac;
-        expose GorunumlerGelismis::Motor;
-
-        render asTable : TabloGorselle;
+        render rendering asTable : TabloGorselle;
     }
 
-    /* View usages */
-    view partsTree : ParcalarAgaciGorunumu;
+    /* View usages: what a view shows is exposed on the usage */
+    view partsTree : ParcalarAgaciGorunumu {
+        expose GorunumlerGelismis::*;
+    }
+
+    view guvenlikGorunumu : GuvenlikGorunumu {
+        expose GorunumlerGelismis::Arac;
+        expose GorunumlerGelismis::Motor;
+    }
 
     /* Viewpoint usage */
     viewpoint guvenlikBA : GuvenlikBakisAcisi;

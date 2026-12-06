@@ -1,4 +1,4 @@
-package UseCases {
+package UseCaseExamples {
 
   action def GetInVehicle;
   action def DriveToDestination;
