@@ -19,6 +19,7 @@ package GereksinimlerGelismis {
     /* Requirement with concern */
     concern def GuvenlikIlgisi {
         doc /* Paydaslar are concerned about arac guvenlik. */
+        subject arac : Arac;
         stakeholder duzenleyiciOrgan;
     }
 
@@ -34,7 +35,7 @@ package GereksinimlerGelismis {
     }
 
     requirement frenlemeSart : FrenlemeGereksinimi {
-        subject frenler : FrenlemeSistemi;
+        doc /* Subject'i (frenlemeSistemi) FrenlemeGereksinimi'nden devralir. */
     }
 
     concern guvenlikIlgisi : GuvenlikIlgisi;
