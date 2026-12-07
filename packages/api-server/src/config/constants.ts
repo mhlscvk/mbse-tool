@@ -125,3 +125,33 @@ export const OAUTH_CLEANUP_INTERVAL_MS = 6 * 60 * 60 * 1000;
 /** An mcp_ token with this scope reads the SysML v2 API only (no MCP, no writes). */
 export const TOKEN_SCOPE_SYSML_API_READ = 'sysml-api:read';
 export const MCP_TOKEN_SCOPES = [TOKEN_SCOPE_SYSML_API_READ] as const;
+/**
+ * An mcp_ token with this scope may only call the Payanda metadata write-back
+ * endpoint (`POST /api/payanda/v1/projects/:id/metadata`): it changes allowlisted
+ * metadata values in the caller's own personal projects and nothing else. Issued on
+ * the server only (`prisma/scoped-token.ts`), not from Settings.
+ */
+export const TOKEN_SCOPE_PAYANDA_METADATA_WRITE = 'payanda:metadata-write';
+
+// ─── Payanda metadata write-back (services/payanda-writeback.ts) ───────────
+/**
+ * The metadata that write-back may edit, by the name a request uses: the
+ * definition's qualified name in the model and, per field, what a value may be.
+ * Only these fields of only these definitions are ever touched.
+ */
+export const PAYANDA_METADATA_ALLOWLIST: Record<string, {
+  definition: string;
+  fields: Record<string, { kind: 'string'; pattern: RegExp } | { kind: 'enum'; enumName: string; literals: readonly string[] }>;
+}> = {
+  PayandaItem: {
+    definition: 'PayandaCore::PayandaItem',
+    fields: {
+      revision: { kind: 'string', pattern: /^[A-Za-z0-9][A-Za-z0-9._-]{0,31}$/ },
+      lifecycle: { kind: 'enum', enumName: 'LifecycleState', literals: ['draft', 'inReview', 'released', 'obsolete'] },
+    },
+  },
+};
+export const PAYANDA_WRITEBACK_MAX_EDITS = 200;
+export const PAYANDA_WRITEBACK_MAX_MESSAGE = 300;
+/** Locating elements parses the whole project in the pilot; same bound as a commit parse. */
+export const PAYANDA_WRITEBACK_LOCATE_TIMEOUT_MS = 60_000;

@@ -21,6 +21,7 @@ import elementLockRoutes from './routes/element-locks.js';
 import notificationRoutes from './routes/notifications.js';
 import healthRoutes from './routes/health.js';
 import sysmlApiRoutes from './routes/sysml-api.js';
+import payandaRoutes from './routes/payanda.js';
 import { setProjectChangeHandler } from './services/project-change.js';
 import {
   recordProjectChange, resumePendingCommits, requeueUnavailableCommits, startPilotRecoveryWatch,
@@ -182,6 +183,8 @@ app.use('/api/notifications', apiLimiter, notificationRoutes);
 app.use('/api/users', apiLimiter, userRoutes);
 // Standard SysML v2 API (read-only): OMG Systems Modeling API and Services 1.0
 app.use('/api/sysml/v2', apiLimiter, sysmlApiRoutes);
+// Payanda plm → model metadata write-back (payanda:metadata-write tokens only)
+app.use('/api/payanda/v1', apiLimiter, payandaRoutes);
 
 // MCP endpoint — Streamable HTTP transport for AI client integrations
 // MCP clients (Claude Desktop, Cursor, etc.) are desktop apps, not browsers.

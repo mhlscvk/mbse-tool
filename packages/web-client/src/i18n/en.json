@@ -598,6 +598,7 @@
     "token_last_used": "Last used {{date}}",
     "token_expires": "Expires {{date}}",
     "token_scope_sysml_read": "SysML v2 API, read-only",
+    "token_scope_payanda_write": "Payanda metadata write only",
     "default_user_fallback": "this user",
     "alt_screenshot": "screenshot",
     "alt_full_screenshot": "full screenshot"
