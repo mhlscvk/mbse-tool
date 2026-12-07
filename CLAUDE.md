@@ -263,6 +263,14 @@ OMG Systems Modeling API and Services 1.0 at `/api/sysml/v2` (`routes/sysml-api.
 - **Access:** listing = owned + startup-member projects; single project = `assertProjectAccess`. Auth is a JWT or `mcp_` token (`lib/request-auth.ts`, shared with `/mcp`).
 - **Read-only tokens:** an `mcp_` token with `scope = 'sysml-api:read'` (`McpToken.scope`, `TOKEN_SCOPE_SYSML_API_READ`) is accepted only by the SysML v2 API (`acceptScope`); `/mcp` refuses it. A null scope is a full token, as before. Settings → MCP shows a "read-only" badge; expiry and revoke work as for any token. Used by the Payanda live-sync service (`payanda-live-sync`).
 - **Pilot:** jupyter-sysml-kernel 0.63.1, unmodified. `scripts/fetch-pilot.sh` downloads it (sha256-pinned) into `lib/` (gitignored). The wrapper jar `prebuilt/sysml-pilot.jar` is committed because prod has a JRE only; rebuild with `scripts/build.sh` after editing `src/`. PM2 app `sysml-pilot`: `-Xmx768m`, `max_memory_restart 1200M` (the library index needs headroom; server has 3.8 GB).
+  - `/parse` with `locate: [ids]` returns `locations` (file, character range, `metadataDefinition`, feature value ranges) instead of elements: same parse and ids as a commit. Offsets are UTF-16 indices into the content as sent (`smoke.mjs` checks CRLF and non-ASCII).
+
+## Payanda metadata write-back
+
+`POST /api/payanda/v1/projects/:projectId/metadata` (`routes/payanda.ts`, `services/payanda-writeback.ts`; docs: `docs/payanda-writeback.md`). Payanda plm writes the Item revision/lifecycle it owns back into `@PayandaItem`.
+- **Token:** only an `mcp_` token with scope `payanda:metadata-write` (`TOKEN_SCOPE_PAYANDA_METADATA_WRITE`); a JWT or full token gets 403, and `/mcp` and the SysML v2 API refuse this scope. Issued on the server with `prisma/scoped-token.ts` (token on stdin, never printed); Settings → MCP shows a "Payanda metadata write only" badge.
+- **Allowlist:** `PAYANDA_METADATA_ALLOWLIST` (`config/constants.ts`): `PayandaCore::PayandaItem` `revision` (pattern) and `lifecycle` (`LifecycleState` literal). Nothing else is ever edited.
+- **How:** the pilot locates the MetadataUsage `@id`s (`locate`); only the fields' value ranges are replaced, so the rest of the file is byte-identical. With `baseCommit`, the element's text must equal its text in that commit (else 409). A new error (Systemodel parser or pilot) anywhere → 422. One transaction (fails if a file changed meanwhile), one commit: `source = payanda-writeback`, author = token owner, description = request `message`. Owner's personal (USER) projects only.
 
 ## Security Highlights
 

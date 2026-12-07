@@ -4,8 +4,9 @@
  * unmodified, EPL-2.0).
  *
  *   GET  /health  -> {status: loading|ok, pilotVersion, idScheme, heapUsedMb, requests}
- *   POST /parse   -> body {namespace: uuid, files: [{name, content}], issuesOnly?: boolean}
- *                    response: see ModelExporter.run (issuesOnly: diagnostics only, no elements)
+ *   POST /parse   -> body {namespace: uuid, files: [{name, content}], issuesOnly?: boolean, locate?: [id]}
+ *                    response: see ModelExporter.run (issuesOnly: diagnostics only, no elements;
+ *                    locate: the source ranges of those elements instead of the elements)
  *   POST /library/elements -> body {ids: [uuid, ...]} (at most MAX_LIBRARY_IDS)
  *                    response {pilotVersion, elements: [LibraryIndex.summary], missing: [id]}:
  *                    standard library elements referenced from commits (see LibraryIndex)
@@ -31,7 +32,9 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.security.MessageDigest;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicLong;
@@ -54,6 +57,7 @@ public final class PilotServer {
 	static final int MAX_BODY_BYTES = 60 * 1024 * 1024;
 	static final int MAX_FILES = 200;
 	static final int MAX_LIBRARY_IDS = 1000;
+	static final int MAX_LOCATE_IDS = 1000;
 
 	private static volatile SysMLInteractive pilot;
 	private static volatile String loadError;
@@ -146,11 +150,18 @@ public final class PilotServer {
 
 			UUID namespace;
 			boolean issuesOnly;
+			Set<String> locate = null;
 			List<ModelExporter.InputFile> files = new ArrayList<>();
 			try {
 				JsonObject req = gson.fromJson(new String(body, StandardCharsets.UTF_8), JsonObject.class);
 				namespace = UUID.fromString(req.get("namespace").getAsString());
 				issuesOnly = req.has("issuesOnly") && req.get("issuesOnly").getAsBoolean();
+				if (req.has("locate")) {
+					JsonArray ids = req.getAsJsonArray("locate");
+					if (ids.size() > MAX_LOCATE_IDS || issuesOnly) throw new IllegalArgumentException("locate");
+					locate = new HashSet<>();
+					for (JsonElement id : ids) locate.add(id.getAsString());
+				}
 				JsonArray arr = req.getAsJsonArray("files");
 				if (arr == null || arr.size() > MAX_FILES) throw new IllegalArgumentException("files");
 				for (JsonElement el : arr) {
@@ -168,7 +179,7 @@ public final class PilotServer {
 				ex.sendResponseHeaders(200, 0); // chunked: elements are streamed
 				try (Writer w = new OutputStreamWriter(ex.getResponseBody(), StandardCharsets.UTF_8);
 						JsonWriter jw = new JsonWriter(w)) {
-					new ModelExporter(si).run(namespace, files, jw, PILOT_VERSION, issuesOnly);
+					new ModelExporter(si).run(namespace, files, jw, PILOT_VERSION, issuesOnly, locate);
 				} catch (Throwable t) {
 					// Headers are already sent: the truncated body is rejected by the client as invalid JSON.
 					System.err.println("[sysml-pilot] parse failed: " + t);

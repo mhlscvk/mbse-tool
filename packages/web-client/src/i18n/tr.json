@@ -598,6 +598,7 @@
     "token_last_used": "Son kullanım {{date}}",
     "token_expires": "Süre dolumu {{date}}",
     "token_scope_sysml_read": "SysML v2 API, salt okuma",
+    "token_scope_payanda_write": "yalnızca Payanda metadata yazımı",
     "default_user_fallback": "bu kullanıcı",
     "alt_screenshot": "ekran görüntüsü",
     "alt_full_screenshot": "tam ekran görüntüsü"

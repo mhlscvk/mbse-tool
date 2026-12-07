@@ -107,6 +107,32 @@ const r6 = await parse([{ name: 'Broken.sysml', content: 'package Broken { part 
 check(Array.isArray(r6.issues) && r6.issues.length > 0 && r6.elements === undefined, 'issuesOnly returns issues, no elements');
 check(r6.issues.every(i => Number.isInteger(i.endLine) && Number.isInteger(i.endColumn)), 'issues carry endLine/endColumn');
 
+// locate: source ranges of elements by id (api-server payanda-writeback). Offsets are
+// UTF-16 indices into the content as sent, so JS slice() gives the element's text,
+// also with CRLF line ends and non-ASCII text before the element.
+const metaIds = ofType('MetadataUsage').map(e => e['@id']);
+const podMeta = 'PN-POD-0001';
+async function checkLocate(fs, label) {
+  const r = await parse(fs, { locate: [...metaIds, '00000000-0000-5000-8000-000000000000'] });
+  check(r.elements === undefined && Array.isArray(r.locations), `${label}: locate returns locations, no elements`);
+  const text = (l, s, e) => fs.find(f => f.name === l.file).content.slice(s, e);
+  const loc = r.locations.find(l => text(l, l.start, l.end).includes(podMeta));
+  check(!!loc && loc.type === 'MetadataUsage' && loc.metadataDefinition === 'CoreLib::ItemInfo',
+    `${label}: Pod's @ItemInfo located (${loc?.type}, ${loc?.metadataDefinition})`);
+  if (!loc) return;
+  check(text(loc, loc.start, loc.end).startsWith('@ItemInfo {') && text(loc, loc.start, loc.end).endsWith('}'),
+    `${label}: element range is the whole usage`);
+  const f = n => loc.features.find(x => x.name === n);
+  check(text(loc, f('revision')?.valueStart, f('revision')?.valueEnd) === '"B"', `${label}: revision value range is "B"`);
+  check(text(loc, f('lifecycle')?.valueStart, f('lifecycle')?.valueEnd) === 'LifecycleState::released',
+    `${label}: lifecycle value range is LifecycleState::released`);
+  check(r.locations.length === metaIds.length, `${label}: unknown id is left out (${r.locations.length}/${metaIds.length})`);
+}
+await checkLocate(files, 'locate');
+await checkLocate(files.map(f => ({ ...f, content: f.content.replace(/\r?\n/g, '\r\n') })), 'locate CRLF');
+await checkLocate(files.map(f => ({ ...f, content: f.content.replace('// COMMENT-MARKER', '// Türkçe şğİ 😀 yorum') })),
+  'locate non-ASCII');
+
 // Regression: a broken file that names a library package (error recovery
 // exported "ScalarValues") used to drop the library from the index for
 // every later request until a restart.

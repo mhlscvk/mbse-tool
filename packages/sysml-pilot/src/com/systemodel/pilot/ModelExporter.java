@@ -24,6 +24,8 @@ import org.eclipse.emf.ecore.EObject;
 import org.eclipse.emf.ecore.EcorePackage;
 import org.eclipse.emf.ecore.resource.Resource;
 import org.eclipse.xtext.naming.QualifiedName;
+import org.eclipse.xtext.nodemodel.INode;
+import org.eclipse.xtext.nodemodel.util.NodeModelUtils;
 import org.eclipse.xtext.resource.XtextResource;
 import org.eclipse.xtext.resource.impl.ResourceDescriptionsData;
 import org.eclipse.xtext.util.CancelIndicator;
@@ -33,6 +35,11 @@ import org.eclipse.xtext.validation.Issue;
 import org.omg.sysml.interactive.SysMLInteractive;
 import org.omg.sysml.io.SysMLUtil;
 import org.omg.sysml.lang.sysml.Element;
+import org.omg.sysml.lang.sysml.Feature;
+import org.omg.sysml.lang.sysml.FeatureValue;
+import org.omg.sysml.lang.sysml.MetadataUsage;
+import org.omg.sysml.lang.sysml.Relationship;
+import org.omg.sysml.lang.sysml.Type;
 import org.omg.sysml.util.ElementUtil;
 import org.omg.sysml.util.traversal.facade.impl.JsonElementProcessingFacade;
 
@@ -83,9 +90,17 @@ final class ModelExporter {
 	 * {pilotVersion, idScheme, status, files:[], issues:[], warnings:[], roots:[], elements:[]}.
 	 * With issuesOnly: parse and validate only, and write
 	 * {pilotVersion, idScheme, status, files:[], issues:[]} (no ids, no elements).
+	 * With locate (a set of element ids): assign ids as for the full export, then write
+	 * {pilotVersion, idScheme, status, files:[], issues:[], locations:[]} instead of the
+	 * elements (see {@link #writeLocation}).
 	 */
 	void run(UUID projectNamespace, List<InputFile> files, JsonWriter out, String pilotVersion, boolean issuesOnly)
 			throws IOException {
+		run(projectNamespace, files, out, pilotVersion, issuesOnly, null);
+	}
+
+	void run(UUID projectNamespace, List<InputFile> files, JsonWriter out, String pilotVersion, boolean issuesOnly,
+			Set<String> locate) throws IOException {
 		Map<Resource, InputFile> resources = new LinkedHashMap<>();
 		Map<InputFile, List<Map<String, Object>>> issuesByFile = new LinkedHashMap<>();
 		Map<InputFile, String> fileStatus = new LinkedHashMap<>();
@@ -194,6 +209,20 @@ final class ModelExporter {
 				ElementUtil.setElementIdOf(en.getKey(), en.getValue());
 			}
 
+			if (locate != null) {
+				writeHeader(out, pilotVersion, files, fileStatus, issuesByFile);
+				out.name("locations").beginArray();
+				for (Map.Entry<Element, String> en : ids.entrySet()) {
+					if (!locate.contains(en.getValue())) continue;
+					InputFile f = resources.get(en.getKey().eResource());
+					if (f == null || !"ok".equals(fileStatus.get(f))) continue; // as in the export: failed files are left out
+					writeLocation(out, en.getValue(), en.getKey(), f);
+				}
+				out.endArray();
+				out.endObject();
+				return;
+			}
+
 			// 4. Write.
 			writeHeader(out, pilotVersion, files, fileStatus, issuesByFile);
 
@@ -235,6 +264,52 @@ final class ModelExporter {
 		} finally {
 			cleanup(resources.keySet());
 		}
+	}
+
+	/**
+	 * Where an element is in its file's text, for edits that must leave the rest of the
+	 * file untouched: {id, file, type, start, end, metadataDefinition?, features:[{name,
+	 * start, end, valueStart?, valueEnd?}]}. Offsets are character offsets (UTF-16 code
+	 * units, as in the request's content), end exclusive, without surrounding hidden
+	 * tokens (whitespace, comments). features: the element's owned features with a
+	 * value (`name = value`), value* the range of the value expression.
+	 */
+	private void writeLocation(JsonWriter out, String id, Element e, InputFile f) throws IOException {
+		INode node = NodeModelUtils.getNode(e);
+		if (node == null) return;
+		out.beginObject();
+		out.name("id").value(id);
+		out.name("file").value(f.name());
+		out.name("type").value(e.eClass().getName());
+		out.name("start").value(node.getOffset());
+		out.name("end").value(node.getEndOffset());
+		if (e instanceof MetadataUsage mu && mu.getMetadataDefinition() != null) {
+			out.name("metadataDefinition").value(mu.getMetadataDefinition().getQualifiedName());
+		}
+		out.name("features").beginArray();
+		if (e instanceof Type t) {
+			for (Feature feature : t.getOwnedFeature()) {
+				INode fn = NodeModelUtils.getNode(feature);
+				if (fn == null || feature.getName() == null) continue;
+				out.beginObject();
+				out.name("name").value(feature.getName());
+				out.name("start").value(fn.getOffset());
+				out.name("end").value(fn.getEndOffset());
+				for (Relationship r : feature.getOwnedRelationship()) {
+					if (r instanceof FeatureValue fv && fv.getValue() != null) {
+						INode vn = NodeModelUtils.getNode(fv.getValue());
+						if (vn != null) {
+							out.name("valueStart").value(vn.getOffset());
+							out.name("valueEnd").value(vn.getEndOffset());
+						}
+						break;
+					}
+				}
+				out.endObject();
+			}
+		}
+		out.endArray();
+		out.endObject();
 	}
 
 	/** Opens the result object and writes pilotVersion, idScheme, status, files and issues. */

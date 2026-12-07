@@ -324,7 +324,7 @@ export interface McpTokenInfo {
   id: string;
   name: string;
   token: string;
-  /** null: full MCP token; 'sysml-api:read': SysML v2 API read-only */
+  /** null: full MCP token; 'sysml-api:read': SysML v2 API read-only; 'payanda:metadata-write': Payanda write-back only */
   scope?: string | null;
   lastUsed: string | null;
   expiresAt: string | null;

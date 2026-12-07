@@ -574,11 +574,11 @@ function McpSection() {
                 <div style={{ flex: 1 }}>
                   <div style={{ color: t.text, fontSize: 13, fontWeight: 500 }}>
                     {tk.name}
-                    {tk.scope === 'sysml-api:read' && (
+                    {(tk.scope === 'sysml-api:read' || tk.scope === 'payanda:metadata-write') && (
                       <span style={{
                         marginLeft: 8, padding: '1px 6px', borderRadius: 4, fontSize: 11, fontWeight: 400,
                         border: `1px solid ${t.border}`, color: t.textSecondary,
-                      }}>{tr('settings.token_scope_sysml_read')}</span>
+                      }}>{tr(tk.scope === 'sysml-api:read' ? 'settings.token_scope_sysml_read' : 'settings.token_scope_payanda_write')}</span>
                     )}
                   </div>
                   <div style={{ color: t.textSecondary, fontSize: 11, marginTop: 2 }}>
