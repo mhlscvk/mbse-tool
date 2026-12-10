@@ -151,6 +151,16 @@ export const PAYANDA_METADATA_ALLOWLIST: Record<string, {
     },
   },
 };
+/**
+ * Attribute values Payanda may write in `@PayandaItem` part defs: the envelope (upper size limit) of a
+ * part, changed in plm by an approved envelope ECO (decision 2026-12-10: same token, this narrow list).
+ * Only the value of an existing `attribute <name> … = <number> [<unit>];` is replaced.
+ */
+export const PAYANDA_ATTRIBUTE_ALLOWLIST: { names: readonly string[]; value: RegExp; owner: RegExp } = {
+  names: ['envelopeLength', 'envelopeWidth', 'envelopeHeight'],
+  value: /^(?:0|[1-9]\d{0,5})(?:\.\d{1,6})? \[(?:mm|cm|m)\]$/,
+  owner: /@\s*(?:PayandaCore::)?PayandaItem\b/,
+};
 export const PAYANDA_WRITEBACK_MAX_EDITS = 200;
 export const PAYANDA_WRITEBACK_MAX_MESSAGE = 300;
 /** Locating elements parses the whole project in the pilot; same bound as a commit parse. */

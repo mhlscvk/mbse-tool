@@ -1,7 +1,7 @@
 /**
  * Payanda metadata write-back (services/payanda-writeback.ts).
- * The pilot is faked: it finds `@PayandaItem { … }` usages in the text it is sent
- * and reports their ranges the way the real `/parse` with `locate` does
+ * The pilot is faked: it finds `@PayandaItem { … }` usages and `part def X { … }` blocks in the
+ * text it is sent and reports their ranges the way the real `/parse` with `locate` does
  * (sysml-pilot smoke.mjs checks the real one against these same shapes).
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest';
@@ -46,6 +46,9 @@ const ID = {
   'PYD-SPD-0001': '11111111-1111-5111-8111-111111111111',
   'PYD-PSU-0042': '22222222-2222-5222-8222-222222222222',
   'PYD-HSG-0010': '33333333-3333-5333-8333-333333333333',
+  'def:Housing': '44444444-4444-5444-8444-444444444444',
+  'def:Bracket': '55555555-5555-5555-8555-555555555555',
+  'def:SensorPod': '66666666-6666-5666-8666-666666666666',
 } as Record<string, string>;
 
 const SENSOR_POD = [
@@ -57,6 +60,12 @@ const SENSOR_POD = [
   '    }\r',
   '    part def Housing {\r',
   '        @PayandaItem { partNumber = "PYD-HSG-0010"; revision = "A"; lifecycle = LifecycleState::released; }\r',
+  '        attribute envelopeLength : LengthValue = 120 [mm];\r',
+  '        attribute envelopeHeight : LengthValue = 60 [mm];   // zarf\r',
+  '        attribute material : String = "Aluminum";\r',
+  '    }\r',
+  '    part def Bracket {\r',
+  '        attribute envelopeHeight : LengthValue = 20 [mm];\r',
   '    }\r',
   '    part def PowerSupplyUnit {\r',
   '        @PayandaItem {\r',
@@ -90,6 +99,20 @@ function fakeLocate(body: { files: { name: string; content: string }[]; locate: 
       }
       locations.push({ id, file: f.name, type: 'MetadataUsage', start, end: start + text.length,
         metadataDefinition: 'PayandaCore::PayandaItem', features });
+    }
+  }
+  for (const f of body.files) {
+    for (const m of f.content.matchAll(/part def (\w+) \{[\s\S]*?\n    \}/g)) {
+      const id = ID[`def:${m[1]}`];
+      if (!id || !body.locate.includes(id)) continue;
+      const start = m.index!;
+      const features = [];
+      for (const fm of m[0].matchAll(/attribute (\w+)[^=;\n]*=\s*([^;]+);/g)) {
+        const valueStart = start + fm.index! + fm[0].indexOf(fm[2], fm[0].indexOf('='));
+        features.push({ name: fm[1], start: start + fm.index!, end: start + fm.index! + fm[0].length - 1,
+          valueStart, valueEnd: valueStart + fm[2].trimEnd().length });
+      }
+      locations.push({ id, file: f.name, type: 'PartDefinition', start, end: start + m[0].length, features });
     }
   }
   return { pilotVersion: '0.63.1', idScheme: 1, status: 'ok', files: [], issues: [], locations };
@@ -272,5 +295,59 @@ describe('payanda write-back: validation and access', () => {
     fetchMock.mockRejectedValue(new TypeError('fetch failed'));
     await expectError(writeMetadata(PROJECT, request([edit('PYD-SPD-0001', { revision: 'A' })]), 'u1'), 503);
     expect(p.sysMLFile.updateMany).not.toHaveBeenCalled();
+  });
+});
+
+describe('payanda write-back: envelope attributes of @PayandaItem part defs', () => {
+  const attr = (def: string, attributes: Record<string, unknown>) => ({ element: ID[`def:${def}`], attributes });
+
+  it('writes only the value of the named attribute, as one commit; the rest is byte for byte the same', async () => {
+    const before = files[1].content;
+    const out = await writeMetadata(PROJECT, request([attr('Housing', { envelopeHeight: '66 [mm]' })]), 'u1');
+    expect(out).toEqual({ commitId: 'c0ffee00-0000-4000-8000-000000000001', changed: [ID['def:Housing']] });
+    expect(files[1].content).toBe(before.replace('envelopeHeight : LengthValue = 60 [mm];', 'envelopeHeight : LengthValue = 66 [mm];'));
+    expect(files[1].content).toContain('66 [mm];   // zarf\r');
+    expect(createCommit).toHaveBeenCalledTimes(1);
+  });
+
+  it('metadata and attribute edits go together in one commit', async () => {
+    const out = await writeMetadata(PROJECT, request([
+      edit('PYD-PSU-0042', { revision: 'A' }), attr('Housing', { envelopeLength: '12.5 [cm]' }),
+    ]), 'u1');
+    expect(out.changed.sort()).toEqual([ID['PYD-PSU-0042'], ID['def:Housing']].sort());
+    expect(files[1].content).toContain('envelopeLength : LengthValue = 12.5 [cm];');
+    expect(createCommit).toHaveBeenCalledTimes(1);
+  });
+
+  it('the same value (spaces aside) → no write, no commit', async () => {
+    const out = await writeMetadata(PROJECT, request([attr('Housing', { envelopeHeight: '60 [mm]' })]), 'u1');
+    expect(out).toEqual({ commitId: null, changed: [] });
+    expect(createCommit).not.toHaveBeenCalled();
+  });
+
+  it('refuses attributes outside the allowlist and values that are not "number [mm|cm|m]"', () => {
+    for (const a of [{ material: '"Steel"' }, { massBudget: '5 [kg]' }, { length: '25 [mm]' }]) {
+      expect(() => checkRequest(request([attr('Housing', a)]))).toThrow(/may not be edited/);
+    }
+    for (const v of ['66 mm', '66[mm]', '66 [in]', '1e3 [mm]', '-5 [mm]', '66 [mm]; x = 1', 66, '0066 [mm]']) {
+      expect(() => checkRequest(request([attr('Housing', { envelopeHeight: v })]))).toThrow(/invalid envelopeHeight/);
+    }
+    expect(() => checkRequest(request([{ ...attr('Housing', { envelopeHeight: '66 [mm]' }), metadata: 'PayandaItem', values: { revision: 'A' } }])))
+      .toThrow(/either metadata values or attributes/);
+    expect(() => checkRequest(request([attr('Housing', {})]))).toThrow(/at least one attribute/);
+  });
+
+  it('refuses a part def without @PayandaItem, a missing attribute and a non-part-def element (422)', async () => {
+    await expectError(writeMetadata(PROJECT, request([attr('Bracket', { envelopeHeight: '30 [mm]' })]), 'u1'), 422);
+    const err = await expectError(writeMetadata(PROJECT, request([attr('Housing', { envelopeWidth: '90 [mm]' })]), 'u1'), 422);
+    expect(err.message).toMatch(/no 'envelopeWidth' value/);
+    await expectError(writeMetadata(PROJECT, request([{ element: ID['PYD-HSG-0010'], attributes: { envelopeHeight: '66 [mm]' } }]), 'u1'), 422);
+    expect(p.sysMLFile.updateMany).not.toHaveBeenCalled();
+  });
+
+  it('the part def changed since baseCommit → 409', async () => {
+    files[1].content = files[1].content.replace('120 [mm]', '125 [mm]');
+    await expectError(writeMetadata(PROJECT, request([attr('Housing', { envelopeHeight: '66 [mm]' })]), 'u1'),
+      409, ID['def:Housing']);
   });
 });
