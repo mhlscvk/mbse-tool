@@ -1,6 +1,7 @@
 /**
- * Payanda plm → model write-back: changes allowlisted metadata values (today the
- * `revision` and `lifecycle` of `@PayandaItem`) in one project, as one commit.
+ * Payanda plm → model write-back: changes allowlisted metadata values (the `revision`
+ * and `lifecycle` of `@PayandaItem`) and allowlisted attribute values of `@PayandaItem`
+ * part defs (the envelope: `envelopeLength/Width/Height`) in one project, as one commit.
  *
  * - Elements are located by the SysML Pilot (`/parse` with `locate`): the same
  *   parse and the same stable ids as the project's commits, so a MetadataUsage
@@ -17,7 +18,7 @@
 import { prisma } from '../db.js';
 import { mcpEvents } from '../mcp/events.js';
 import {
-  PAYANDA_METADATA_ALLOWLIST, PAYANDA_WRITEBACK_MAX_EDITS, PAYANDA_WRITEBACK_MAX_MESSAGE,
+  PAYANDA_ATTRIBUTE_ALLOWLIST, PAYANDA_METADATA_ALLOWLIST, PAYANDA_WRITEBACK_MAX_EDITS, PAYANDA_WRITEBACK_MAX_MESSAGE,
   PAYANDA_WRITEBACK_LOCATE_TIMEOUT_MS,
 } from '../config/constants.js';
 import { projectUuid } from '../lib/sysml-uuid.js';
@@ -37,13 +38,18 @@ export class WritebackError extends Error {
   }
 }
 
-export interface MetadataEdit { element: string; metadata: string; values: Record<string, unknown> }
+/** Either a metadata edit (`metadata` + `values`) or an attribute edit (`attributes`) of one element. */
+export interface MetadataEdit {
+  element: string; metadata?: string; values?: Record<string, unknown>; attributes?: Record<string, unknown>;
+}
 export interface WritebackRequest { baseCommit: string | null; message: string; edits: MetadataEdit[] }
 export interface WritebackResult { commitId: string | null; changed: string[] }
 
 // ── Request validation ──────────────────────────────────────────────────────
 
-export interface CheckedEdit { element: string; metadata: string; values: Map<string, string> }
+export interface CheckedEdit {
+  element: string; kind: 'metadata' | 'attribute'; metadata: string; values: Map<string, string>;
+}
 
 /** Shape and allowlist checks; nothing is read yet. Throws 422. */
 export function checkRequest(body: unknown): { baseCommit: string | null; message: string; edits: CheckedEdit[] } {
@@ -68,6 +74,23 @@ export function checkRequest(body: unknown): { baseCommit: string | null; messag
     if (seen.has(element)) fail('the same element is edited twice', element);
     seen.add(element);
 
+    if (e.attributes !== undefined) {
+      if (e.metadata !== undefined || e.values !== undefined) fail('an edit sets either metadata values or attributes', element);
+      const attrs = e.attributes;
+      if (!attrs || typeof attrs !== 'object' || Array.isArray(attrs) || Object.keys(attrs).length === 0) {
+        fail('attributes must name at least one attribute', element);
+      }
+      const out = new Map<string, string>();
+      for (const [name, value] of Object.entries(attrs as Record<string, unknown>)) {
+        if (!PAYANDA_ATTRIBUTE_ALLOWLIST.names.includes(name)) fail(`attribute '${name}' may not be edited`, element);
+        if (typeof value !== 'string' || !PAYANDA_ATTRIBUTE_ALLOWLIST.value.test(value)) {
+          fail(`invalid ${name} '${String(value)}': expected e.g. "66 [mm]"`, element);
+        }
+        out.set(name, value as string);
+      }
+      return { element, kind: 'attribute', metadata: '', values: out };
+    }
+
     const allowed = typeof e.metadata === 'string' ? PAYANDA_METADATA_ALLOWLIST[e.metadata] : undefined;
     if (!allowed || !Object.prototype.hasOwnProperty.call(PAYANDA_METADATA_ALLOWLIST, e.metadata as string)) {
       fail(`metadata '${String(e.metadata)}' may not be edited`, element);
@@ -88,7 +111,7 @@ export function checkRequest(body: unknown): { baseCommit: string | null; messag
       }
       out.set(field, v);
     }
-    return { element, metadata: e.metadata as string, values: out };
+    return { element, kind: 'metadata', metadata: e.metadata as string, values: out };
   });
   return { baseCommit: baseCommit as string | null, message: (message as string).trim(), edits };
 }
@@ -144,6 +167,7 @@ export interface Replacement { file: string; start: number; end: number; text: s
  * pilot said (never write then).
  */
 export function replacementsFor(edit: CheckedEdit, loc: ElementLocation, content: string): Replacement[] {
+  if (edit.kind === 'attribute') return attributeReplacements(edit, loc, content);
   const allowed = PAYANDA_METADATA_ALLOWLIST[edit.metadata];
   if (loc.type !== 'MetadataUsage' || loc.metadataDefinition !== allowed.definition) {
     throw new WritebackError(422, `element is not a @${edit.metadata} usage`, edit.element);
@@ -176,6 +200,39 @@ export function replacementsFor(edit: CheckedEdit, loc: ElementLocation, content
       next = `${rule.enumName}::${value}`;
     }
     out.push({ file: loc.file, start: f.valueStart, end: f.valueEnd, text: next, element: edit.element });
+  }
+  return out;
+}
+
+const QUANTITY_LITERAL = /^[+-]?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?\s*\[\s*[A-Za-z]+\s*\]$/;
+
+/**
+ * Attribute edits: the element must be a part def carrying `@PayandaItem`, and each named attribute
+ * must already have a quantity literal value (`= 60 [mm]`); only that value is replaced.
+ */
+function attributeReplacements(edit: CheckedEdit, loc: ElementLocation, content: string): Replacement[] {
+  if (loc.type !== 'PartDefinition') throw new WritebackError(422, 'element is not a part def', edit.element);
+  if (!(loc.start >= 0 && loc.start < loc.end && loc.end <= content.length)) {
+    throw new WritebackError(500, 'element location is outside its file', edit.element);
+  }
+  if (!PAYANDA_ATTRIBUTE_ALLOWLIST.owner.test(content.slice(loc.start, loc.end))) {
+    throw new WritebackError(422, 'part def has no @PayandaItem', edit.element);
+  }
+  const out: Replacement[] = [];
+  for (const [name, value] of edit.values) {
+    const f = loc.features.find(x => x.name === name);
+    if (!f || f.valueStart === undefined || f.valueEnd === undefined) {
+      throw new WritebackError(422, `part def has no '${name}' value in the model`, edit.element);
+    }
+    if (!(loc.start <= f.valueStart && f.valueStart < f.valueEnd && f.valueEnd <= loc.end)) {
+      throw new WritebackError(500, `the value of '${name}' is outside its element`, edit.element);
+    }
+    const current = content.slice(f.valueStart, f.valueEnd);
+    if (!QUANTITY_LITERAL.test(current)) {
+      throw new WritebackError(422, `'${name}' is not a number with a unit in the model`, edit.element);
+    }
+    if (current.replace(/\s+/g, '') === value.replace(/\s+/g, '')) continue;
+    out.push({ file: loc.file, start: f.valueStart, end: f.valueEnd, text: value, element: edit.element });
   }
   return out;
 }

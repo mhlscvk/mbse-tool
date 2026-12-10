@@ -128,6 +128,21 @@ async function checkLocate(fs, label) {
     `${label}: lifecycle value range is LifecycleState::released`);
   check(r.locations.length === metaIds.length, `${label}: unknown id is left out (${r.locations.length}/${metaIds.length})`);
 }
+// A part def's own attribute values too (payanda-writeback attribute edits: the envelope).
+async function checkLocatePartDef(fs, label) {
+  const r = await parse(fs, { locate: [pod['@id']] });
+  const loc = r.locations?.[0];
+  const text = (s, e) => fs.find(f => f.name === loc.file).content.slice(s, e);
+  check(!!loc && loc.type === 'PartDefinition' && text(loc.start, loc.end).startsWith('part def Pod {'),
+    `${label}: part def Pod located (${loc?.type})`);
+  if (!loc) return;
+  const mb = loc.features.find(x => x.name === 'massBudget');
+  check(text(mb?.valueStart, mb?.valueEnd) === '4.5 [kg]', `${label}: massBudget value range is "4.5 [kg]" (${mb && text(mb.valueStart, mb.valueEnd)})`);
+  check(text(loc.start, loc.end).includes('@ItemInfo'), `${label}: part def range includes its metadata usage`);
+}
+await checkLocatePartDef(files, 'locate part def');
+await checkLocatePartDef(files.map(f => ({ ...f, content: f.content.replace(/\r?\n/g, '\r\n') })), 'locate part def CRLF');
+
 await checkLocate(files, 'locate');
 await checkLocate(files.map(f => ({ ...f, content: f.content.replace(/\r?\n/g, '\r\n') })), 'locate CRLF');
 await checkLocate(files.map(f => ({ ...f, content: f.content.replace('// COMMENT-MARKER', '// Türkçe şğİ 😀 yorum') })),

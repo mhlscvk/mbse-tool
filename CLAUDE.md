@@ -269,7 +269,7 @@ OMG Systems Modeling API and Services 1.0 at `/api/sysml/v2` (`routes/sysml-api.
 
 `POST /api/payanda/v1/projects/:projectId/metadata` (`routes/payanda.ts`, `services/payanda-writeback.ts`; docs: `docs/payanda-writeback.md`). Payanda plm writes the Item revision/lifecycle it owns back into `@PayandaItem`.
 - **Token:** only an `mcp_` token with scope `payanda:metadata-write` (`TOKEN_SCOPE_PAYANDA_METADATA_WRITE`); a JWT or full token gets 403, and `/mcp` and the SysML v2 API refuse this scope. Issued on the server with `prisma/scoped-token.ts` (token on stdin, never printed); Settings → MCP shows a "Payanda metadata write only" badge.
-- **Allowlist:** `PAYANDA_METADATA_ALLOWLIST` (`config/constants.ts`): `PayandaCore::PayandaItem` `revision` (pattern) and `lifecycle` (`LifecycleState` literal). Nothing else is ever edited.
+- **Allowlist:** `PAYANDA_METADATA_ALLOWLIST` (`config/constants.ts`): `PayandaCore::PayandaItem` `revision` (pattern) and `lifecycle` (`LifecycleState` literal). `PAYANDA_ATTRIBUTE_ALLOWLIST`: in `@PayandaItem` part defs only, the existing values of `envelopeLength/Width/Height` (`<number> [mm|cm|m]`; decision 2026-12-10, same token, for Payanda's envelope ECO). Nothing else is ever edited.
 - **How:** the pilot locates the MetadataUsage `@id`s (`locate`); only the fields' value ranges are replaced, so the rest of the file is byte-identical. With `baseCommit`, the element's text must equal its text in that commit (else 409). A new error (Systemodel parser or pilot) anywhere → 422. One transaction (fails if a file changed meanwhile), one commit: `source = payanda-writeback`, author = token owner, description = request `message`. Owner's personal (USER) projects only.
 
 ## Security Highlights
