@@ -31,7 +31,23 @@ An edit may instead set attribute values of a `@PayandaItem` part def (the envel
 {"element": "<PartDefinition @id>", "attributes": {"envelopeHeight": "66 [mm]"}}
 ```
 
-Metadata and attribute edits can be mixed in one request (one commit). An edit is one or the other.
+An edit may also add a part to an assembly (decision 2026-12-11; same token and scope): one part usage
+inside a `@PayandaItem` part def, whose type is an existing `@PayandaItem` part def or a new one:
+
+```
+{"element": "<parent PartDefinition @id>",
+ "addPart": {"usage": "braket", "multiplicity": 2,
+             "type": {"element": "<PartDefinition @id>"}}}
+
+{"element": "<parent PartDefinition @id>",
+ "addPart": {"usage": "braket", "multiplicity": 1,
+             "type": {"new": {"name": "MontajBraketi", "partNumber": "PYD-MON-0001",
+                              "revision": "A", "lifecycle": "draft",
+                              "envelope": {"envelopeLength": "40 [mm]", "envelopeWidth": "22 [mm]", "envelopeHeight": "8 [mm]"},
+                              "material": "Aluminum"}}}}
+```
+
+Metadata, attribute and addPart edits can be mixed in one request (one commit). An edit is one kind only.
 
 `projectId` is the SysML v2 API project id (UUID) or the internal id.
 
@@ -50,6 +66,12 @@ Metadata and attribute edits can be mixed in one request (one commit). An edit i
 
 - **Allowlist** (`PAYANDA_METADATA_ALLOWLIST` in `config/constants.ts`): `PayandaItem` (`PayandaCore::PayandaItem`) with `revision` (string, `^[A-Za-z0-9][A-Za-z0-9._-]{0,31}$`) and `lifecycle` (`draft | inReview | released | obsolete`, written as `LifecycleState::<literal>`). `DesignArtifact` and `Evidence` can be added there.
 - **Attribute allowlist** (`PAYANDA_ATTRIBUTE_ALLOWLIST`): `envelopeLength`, `envelopeWidth`, `envelopeHeight`; value `<number> [mm|cm|m]` (`^(?:0|[1-9]\d{0,5})(?:\.\d{1,6})? \[(?:mm|cm|m)\]$`). The element must be a `PartDefinition` whose text carries `@PayandaItem`, and the attribute must already have a number-with-unit value (`= 60 [mm]`): only that value range is replaced, nothing is added.
+- **Assembly additions** (`addPart`, `PAYANDA_ADD_PART`): Systemodel writes the text itself from checked fields; nothing that exists is changed.
+  - The parent must be a `PartDefinition` with `@PayandaItem` and a body. `part <usage>[<n>] : <Type>;` is inserted on its own line before the closing brace, with the body's indentation and the file's line ends (`[n]` only when n > 1, n = 1–100).
+  - `type.element`: a `PartDefinition` with `@PayandaItem`; its own name (`part def <'…'> Name`) is the type.
+  - `type.new`: names and part number checked (`^[A-Za-z][A-Za-z0-9_]{0,59}$`, `^[A-Z0-9][A-Z0-9-]{2,39}$`), revision and lifecycle as in the metadata allowlist (defaults `A`, `draft`), envelope values as in the attribute allowlist, material without quotes or line breaks. The part def is written after the parent part def: `@PayandaItem { partNumber; revision; lifecycle = LifecycleState::…; }`, `attribute envelope… : LengthValue = …;`, `attribute material : String = "…";` (the file needs `ScalarValues` and ISQ in scope, as the envelope does).
+  - Idempotent: a usage of that name already in the parent with that type adds nothing (another type: 422); a part def of that name with the same part number is reused (another part number: 422).
+  - The pilot then validates the result like any edit: an unresolved type or a duplicate name is a new error, so 422.
 - **Locating:** the SysML pilot parses the project's current files with the same namespace and file names as a commit parse, so the `@id`s are the commit's. `/parse` with `locate: [ids]` returns each element's file and character range and its features' value ranges (`ModelExporter.writeLocation`). Only those value ranges are replaced; comments, whitespace and line ends stay byte for byte.
 - **Conflict:** with `baseCommit`, the element is located in that commit's snapshot too; its text must be identical now. Other changes in the file are not a conflict. `baseCommit: null` uses the current files.
 - **Atomic:** all edits are validated together; a new error from the Systemodel parser or the pilot in any file refuses the whole request (existing errors and warnings do not). The files are written in one transaction that fails if any changed meanwhile, then frozen into one commit: `source = payanda-writeback`, author = the token's owner, description = `message`. The commit is parsed like any other (`x-systemodel-parse`).

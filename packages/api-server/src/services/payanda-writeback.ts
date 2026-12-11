@@ -13,12 +13,15 @@
  * - All edits or none: they are validated together (Systemodel parser + pilot; a
  *   new error anywhere is 422), written in one transaction that fails if any file
  *   changed meanwhile, then frozen into one commit authored by `payanda-writeback`.
+ * - Assembly additions (`addPart`): one part usage appended inside a `@PayandaItem` part def; its type is an
+ *   existing `@PayandaItem` part def (by @id) or a new part def that Systemodel writes right after the parent
+ *   from checked fields only (`@PayandaItem`, envelope, material). Nothing that already exists is changed.
  * - Access: the caller's own personal (USER) projects only, as for MCP writes.
  */
 import { prisma } from '../db.js';
 import { mcpEvents } from '../mcp/events.js';
 import {
-  PAYANDA_ATTRIBUTE_ALLOWLIST, PAYANDA_METADATA_ALLOWLIST, PAYANDA_WRITEBACK_MAX_EDITS, PAYANDA_WRITEBACK_MAX_MESSAGE,
+  PAYANDA_ADD_PART, PAYANDA_ATTRIBUTE_ALLOWLIST, PAYANDA_METADATA_ALLOWLIST, PAYANDA_WRITEBACK_MAX_EDITS, PAYANDA_WRITEBACK_MAX_MESSAGE,
   PAYANDA_WRITEBACK_LOCATE_TIMEOUT_MS,
 } from '../config/constants.js';
 import { projectUuid } from '../lib/sysml-uuid.js';
@@ -38,17 +41,68 @@ export class WritebackError extends Error {
   }
 }
 
-/** Either a metadata edit (`metadata` + `values`) or an attribute edit (`attributes`) of one element. */
+/** A metadata edit (`metadata` + `values`), an attribute edit (`attributes`) or an assembly addition (`addPart`). */
 export interface MetadataEdit {
   element: string; metadata?: string; values?: Record<string, unknown>; attributes?: Record<string, unknown>;
+  addPart?: Record<string, unknown>;
 }
 export interface WritebackRequest { baseCommit: string | null; message: string; edits: MetadataEdit[] }
 export interface WritebackResult { commitId: string | null; changed: string[] }
 
 // ── Request validation ──────────────────────────────────────────────────────
 
+export interface NewPartDef {
+  name: string; partNumber: string; revision: string; lifecycle: string; envelope: Map<string, string>; material: string | null;
+}
+export interface AddPart { usage: string; multiplicity: number; typeElement: string | null; newType: NewPartDef | null }
 export interface CheckedEdit {
-  element: string; kind: 'metadata' | 'attribute'; metadata: string; values: Map<string, string>;
+  element: string; kind: 'metadata' | 'attribute' | 'addPart'; metadata: string; values: Map<string, string>;
+  addPart?: AddPart;
+}
+
+function checkAddPart(raw: unknown, element: string, fail: (msg: string, element?: string) => never): AddPart {
+  const a = (raw ?? {}) as Record<string, unknown>;
+  if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) fail('addPart must be an object', element);
+  const usage = a.usage;
+  if (typeof usage !== 'string' || !PAYANDA_ADD_PART.name.test(usage)) fail('addPart.usage must be a SysML name', element);
+  const m = a.multiplicity ?? 1;
+  if (typeof m !== 'number' || !Number.isInteger(m) || m < 1 || m > PAYANDA_ADD_PART.maxMultiplicity) {
+    fail(`addPart.multiplicity must be 1-${PAYANDA_ADD_PART.maxMultiplicity}`, element);
+  }
+  const type = (a.type ?? {}) as Record<string, unknown>;
+  if (typeof a.type !== 'object' || a.type === null) fail('addPart.type is required', element);
+  if ((type.element === undefined) === (type.new === undefined)) fail('addPart.type names either element or new', element);
+  if (type.element !== undefined) {
+    const id = typeof type.element === 'string' ? type.element.toLowerCase() : '';
+    if (!UUID_RE.test(id)) fail('addPart.type.element must be an element @id', element);
+    if (id === element) fail('a part def cannot contain itself', element);
+    return { usage: usage as string, multiplicity: m as number, typeElement: id, newType: null };
+  }
+  const n = (type.new ?? {}) as Record<string, unknown>;
+  const fields = PAYANDA_METADATA_ALLOWLIST.PayandaItem.fields;
+  const rev = fields.revision as { pattern: RegExp };
+  const life = fields.lifecycle as { literals: readonly string[] };
+  if (typeof n.name !== 'string' || !PAYANDA_ADD_PART.name.test(n.name)) fail('addPart.type.new.name must be a SysML name', element);
+  if (typeof n.partNumber !== 'string' || !PAYANDA_ADD_PART.partNumber.test(n.partNumber)) fail('invalid partNumber', element);
+  const revision = n.revision ?? 'A';
+  if (typeof revision !== 'string' || !rev.pattern.test(revision)) fail('invalid revision', element);
+  const lifecycle = n.lifecycle ?? 'draft';
+  if (typeof lifecycle !== 'string' || !life.literals.includes(lifecycle)) fail(`invalid lifecycle: expected one of ${life.literals.join(', ')}`, element);
+  const envelope = new Map<string, string>();
+  const env = n.envelope ?? {};
+  if (typeof env !== 'object' || env === null || Array.isArray(env)) fail('addPart.type.new.envelope must be an object', element);
+  for (const [k, v] of Object.entries(env as Record<string, unknown>)) {
+    if (!PAYANDA_ADD_PART.envelope.includes(k)) fail(`envelope attribute '${k}' is not allowed`, element);
+    if (typeof v !== 'string' || !PAYANDA_ATTRIBUTE_ALLOWLIST.value.test(v)) fail(`invalid ${k} '${String(v)}'`, element);
+    envelope.set(k, v as string);
+  }
+  const material = n.material ?? null;
+  if (material !== null && (typeof material !== 'string' || !PAYANDA_ADD_PART.material.test(material))) fail('invalid material', element);
+  return {
+    usage: usage as string, multiplicity: m as number, typeElement: null,
+    newType: { name: n.name as string, partNumber: n.partNumber as string, revision: revision as string,
+      lifecycle: lifecycle as string, envelope, material: material as string | null },
+  };
 }
 
 /** Shape and allowlist checks; nothing is read yet. Throws 422. */
@@ -73,6 +127,13 @@ export function checkRequest(body: unknown): { baseCommit: string | null; messag
     if (!UUID_RE.test(element)) fail('element must be an element @id');
     if (seen.has(element)) fail('the same element is edited twice', element);
     seen.add(element);
+
+    if (e.addPart !== undefined) {
+      if (e.metadata !== undefined || e.values !== undefined || e.attributes !== undefined) {
+        fail('an addPart edit carries nothing else', element);
+      }
+      return { element, kind: 'addPart', metadata: '', values: new Map(), addPart: checkAddPart(e.addPart, element, fail) };
+    }
 
     if (e.attributes !== undefined) {
       if (e.metadata !== undefined || e.values !== undefined) fail('an edit sets either metadata values or attributes', element);
@@ -166,8 +227,11 @@ export interface Replacement { file: string; start: number; end: number; text: s
  * metadata usage or lacks a field, 500 when the located text is not what the
  * pilot said (never write then).
  */
-export function replacementsFor(edit: CheckedEdit, loc: ElementLocation, content: string): Replacement[] {
+export interface EditContext { locations: Map<string, ElementLocation>; files: WireFile[] }
+
+export function replacementsFor(edit: CheckedEdit, loc: ElementLocation, content: string, ctx?: EditContext): Replacement[] {
   if (edit.kind === 'attribute') return attributeReplacements(edit, loc, content);
+  if (edit.kind === 'addPart') return addPartReplacements(edit, loc, content, ctx ?? { locations: new Map(), files: [] });
   const allowed = PAYANDA_METADATA_ALLOWLIST[edit.metadata];
   if (loc.type !== 'MetadataUsage' || loc.metadataDefinition !== allowed.definition) {
     throw new WritebackError(422, `element is not a @${edit.metadata} usage`, edit.element);
@@ -234,6 +298,99 @@ function attributeReplacements(edit: CheckedEdit, loc: ElementLocation, content:
     if (current.replace(/\s+/g, '') === value.replace(/\s+/g, '')) continue;
     out.push({ file: loc.file, start: f.valueStart, end: f.valueEnd, text: value, element: edit.element });
   }
+  return out;
+}
+
+const DEF_NAME = /^\s*(?:(?:abstract|variation)\s+)?part\s+def\s+(?:<[^>]*>\s*)?([A-Za-z_]\w*)/;
+
+/** The part def's own name, read from its text (`part def <'PN'> Name {`). */
+function partDefName(text: string): string | null {
+  return DEF_NAME.exec(text)?.[1] ?? null;
+}
+
+/** The indentation of the line `pos` is on. */
+function lineIndent(content: string, pos: number): string {
+  const lineStart = content.lastIndexOf('\n', pos - 1) + 1;
+  return /^[ \t]*/.exec(content.slice(lineStart))![0];
+}
+
+/**
+ * Assembly addition: `part usage[n] : Type;` before the parent part def's closing brace and, for a new type,
+ * the part def written after the parent. Idempotent: a usage of that name already in the parent adds nothing
+ * (if its type matches); a new type whose part def already exists with the same part number is reused.
+ */
+function addPartReplacements(edit: CheckedEdit, loc: ElementLocation, content: string, ctx: EditContext): Replacement[] {
+  const a = edit.addPart!;
+  if (loc.type !== 'PartDefinition') throw new WritebackError(422, 'element is not a part def', edit.element);
+  if (!(loc.start >= 0 && loc.start < loc.end && loc.end <= content.length)) {
+    throw new WritebackError(500, 'element location is outside its file', edit.element);
+  }
+  const text = content.slice(loc.start, loc.end);
+  if (!PAYANDA_ATTRIBUTE_ALLOWLIST.owner.test(text)) throw new WritebackError(422, 'part def has no @PayandaItem', edit.element);
+  const close = text.lastIndexOf('}');
+  if (!text.trimEnd().endsWith('}') || close < 0) throw new WritebackError(422, 'part def has no body', edit.element);
+
+  let typeName: string;
+  const out: Replacement[] = [];
+  if (a.typeElement) {
+    const tl = ctx.locations.get(a.typeElement);
+    if (!tl) throw new WritebackError(409, 'type element not found in the project', edit.element);
+    const tf = ctx.files.find(f => f.name === tl.file);
+    const ttext = tf?.content.slice(tl.start, tl.end) ?? '';
+    if (tl.type !== 'PartDefinition' || !PAYANDA_ATTRIBUTE_ALLOWLIST.owner.test(ttext)) {
+      throw new WritebackError(422, 'type is not a part def with @PayandaItem', edit.element);
+    }
+    const name = partDefName(ttext);
+    if (!name) throw new WritebackError(422, 'type part def has no plain name', edit.element);
+    typeName = name;
+  } else {
+    const n = a.newType!;
+    typeName = n.name;
+    const sameName = new RegExp(`\\bpart\\s+def\\s+(?:<[^>]*>\\s*)?${n.name}\\b`);
+    const existing = ctx.files.find(f => sameName.test(f.content));
+    if (existing) {
+      const m = sameName.exec(existing.content)!;
+      const near = existing.content.slice(m.index, m.index + 600);
+      if (!new RegExp(`partNumber\\s*=\\s*"${n.partNumber}"`).test(near)) {
+        throw new WritebackError(422, `a part def named ${n.name} already exists`, edit.element);
+      }
+    } else {
+      const ind = lineIndent(content, loc.start);
+      const inner = `${ind}    `;
+      const lines = [
+        '', '', `${ind}part def ${n.name} {`,
+        `${inner}@PayandaItem { partNumber = "${n.partNumber}"; revision = "${n.revision}"; lifecycle = LifecycleState::${n.lifecycle}; }`,
+        ...PAYANDA_ADD_PART.envelope.filter(k => n.envelope.has(k)).map(k => `${inner}attribute ${k} : LengthValue = ${n.envelope.get(k)};`),
+        ...(n.material ? [`${inner}attribute material : String = "${n.material}";`] : []),
+        `${ind}}`,
+      ];
+      const nl = content.includes('\r\n') ? '\r\n' : '\n';
+      out.push({ file: loc.file, start: loc.end, end: loc.end, text: lines.join(nl), element: edit.element });
+    }
+  }
+
+  const has = loc.features.find(f => f.name === a.usage) ??
+    (new RegExp(`\\bpart\\s+${a.usage}\\b`).test(text) ? { name: a.usage } : undefined);
+  if (has) {
+    if (!new RegExp(`\\bpart\\s+${a.usage}\\s*(?:\\[[^\\]]*\\])?\\s*:\\s*${typeName}\\b`).test(text)) {
+      throw new WritebackError(422, `part def already has a feature named ${a.usage}`, edit.element);
+    }
+    return out;
+  }
+  const bodyIndent = (() => {
+    const m = /\{[ \t]*\r?\n([ \t]+)\S/.exec(text);
+    return m ? m[1] : `${lineIndent(content, loc.start)}    `;
+  })();
+  const at = loc.start + close;
+  const before = content.slice(content.lastIndexOf('\n', at - 1) + 1, at);
+  const eol = content.includes('\r\n') ? '\r\n' : '\n';
+  const mult = a.multiplicity > 1 ? `[${a.multiplicity}]` : '';
+  const usage = `part ${a.usage}${mult} : ${typeName};`;
+  // the closing brace on its own line: insert a line before it; otherwise before the brace on the same line
+  const insert = /^[ \t]*$/.test(before)
+    ? { start: at - before.length, text: `${bodyIndent}${usage}${eol}` }
+    : { start: at, text: ` ${usage} ` };
+  out.push({ file: loc.file, start: insert.start, end: insert.start, text: insert.text, element: edit.element });
   return out;
 }
 
@@ -318,7 +475,8 @@ export async function writeMetadata(apiProjectId: string, body: unknown, userId:
       orderBy: [{ name: 'asc' }, { id: 'asc' }],
     });
     const current: WireFile[] = stored.map(f => ({ name: f.name, content: f.content }));
-    const ids = req.edits.map(e => e.element);
+    const ids = [...new Set([...req.edits.map(e => e.element),
+      ...req.edits.flatMap(e => (e.addPart?.typeElement ? [e.addPart.typeElement] : []))])];
     const now = await locateElements(projectId, current, ids);
 
     if (req.baseCommit) {
@@ -344,7 +502,7 @@ export async function writeMetadata(apiProjectId: string, body: unknown, userId:
       if (!loc) throw new WritebackError(409, 'element not found in the project', e.element);
       const file = current.find(f => f.name === loc.file);
       if (!file) throw new WritebackError(500, 'element location names an unknown file', e.element);
-      reps.push(...replacementsFor(e, loc, file.content));
+      reps.push(...replacementsFor(e, loc, file.content, { locations: now, files: current }));
     }
     if (reps.length === 0) return { commitId: null, changed: [] };
 

@@ -161,6 +161,18 @@ export const PAYANDA_ATTRIBUTE_ALLOWLIST: { names: readonly string[]; value: Reg
   value: /^(?:0|[1-9]\d{0,5})(?:\.\d{1,6})? \[(?:mm|cm|m)\]$/,
   owner: /@\s*(?:PayandaCore::)?PayandaItem\b/,
 };
+/**
+ * Assembly additions (decision 2026-12-11, same token): inside a `@PayandaItem` part def, add one part
+ * usage (`part name[n] : Type;`) whose type is an existing `@PayandaItem` part def or a new one that
+ * Systemodel itself writes after the parent, with only these fields. Existing text is never changed.
+ */
+export const PAYANDA_ADD_PART = {
+  name: /^[A-Za-z][A-Za-z0-9_]{0,59}$/,
+  partNumber: /^[A-Z0-9][A-Z0-9-]{2,39}$/,
+  material: /^[^"\\\r\n]{1,60}$/,
+  maxMultiplicity: 100,
+  envelope: ['envelopeLength', 'envelopeWidth', 'envelopeHeight'] as readonly string[],
+} as const;
 export const PAYANDA_WRITEBACK_MAX_EDITS = 200;
 export const PAYANDA_WRITEBACK_MAX_MESSAGE = 300;
 /** Locating elements parses the whole project in the pilot; same bound as a commit parse. */
