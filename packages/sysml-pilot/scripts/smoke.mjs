@@ -143,6 +143,34 @@ async function checkLocatePartDef(fs, label) {
 await checkLocatePartDef(files, 'locate part def');
 await checkLocatePartDef(files.map(f => ({ ...f, content: f.content.replace(/\r?\n/g, '\r\n') })), 'locate part def CRLF');
 
+// Payanda assembly addition (api-server payanda-writeback.ts, addPart): the text it writes must parse with
+// no issues: a usage with multiplicity inside a @PayandaItem part def and a new part def with envelope + material.
+{
+  const core = ['package PayandaCore {', '    private import ScalarValues::*;',
+    '    enum def LifecycleState { draft; inReview; released; obsolete; }',
+    '    metadata def PayandaItem { attribute partNumber : String; attribute revision : String; attribute lifecycle : LifecycleState; }',
+    '}', ''].join('\n');
+  const model = ['package Asm {', '    private import ScalarValues::*;', '    private import ISQ::*;', '    private import SI::*;',
+    '    private import PayandaCore::*;',
+    '    part def Kutu {',
+    '        @PayandaItem { partNumber = "PYD-KUT-0001"; revision = "A"; lifecycle = LifecycleState::released; }',
+    '        attribute envelopeLength : LengthValue = 120 [mm];',
+    '        part braket[2] : MontajBraketi;',
+    '    }',
+    '',
+    '    part def MontajBraketi {',
+    '        @PayandaItem { partNumber = "PYD-MON-0001"; revision = "A"; lifecycle = LifecycleState::draft; }',
+    '        attribute envelopeLength : LengthValue = 40 [mm];',
+    '        attribute envelopeWidth : LengthValue = 22 [mm];',
+    '        attribute envelopeHeight : LengthValue = 8 [mm];',
+    '        attribute material : String = "Aluminum";',
+    '    }',
+    '}', ''].join('\n');
+  const ra = await parse([{ name: 'PayandaCore.sysml', content: core }, { name: 'Asm.sysml', content: model }], { issuesOnly: true });
+  check(ra.status === 'ok' && ra.issues.length === 0,
+    `payanda addPart text parses without issues (${ra.status}: ${ra.issues.map(i => `${i.line}: ${i.message}`).join('; ')})`);
+}
+
 await checkLocate(files, 'locate');
 await checkLocate(files.map(f => ({ ...f, content: f.content.replace(/\r?\n/g, '\r\n') })), 'locate CRLF');
 await checkLocate(files.map(f => ({ ...f, content: f.content.replace('// COMMENT-MARKER', '// Türkçe şğİ 😀 yorum') })),

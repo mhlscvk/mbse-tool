@@ -351,3 +351,88 @@ describe('payanda write-back: envelope attributes of @PayandaItem part defs', ()
       409, ID['def:Housing']);
   });
 });
+
+
+describe('payanda write-back: assembly additions (addPart)', () => {
+  const add = (parent: string, addPart: Record<string, unknown>) => ({ element: ID[`def:${parent}`], addPart });
+  const NEW = { name: 'MontajBraketi', partNumber: 'PYD-MON-0001',
+    envelope: { envelopeLength: '40 [mm]', envelopeWidth: '22 [mm]', envelopeHeight: '8 [mm]' }, material: 'Aluminum' };
+
+  it('adds a usage of a new part def: the usage before the closing brace, the part def after the parent; nothing else changes', async () => {
+    const before = files[1].content;
+    const out = await writeMetadata(PROJECT, request([add('SensorPod', { usage: 'braket', multiplicity: 2, type: { new: NEW } })]), 'u1');
+    expect(out).toEqual({ commitId: 'c0ffee00-0000-4000-8000-000000000001', changed: [ID['def:SensorPod']] });
+    const usage = '        part braket[2] : MontajBraketi;\r\n';
+    const def = ['', '', '    part def MontajBraketi {',
+      '        @PayandaItem { partNumber = "PYD-MON-0001"; revision = "A"; lifecycle = LifecycleState::draft; }',
+      '        attribute envelopeLength : LengthValue = 40 [mm];',
+      '        attribute envelopeWidth : LengthValue = 22 [mm];',
+      '        attribute envelopeHeight : LengthValue = 8 [mm];',
+      '        attribute material : String = "Aluminum";',
+      '    }'].join('\r\n');
+    const anchor = '        attribute massBudget : MassValue = 4.5 [kg]; // kütle\r\n';
+    expect(files[1].content).toBe(before.replace(anchor + '    }', anchor + usage + '    }' + def));
+    expect(createCommit).toHaveBeenCalledTimes(1);
+  });
+
+  it('adds a usage of an existing @PayandaItem part def by its @id; repeating it adds nothing', async () => {
+    const before = files[1].content;
+    const body = request([add('SensorPod', { usage: 'yedekKapak', type: { element: ID['def:Housing'] } })], null);
+    await writeMetadata(PROJECT, body, 'u1');
+    expect(files[1].content).toBe(before.replace('4.5 [kg]; // kütle\r\n    }', '4.5 [kg]; // kütle\r\n        part yedekKapak : Housing;\r\n    }'));
+    expect(await writeMetadata(PROJECT, body, 'u1')).toEqual({ commitId: null, changed: [] });
+    expect(createCommit).toHaveBeenCalledTimes(1);
+  });
+
+  it('a new type whose part def already exists with the same part number is reused; another part number is refused', async () => {
+    const reuse = { name: 'Housing', partNumber: 'PYD-HSG-0010' };
+    await writeMetadata(PROJECT, request([add('SensorPod', { usage: 'kapak', type: { new: reuse } })], null), 'u1');
+    expect(files[1].content.match(/part def Housing/g)).toHaveLength(1);
+    expect(files[1].content).toContain('part kapak : Housing;');
+    const err = await expectError(writeMetadata(PROJECT, request([add('SensorPod', { usage: 'kapak2', type: { new: { ...reuse, partNumber: 'PYD-HSG-0099' } } })], null), 'u1'), 422);
+    expect(err.message).toMatch(/already exists/);
+  });
+
+  it('refuses a parent or a type without @PayandaItem, a feature name in use with another type and a missing type (no write)', async () => {
+    const before = files[1].content;
+    await expectError(writeMetadata(PROJECT, request([add('Bracket', { usage: 'x', type: { new: NEW } })], null), 'u1'), 422);
+    const t = await expectError(writeMetadata(PROJECT, request([add('SensorPod', { usage: 'x', type: { element: ID['def:Bracket'] } })], null), 'u1'), 422);
+    expect(t.message).toMatch(/type is not a part def with @PayandaItem/);
+    const f = await expectError(writeMetadata(PROJECT, request([add('SensorPod', { usage: 'massBudget', type: { element: ID['def:Housing'] } })], null), 'u1'), 422);
+    expect(f.message).toMatch(/already has a feature named massBudget/);
+    await expectError(writeMetadata(PROJECT, request([add('SensorPod', { usage: 'x', type: { element: '99999999-9999-5999-8999-999999999999' } })], null), 'u1'), 409);
+    expect(files[1].content).toBe(before);
+    expect(p.sysMLFile.updateMany).not.toHaveBeenCalled();
+  });
+
+  it('a new error from the addition refuses it (422)', async () => {
+    (pilotIssues as any).mockImplementation(async (fs: { name: string; content: string }[]) => ({
+      status: 'ok', pilotVersion: '0.63.1',
+      byFile: new Map(fs.map(f => [f.name, f.content.includes('MontajBraketi')
+        ? [{ severity: 'error', line: 7, column: 1, message: 'Couldn\'t resolve reference to Type String' }] : []])),
+    }));
+    const err = await expectError(writeMetadata(PROJECT, request([add('SensorPod', { usage: 'b', type: { new: NEW } })], null), 'u1'), 422);
+    expect(err.message).toMatch(/would add an error/);
+  });
+
+  it('checks the request shape: names, multiplicity, part number, material, envelope keys, one kind of edit', () => {
+    const bad: [Record<string, unknown>, RegExp][] = [
+      [{ usage: '2x', type: { new: NEW } }, /usage must be a SysML name/],
+      [{ usage: 'x', multiplicity: 0, type: { new: NEW } }, /multiplicity/],
+      [{ usage: 'x', multiplicity: 101, type: { new: NEW } }, /multiplicity/],
+      [{ usage: 'x' }, /type is required/],
+      [{ usage: 'x', type: { new: NEW, element: ID['def:Housing'] } }, /either element or new/],
+      [{ usage: 'x', type: { element: 'nope' } }, /type.element must be an element @id/],
+      [{ usage: 'x', type: { element: ID['def:SensorPod'] } }, /cannot contain itself/],
+      [{ usage: 'x', type: { new: { ...NEW, name: 'a b' } } }, /new.name must be a SysML name/],
+      [{ usage: 'x', type: { new: { ...NEW, partNumber: 'pyd-1' } } }, /invalid partNumber/],
+      [{ usage: 'x', type: { new: { ...NEW, material: 'Al"; x = "' } } }, /invalid material/],
+      [{ usage: 'x', type: { new: { ...NEW, envelope: { massBudget: '1 [kg]' } } } }, /not allowed/],
+      [{ usage: 'x', type: { new: { ...NEW, envelope: { envelopeLength: '40 mm' } } } }, /invalid envelopeLength/],
+      [{ usage: 'x', type: { new: { ...NEW, lifecycle: 'shipped' } } }, /invalid lifecycle/],
+    ];
+    for (const [a, re] of bad) expect(() => checkRequest(request([add('SensorPod', a)]))).toThrow(re);
+    expect(() => checkRequest(request([{ ...add('SensorPod', { usage: 'x', type: { new: NEW } }), attributes: { envelopeHeight: '1 [mm]' } }])))
+      .toThrow(/carries nothing else/);
+  });
+});
