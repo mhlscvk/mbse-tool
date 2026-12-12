@@ -14,6 +14,9 @@ interface Props {
   /** 'primary' = amber button, 'secondary' = outline button, 'link' = text link. */
   ctaVariant?: 'primary' | 'secondary' | 'link';
   external?: boolean;
+  /** Optional second text link under the main call to action. */
+  secondaryHref?: string;
+  secondaryLabel?: string;
 }
 
 const {
@@ -27,6 +30,8 @@ const {
   ctaLabel,
   ctaVariant = 'secondary',
   external = false,
+  secondaryHref,
+  secondaryLabel,
 } = Astro.props;
 
 const ctaClass =
@@ -55,6 +60,13 @@ const ctaClass =
     href && ctaLabel && (
       <a class={ctaClass} href={href} {...external ? { target: '_blank', rel: 'noopener' } : {}}>
         {ctaLabel}
+      </a>
+    )
+  }
+  {
+    secondaryHref && secondaryLabel && (
+      <a class="platform-link platform-link-secondary" href={secondaryHref}>
+        {secondaryLabel}
       </a>
     )
   }
@@ -123,6 +135,11 @@ const ctaClass =
     color: var(--color-amber);
     font-weight: 600;
     padding-top: var(--space-2);
+  }
+  /* A second link sits directly under the first one. */
+  .platform-card .platform-link-secondary {
+    margin-top: 0;
+    padding-top: 0;
   }
   .platform-link:hover {
     color: var(--color-copper);
