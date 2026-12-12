@@ -1,0 +1,993 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Payanda Lab — Sizin Hikayeniz Hangisi?</title>
+
+<link rel="preconnect" href="https://fonts.googleapis.com" />
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+<link href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,300;9..144,400;9..144,500;9..144,600;9..144,700&family=JetBrains+Mono:wght@400;500;600&family=Inter+Tight:wght@400;500;600&display=swap" rel="stylesheet" />
+
+<style>
+:root {
+  --bg: #0d0e0f;
+  --bg-alt: #131517;
+  --bg-elevated: #1a1d20;
+  --line: #2a2e33;
+  --line-bright: #3d4248;
+  --ink: #e8e6e1;
+  --ink-dim: #9a958c;
+  --ink-faint: #5d5a55;
+  --accent: #d97706;
+  --accent-bright: #f59e0b;
+  --accent-dim: #92400e;
+  --green: #65a30d;
+  --red: #b91c1c;
+  --serif: 'Fraunces', Georgia, serif;
+  --sans: 'Inter Tight', system-ui, sans-serif;
+  --mono: 'JetBrains Mono', 'Courier New', monospace;
+}
+
+* { box-sizing: border-box; margin: 0; padding: 0; }
+button { font: inherit; color: inherit; background: none; border: none; cursor: pointer; }
+html { scroll-behavior: smooth; }
+
+body {
+  background: var(--bg);
+  color: var(--ink);
+  font-family: var(--sans);
+  line-height: 1.5;
+  -webkit-font-smoothing: antialiased;
+  min-height: 100vh;
+}
+
+body::before {
+  content: '';
+  position: fixed;
+  inset: 0;
+  background-image:
+    linear-gradient(var(--line) 1px, transparent 1px),
+    linear-gradient(90deg, var(--line) 1px, transparent 1px);
+  background-size: 80px 80px;
+  opacity: 0.06;
+  pointer-events: none;
+  z-index: 0;
+}
+
+.wrap { max-width: 900px; margin: 0 auto; padding: 0 32px; position: relative; z-index: 2; }
+@media (max-width: 700px) { .wrap { padding: 0 20px; } }
+
+/* NAV */
+nav.top {
+  border-bottom: 1px solid var(--line);
+  padding: 18px 0;
+  position: sticky;
+  top: 0;
+  background: rgba(13, 14, 15, 0.94);
+  backdrop-filter: blur(8px);
+  z-index: 50;
+}
+.nav-inner { max-width: 900px; margin: 0 auto; padding: 0 32px; display: flex; justify-content: space-between; align-items: center; }
+@media (max-width: 700px) { .nav-inner { padding: 0 20px; } }
+.brand { font-family: var(--serif); font-weight: 600; font-size: 19px; letter-spacing: -0.01em; }
+.brand .lab { color: var(--accent-bright); font-style: italic; }
+.nav-right { display: flex; align-items: center; gap: 20px; }
+.progress-track { font-family: var(--mono); font-size: 11px; color: var(--ink-faint); letter-spacing: 0.08em; text-transform: uppercase; }
+.nav-back-btn {
+  font-family: var(--mono); font-size: 11px; color: var(--ink-dim);
+  letter-spacing: 0.06em; text-transform: uppercase; transition: color 0.2s ease;
+  display: none; align-items: center; gap: 6px;
+}
+.nav-back-btn:hover { color: var(--accent-bright); }
+.nav-back-btn.visible { display: inline-flex; }
+.nav-cta-btn {
+  font-family: var(--mono); font-size: 11px; color: var(--accent-bright);
+  letter-spacing: 0.06em; text-transform: uppercase; border: 1px solid var(--accent-dim);
+  padding: 6px 14px; transition: all 0.2s ease;
+}
+.nav-cta-btn:hover { background: var(--accent); color: var(--bg); border-color: var(--accent); }
+.nav-text-btn {
+  font-family: var(--mono); font-size: 11px; color: var(--ink-dim);
+  letter-spacing: 0.06em; text-transform: uppercase; transition: color 0.2s ease;
+}
+.nav-text-btn:hover { color: var(--accent-bright); }
+
+/* SCREENS */
+.screen { display: none; padding: 72px 0 100px; animation: fadeIn 0.4s ease; }
+.screen.active { display: block; }
+@keyframes fadeIn { from { opacity: 0; transform: translateY(12px); } to { opacity: 1; transform: translateY(0); } }
+
+/* HERO */
+.hero-eyebrow {
+  font-family: var(--mono); font-size: 12px; color: var(--accent-bright);
+  letter-spacing: 0.15em; text-transform: uppercase; margin-bottom: 28px;
+  display: flex; align-items: center; gap: 12px;
+}
+.hero-eyebrow::before { content: ''; width: 32px; height: 1px; background: var(--accent-bright); }
+.hero h1 {
+  font-family: var(--serif); font-weight: 400; font-size: clamp(34px, 5.5vw, 58px);
+  line-height: 1.08; letter-spacing: -0.02em; margin-bottom: 28px;
+}
+.hero h1 em { font-style: italic; color: var(--accent-bright); font-weight: 500; }
+.hero p.sub { font-size: 18px; color: var(--ink-dim); max-width: 620px; line-height: 1.6; margin-bottom: 44px; }
+
+.btn {
+  display: inline-flex; align-items: center; gap: 10px; padding: 16px 28px;
+  font-family: var(--mono); font-size: 13px; font-weight: 500; letter-spacing: 0.05em;
+  text-transform: uppercase; text-decoration: none; border: 1px solid transparent;
+  cursor: pointer; transition: all 0.25s ease; background: none;
+}
+.btn-primary { background: var(--accent); color: var(--bg); border-color: var(--accent); }
+.btn-primary:hover { background: var(--accent-bright); transform: translateY(-2px); box-shadow: 0 8px 24px -8px var(--accent); }
+.btn-ghost { background: transparent; color: var(--ink); border-color: var(--line-bright); }
+.btn-ghost:hover { border-color: var(--ink); background: var(--bg-alt); }
+.btn .arrow { display: inline-block; transition: transform 0.25s ease; }
+.btn:hover .arrow { transform: translateX(4px); }
+.btn:disabled { opacity: 0.35; cursor: not-allowed; }
+.btn:disabled:hover { transform: none; box-shadow: none; }
+
+/* SECTION HEADER (reused) */
+.step-eyebrow {
+  font-family: var(--mono); font-size: 11px; color: var(--ink-faint);
+  letter-spacing: 0.12em; text-transform: uppercase; margin-bottom: 16px;
+}
+.step-eyebrow .accent { color: var(--accent-bright); }
+.step-title {
+  font-family: var(--serif); font-weight: 400; font-size: clamp(26px, 4vw, 38px);
+  line-height: 1.15; letter-spacing: -0.015em; margin-bottom: 16px;
+}
+.step-title em { font-style: italic; color: var(--accent-bright); font-weight: 500; }
+.step-lede { font-size: 16px; color: var(--ink-dim); line-height: 1.6; max-width: 620px; margin-bottom: 44px; }
+
+/* VAKA CARDS */
+.vaka-grid { display: grid; grid-template-columns: 1fr; gap: 14px; }
+.vaka-card {
+  border: 1px solid var(--line); background: var(--bg-alt); padding: 26px;
+  cursor: pointer; transition: all 0.25s ease; text-align: left;
+  display: flex; flex-direction: column; gap: 10px; width: 100%;
+}
+.vaka-card:hover { border-color: var(--accent-dim); background: var(--bg-elevated); transform: translateX(4px); }
+.vaka-card .vc-top { display: flex; justify-content: space-between; align-items: center; }
+.vaka-card .vc-tip {
+  font-family: var(--mono); font-size: 10px; color: var(--accent-bright);
+  letter-spacing: 0.1em; text-transform: uppercase; border: 1px solid var(--accent-dim);
+  padding: 3px 9px;
+}
+.vaka-card .vc-num { font-family: var(--mono); font-size: 11px; color: var(--ink-faint); }
+.vaka-card h3 { font-family: var(--serif); font-size: 19px; font-weight: 500; letter-spacing: -0.01em; }
+.vaka-card p { font-size: 14px; color: var(--ink-dim); line-height: 1.55; }
+
+.none-match {
+  margin-top: 32px; padding: 24px; border: 1px dashed var(--line-bright);
+  text-align: center; cursor: pointer; transition: all 0.25s ease; background: transparent;
+  width: 100%; font-family: var(--sans); color: var(--ink-dim); font-size: 15px;
+}
+.none-match:hover { border-color: var(--accent); color: var(--ink); background: var(--bg-alt); }
+
+/* VAKA DETAIL */
+.vaka-detail-head { margin-bottom: 8px; }
+.vaka-detail-tip {
+  display: inline-block; font-family: var(--mono); font-size: 10px; color: var(--accent-bright);
+  letter-spacing: 0.1em; text-transform: uppercase; border: 1px solid var(--accent-dim);
+  padding: 3px 9px; margin-bottom: 20px;
+}
+.vaka-detail h1 { font-family: var(--serif); font-weight: 400; font-size: clamp(28px, 4.5vw, 42px); line-height: 1.15; letter-spacing: -0.02em; margin-bottom: 12px; }
+.vaka-detail .italic-sub { color: var(--ink-faint); font-style: italic; font-size: 15px; margin-bottom: 40px; }
+.vaka-body h2 { font-family: var(--serif); font-size: 21px; font-weight: 500; margin: 36px 0 16px; letter-spacing: -0.01em; }
+.vaka-body ul { list-style: none; margin-bottom: 8px; }
+.vaka-body ul li {
+  padding: 10px 0; border-bottom: 1px dashed var(--line); color: var(--ink-dim);
+  font-size: 15px; line-height: 1.55; display: flex; gap: 10px;
+}
+.vaka-body ul li::before { content: '—'; color: var(--accent-bright); flex-shrink: 0; }
+.vaka-body p { color: var(--ink-dim); font-size: 15px; line-height: 1.7; margin-bottom: 16px; }
+.vaka-body strong { color: var(--ink); font-weight: 600; }
+.vaka-body hr { border: none; border-top: 1px solid var(--line); margin: 36px 0; }
+
+.cta-box {
+  margin-top: 44px; padding: 32px; border: 1px solid var(--accent-dim); background: var(--bg-alt);
+  text-align: center;
+}
+.cta-box.soft { border-color: var(--line-bright); }
+.cta-box.none { border-color: var(--line); background: transparent; padding: 24px; }
+.cta-box p.cta-line { font-size: 16px; color: var(--ink); margin-bottom: 20px; font-family: var(--serif); font-style: italic; font-size: 19px; }
+.cta-box .schedule-note { font-family: var(--mono); font-size: 11px; color: var(--ink-faint); margin-top: 14px; letter-spacing: 0.05em; }
+
+.detail-nav { display: flex; justify-content: space-between; margin-top: 48px; padding-top: 24px; border-top: 1px solid var(--line); }
+
+/* DIAGNOSTIC QUESTIONS */
+.q-progress { display: flex; gap: 6px; margin-bottom: 32px; }
+.q-dot { width: 32px; height: 3px; background: var(--line-bright); }
+.q-dot.done { background: var(--accent-bright); }
+.q-dot.current { background: var(--accent); }
+
+.q-block { margin-bottom: 40px; }
+.q-block h2 { font-family: var(--serif); font-size: 26px; font-weight: 500; letter-spacing: -0.01em; margin-bottom: 28px; line-height: 1.3; }
+
+.opt-list { display: flex; flex-direction: column; gap: 10px; }
+.opt-btn {
+  border: 1px solid var(--line); background: var(--bg-alt); padding: 18px 22px;
+  text-align: left; cursor: pointer; font-family: var(--sans); font-size: 15px;
+  color: var(--ink); transition: all 0.2s ease; width: 100%;
+}
+.opt-btn:hover { border-color: var(--accent); background: var(--bg-elevated); }
+.opt-btn.selected { border-color: var(--accent-bright); background: var(--bg-elevated); color: var(--accent-bright); }
+
+textarea.free-text {
+  width: 100%; min-height: 140px; background: var(--bg-alt); border: 1px solid var(--line-bright);
+  color: var(--ink); font-family: var(--sans); font-size: 15px; padding: 18px; resize: vertical;
+  margin-bottom: 8px;
+}
+textarea.free-text:focus { outline: none; border-color: var(--accent); }
+textarea.free-text::placeholder { color: var(--ink-faint); }
+.char-count { font-family: var(--mono); font-size: 11px; color: var(--ink-faint); text-align: right; margin-bottom: 24px; }
+
+/* THANK YOU */
+.confirm-mark {
+  width: 56px; height: 56px; border: 1px solid var(--green); display: flex; align-items: center;
+  justify-content: center; font-size: 24px; color: var(--green); margin-bottom: 28px;
+}
+
+/* BOOKING */
+.slot-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 12px; margin: 32px 0 40px; }
+.slot-btn {
+  border: 1px solid var(--line-bright); background: var(--bg-alt); padding: 18px 14px;
+  text-align: center; cursor: pointer; font-family: var(--mono); font-size: 14px;
+  color: var(--ink); transition: all 0.2s ease;
+}
+.slot-btn:hover:not(.taken) { border-color: var(--accent); background: var(--bg-elevated); }
+.slot-btn.selected { border-color: var(--accent-bright); background: var(--accent-dim); color: var(--ink); }
+.slot-btn.taken { opacity: 0.3; cursor: not-allowed; text-decoration: line-through; }
+.slot-btn .slot-time { display: block; font-weight: 600; margin-bottom: 4px; }
+.slot-btn .slot-label { display: block; font-size: 10px; color: var(--ink-faint); text-transform: uppercase; letter-spacing: 0.05em; }
+
+.contact-fields { display: none; margin-bottom: 28px; animation: fadeIn 0.3s ease; }
+.contact-fields.visible { display: block; }
+.contact-fields .cf-label {
+  font-family: var(--mono); font-size: 11px; color: var(--ink-faint); letter-spacing: 0.08em;
+  text-transform: uppercase; margin-bottom: 14px; display: block;
+}
+.text-input {
+  width: 100%; background: var(--bg-alt); border: 1px solid var(--line-bright);
+  color: var(--ink); font-family: var(--sans); font-size: 15px; padding: 14px 16px;
+  margin-bottom: 12px;
+}
+.text-input:focus { outline: none; border-color: var(--accent); }
+.text-input::placeholder { color: var(--ink-faint); }
+
+.data-preview {
+  margin-top: 24px; padding: 18px 20px; border: 1px solid var(--line); background: var(--bg-alt);
+  font-family: var(--mono); font-size: 12px; color: var(--ink-dim); line-height: 1.7; text-align: left;
+  white-space: pre-wrap; word-break: break-word;
+}
+.data-preview .dp-label { color: var(--accent-bright); font-size: 10px; letter-spacing: 0.1em; text-transform: uppercase; display: block; margin-bottom: 10px; }
+
+.mini-optin { margin-top: 24px; text-align: center; }
+.mini-optin-trigger {
+  font-family: var(--mono); font-size: 12px; color: var(--ink-faint); text-decoration: underline;
+  text-underline-offset: 3px; transition: color 0.2s ease; background: none; border: none; cursor: pointer;
+}
+.mini-optin-trigger:hover { color: var(--accent-bright); }
+.mini-optin-form { display: none; margin: 20px auto 0; max-width: 440px; text-align: left; animation: fadeIn 0.3s ease; }
+.mini-optin-form.visible { display: block; }
+.mini-optin-row { display: flex; gap: 10px; }
+.mini-optin-row .text-input { margin-bottom: 0; }
+.mini-optin-confirmed { display: none; color: var(--green); font-family: var(--mono); font-size: 13px; margin-top: 16px; }
+.mini-optin-confirmed.visible { display: block; }
+
+.demo-note {
+  margin-top: 40px; padding: 16px 20px; border: 1px dashed var(--line-bright);
+  font-family: var(--mono); font-size: 12px; color: var(--ink-faint); line-height: 1.6;
+}
+.demo-note strong { color: var(--accent-bright); }
+
+/* ABOUT PAGE */
+.info-grid { display: grid; grid-template-columns: 1fr; gap: 14px; margin-bottom: 48px; }
+@media (min-width: 700px) { .info-grid { grid-template-columns: repeat(3, 1fr); } }
+.info-card { border: 1px solid var(--line); background: var(--bg-alt); padding: 26px; }
+.info-card .ic-num { font-family: var(--mono); font-size: 11px; color: var(--accent-bright); letter-spacing: 0.1em; margin-bottom: 14px; display: block; }
+.info-card h3 { font-family: var(--serif); font-size: 19px; font-weight: 500; margin-bottom: 10px; letter-spacing: -0.01em; }
+.info-card p { font-size: 14px; color: var(--ink-dim); line-height: 1.6; }
+
+.process-list { display: flex; flex-direction: column; margin-bottom: 48px; }
+.process-step { display: grid; grid-template-columns: 44px 1fr; gap: 20px; padding: 20px 0; border-bottom: 1px solid var(--line); }
+.process-step:last-child { border-bottom: none; }
+.process-step .ps-num { font-family: var(--mono); font-size: 20px; color: var(--accent-bright); font-weight: 600; }
+.process-step h4 { font-family: var(--serif); font-size: 17px; font-weight: 500; margin-bottom: 6px; letter-spacing: -0.01em; }
+.process-step p { font-size: 14px; color: var(--ink-dim); line-height: 1.6; }
+
+.approach-row { display: grid; grid-template-columns: 1fr; gap: 14px; margin-bottom: 48px; }
+@media (min-width: 700px) { .approach-row { grid-template-columns: 1fr 1fr; } }
+.approach-card { border: 1px solid var(--accent-dim); background: var(--bg-alt); padding: 26px; }
+.approach-card h3 { font-family: var(--serif); font-size: 19px; font-weight: 500; margin-bottom: 10px; color: var(--accent-bright); letter-spacing: -0.01em; }
+.approach-card p { font-size: 14px; color: var(--ink-dim); line-height: 1.6; }
+
+.sibling-grid { display: grid; grid-template-columns: 1fr; gap: 14px; margin-bottom: 48px; }
+@media (min-width: 700px) { .sibling-grid { grid-template-columns: 1fr 1fr; } }
+.sibling-card { border: 1px solid var(--line-bright); background: var(--bg-elevated); padding: 26px; }
+.sibling-card .sc-status {
+  font-family: var(--mono); font-size: 10px; color: var(--green); letter-spacing: 0.08em;
+  text-transform: uppercase; margin-bottom: 14px; display: inline-block; border: 1px solid var(--green); padding: 3px 9px;
+}
+.sibling-card .sc-status.dev { color: var(--accent-bright); border-color: var(--accent-dim); }
+.sibling-card h3 { font-family: var(--serif); font-size: 20px; font-weight: 500; margin-bottom: 8px; letter-spacing: -0.01em; }
+.sibling-card p { font-size: 14px; color: var(--ink-dim); line-height: 1.6; margin-bottom: 12px; }
+.sibling-card .sc-url { font-family: var(--mono); font-size: 12px; color: var(--accent-bright); }
+
+footer { border-top: 1px solid var(--line); padding: 32px 0; }
+.foot-inner { max-width: 900px; margin: 0 auto; padding: 0 32px; font-family: var(--mono); font-size: 11px; color: var(--ink-faint); letter-spacing: 0.06em; text-transform: uppercase; text-align: center; }
+</style>
+</head>
+<body>
+
+<nav class="top">
+  <div class="nav-inner">
+    <div class="brand">Payanda<span class="lab"> Lab</span></div>
+    <div class="nav-right">
+      <button class="nav-back-btn" id="globalBackBtn" onclick="goBack()">← Geri</button>
+      <button class="nav-text-btn" onclick="goTo('about')">Hakkımızda</button>
+      <button class="nav-cta-btn" onclick="openDirectBooking()">Randevu Al</button>
+      <div class="progress-track" id="progressTrack">giriş</div>
+    </div>
+  </div>
+</nav>
+
+<div class="wrap">
+
+  <!-- ============ SCREEN: HERO ============ -->
+  <section class="screen active" id="screen-hero">
+    <div class="hero">
+      <div class="hero-eyebrow">Ankara · Savunma KOBİ · 3 dakika</div>
+      <h1>Bu sizin <em>hikayeniz</em> mi?</h1>
+      <p class="sub">
+        Sahadan derlenen gerçek vakalardan birini okuyacaksınız. Eğer size tanıdık geliyorsa, ne yapılabileceğini birlikte konuşalım. Tanıdık gelmiyorsa, birkaç kısa soruyla durumunuzu anlamaya çalışırız.
+      </p>
+      <button class="btn btn-primary" onclick="goTo('vaka-cards')">
+        Başlayalım <span class="arrow">→</span>
+      </button>
+    </div>
+  </section>
+
+  <!-- ============ SCREEN: VAKA CARDS ============ -->
+  <section class="screen" id="screen-vaka-cards">
+    <div class="step-eyebrow"><span class="accent">●</span> Adım 1 / 2 — Vaka Seçimi</div>
+    <h2 class="step-title">Hangisi size <em>en yakın</em>?</h2>
+    <p class="step-lede">Altı gerçek saha vakası. Birini okuyup kendinizi tanıdığınızı hissederseniz üzerine tıklayın.</p>
+
+    <div class="vaka-grid" id="vakaGrid"></div>
+
+    <button class="none-match" onclick="goTo('diagnostic-q1')">
+      Hiçbiri tam uymuyor — birkaç soru sorun
+    </button>
+  </section>
+
+  <!-- ============ SCREEN: VAKA DETAIL ============ -->
+  <section class="screen" id="screen-vaka-detail">
+    <div id="vakaDetailContent"></div>
+  </section>
+
+  <!-- ============ SCREEN: DIAGNOSTIC Q1 ============ -->
+  <section class="screen" id="screen-diagnostic-q1">
+    <div class="step-eyebrow"><span class="accent">●</span> Adım 2 / 2 — Birkaç Soru</div>
+    <div class="q-progress">
+      <div class="q-dot current" id="qdot1"></div>
+      <div class="q-dot" id="qdot2"></div>
+      <div class="q-dot" id="qdot3"></div>
+    </div>
+    <div class="q-block">
+      <h2>Bu problem size ne zamandır rahatsızlık veriyor?</h2>
+      <div class="opt-list" id="q1-options">
+        <button class="opt-btn" onclick="selectOption(1, this)">Yeni fark ettim, henüz taze</button>
+        <button class="opt-btn" onclick="selectOption(1, this)">Uzun zamandır var ama önceliklendiremedim</button>
+        <button class="opt-btn" onclick="selectOption(1, this)">Bir kriz anında ortaya çıktı</button>
+        <button class="opt-btn" onclick="selectOption(1, this)">Aslında emin değilim, sadece bir huzursuzluk var</button>
+      </div>
+    </div>
+    <button class="btn btn-primary" id="q1-next" disabled onclick="goTo('diagnostic-q2')">
+      Devam <span class="arrow">→</span>
+    </button>
+  </section>
+
+  <!-- ============ SCREEN: DIAGNOSTIC Q2 ============ -->
+  <section class="screen" id="screen-diagnostic-q2">
+    <div class="step-eyebrow"><span class="accent">●</span> Adım 2 / 2 — Birkaç Soru</div>
+    <div class="q-progress">
+      <div class="q-dot done"></div>
+      <div class="q-dot current" id="qdot2b"></div>
+      <div class="q-dot" id="qdot3b"></div>
+    </div>
+    <div class="q-block">
+      <h2>Bu konuda daha önce bir şeyler denediniz mi?</h2>
+      <div class="opt-list" id="q2-options">
+        <button class="opt-btn" onclick="selectOption(2, this)">Hiç denemedim</button>
+        <button class="opt-btn" onclick="selectOption(2, this)">Denedim ama işe yaramadı</button>
+        <button class="opt-btn" onclick="selectOption(2, this)">Şu an bir şeyler deniyorum</button>
+      </div>
+    </div>
+    <button class="btn btn-primary" id="q2-next" disabled onclick="goTo('diagnostic-q3')">
+      Devam <span class="arrow">→</span>
+    </button>
+  </section>
+
+  <!-- ============ SCREEN: DIAGNOSTIC Q3 (free text) ============ -->
+  <section class="screen" id="screen-diagnostic-q3">
+    <div class="step-eyebrow"><span class="accent">●</span> Adım 2 / 2 — Birkaç Soru</div>
+    <div class="q-progress">
+      <div class="q-dot done"></div>
+      <div class="q-dot done"></div>
+      <div class="q-dot current" id="qdot3c"></div>
+    </div>
+    <div class="q-block">
+      <h2>Kendi cümlelerinizle, en çok neyin sizi zorladığını yazar mısınız?</h2>
+      <p style="color: var(--ink-faint); font-size: 13px; margin-bottom: 20px; font-family: var(--mono);">1-2 cümle yeterli. Bu bilgiyi biz okuyacağız.</p>
+      <textarea class="free-text" id="freeTextInput" placeholder="Örneğin: Ekibimiz büyüyor ama kimin ne yaptığını takip edemiyorum, aynı işi iki kişi yapıyor bazen..." oninput="checkFreeText()"></textarea>
+      <div class="char-count" id="charCount">0 karakter</div>
+    </div>
+    <button class="btn btn-primary" id="q3-submit" disabled onclick="goTo('thank-you')">
+      Gönder <span class="arrow">→</span>
+    </button>
+  </section>
+
+  <!-- ============ SCREEN: THANK YOU ============ -->
+  <section class="screen" id="screen-thank-you">
+    <div class="confirm-mark">✓</div>
+    <h2 class="step-title">Teşekkürler, <em>aldık</em>.</h2>
+    <p class="step-lede">
+      Cevaplarınızı kaydettik. Ekibimiz durumunuzu inceleyip size en uygun yaklaşımı düşünecek. Ama beklemenize gerek yok — isterseniz şimdi ücretsiz bir tanışma görüşmesi ayarlayabilirsiniz.
+    </p>
+    <button class="btn btn-primary" onclick="goTo('booking')">
+      Ücretsiz görüşme ayarla <span class="arrow">→</span>
+    </button>
+
+    <div class="mini-optin">
+      <button class="mini-optin-trigger" onclick="toggleMiniOptin()">Şimdi uygun değilim, sadece e-postamı bırakayım</button>
+      <div class="mini-optin-form" id="miniOptinForm">
+        <div class="mini-optin-row">
+          <input type="email" class="text-input" id="miniOptinEmail" placeholder="eposta@firmaniz.com" oninput="checkMiniOptin()" />
+          <button class="btn btn-ghost" id="miniOptinSubmit" disabled onclick="submitMiniOptin()" style="flex-shrink:0;">Bırak</button>
+        </div>
+        <div class="mini-optin-confirmed" id="miniOptinConfirmed">✓ Teşekkürler, size ulaşacağız.</div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ============ SCREEN: ABOUT ============ -->
+  <section class="screen" id="screen-about">
+    <div class="hero-eyebrow">Payanda Lab · Kim Olduğumuz</div>
+    <h2 class="step-title" style="font-size: clamp(30px, 4.5vw, 44px); max-width: 640px;">
+      Sahadan gelen bir ekip, <em>sahaya çözüm götürüyor</em>.
+    </h2>
+    <p class="step-lede" style="max-width: 680px;">
+      Payanda Lab, savunma sanayii sektöründe fiilen çalışmış mühendislerin kurduğu bir ekip. Vakaları uzaktan okuyup analiz eden bir danışmanlık değiliz — sahada aynı sorunları yaşamış, aynı baskı altında çalışmış insanlarız. Firmanızın gerçek problemini anlayıp, ona uygun çözümü birlikte kuruyoruz.
+    </p>
+
+    <h2 style="font-family: var(--serif); font-size: 24px; font-weight: 500; margin-bottom: 24px; letter-spacing: -0.01em;">Ne yapıyoruz</h2>
+    <div class="info-grid">
+      <div class="info-card">
+        <span class="ic-num">01</span>
+        <h3>Teknik Destek</h3>
+        <p>Üretim, tasarım ve mühendislik süreçlerinizdeki somut sorunlara doğrudan müdahale — saha tecrübesiyle, jargon değil pratik çözüm.</p>
+      </div>
+      <div class="info-card">
+        <span class="ic-num">02</span>
+        <h3>Eğitim &amp; Danışmanlık</h3>
+        <p>Ekibinizin ihtiyaç duyduğu metodolojiyi (sistem mühendisliği, süreç disiplini) gerçek projeleriniz üzerinden, adım adım kazandırıyoruz.</p>
+      </div>
+      <div class="info-card">
+        <span class="ic-num">03</span>
+        <h3>Araç &amp; Süreç Geliştirme</h3>
+        <p>İhtiyaç analiz edildikten sonra, firmanıza özel araçları ve süreçleri birlikte tasarlıyor, geliştiriyor ve kullanıma açıyoruz.</p>
+      </div>
+    </div>
+
+    <h2 style="font-family: var(--serif); font-size: 24px; font-weight: 500; margin-bottom: 24px; letter-spacing: -0.01em;">Nasıl çalışıyoruz</h2>
+    <div class="process-list">
+      <div class="process-step">
+        <span class="ps-num">01</span>
+        <div><h4>Yöneticilerle ilk görüşme</h4><p>Kısa bir tanışma görüşmesiyle başlıyoruz — durumunuzu dinliyor, nereden başlanacağını birlikte belirliyoruz.</p></div>
+      </div>
+      <div class="process-step">
+        <span class="ps-num">02</span>
+        <div><h4>Yetkili ekiple derinleşme</h4><p>Sizin yönlendirdiğiniz ilgili kişilerle görüşüyoruz — onlar da kendi problemlerini bizim arayüzümüz üzerinden anlatıyor.</p></div>
+      </div>
+      <div class="process-step">
+        <span class="ps-num">03</span>
+        <div><h4>Yerinde inceleme</h4><p>Sahaya geliyoruz. Süreçlerinizi, ekibinizi, üretim/tasarım akışınızı yerinde görüyoruz — uzaktan tahmin yürütmüyoruz.</p></div>
+      </div>
+      <div class="process-step">
+        <span class="ps-num">04</span>
+        <div><h4>Gerekirse tekrar</h4><p>Bir görüşme ve bir inceleme çoğu zaman yeterli olmuyor. Gerektiğinde tekrar konuşuyor, tekrar sahaya geliyoruz.</p></div>
+      </div>
+      <div class="process-step">
+        <span class="ps-num">05</span>
+        <div><h4>Rapor ve çözüm önerisi</h4><p>Gördüklerimizi ve önerdiğimiz çözüm yollarını net bir raporla sunuyoruz — sonraki adım tamamen sizin kararınız.</p></div>
+      </div>
+    </div>
+
+    <h2 style="font-family: var(--serif); font-size: 24px; font-weight: 500; margin-bottom: 24px; letter-spacing: -0.01em;">Yaklaşımımız</h2>
+    <div class="approach-row">
+      <div class="approach-card">
+        <h3>Firmaya özel</h3>
+        <p>Hazır bir paket satmıyoruz. Her firma farklı büyüklükte, farklı alışkanlıkta — çözüm de ona göre şekilleniyor.</p>
+      </div>
+      <div class="approach-card">
+        <h3>Maliyet etkin</h3>
+        <p>KOBİ bütçesini biliyoruz. Gereksiz karmaşıklık eklemiyoruz — en az yatırımla en somut faydayı hedefliyoruz.</p>
+      </div>
+    </div>
+
+    <h2 style="font-family: var(--serif); font-size: 24px; font-weight: 500; margin-bottom: 24px; letter-spacing: -0.01em;">Sektördeki diğer çalışmalarımız</h2>
+    <div class="sibling-grid">
+      <div class="sibling-card">
+        <span class="sc-status">Aktif</span>
+        <h3>Systemodel</h3>
+        <p>SysML v2 ile sistem mühendisliği modellemesini tarayıcıya taşıyan, AI destekli bir platform. Kurulum gerektirmez.</p>
+        <span class="sc-url">systemodel.com</span>
+      </div>
+      <div class="sibling-card">
+        <span class="sc-status dev">Geliştiriliyor</span>
+        <h3>System2Product</h3>
+        <p>Modelden üretime giden yolu AI destekli olarak kuran, mekanik/yazılım/donanım disiplinlerini birbirine bağlayan köprü platform.</p>
+        <span class="sc-url">system2product.com</span>
+      </div>
+    </div>
+
+    <div class="cta-box">
+      <p class="cta-line">"Sizinle de tanışmak isteriz."</p>
+      <button class="btn btn-primary" onclick="openDirectBooking()">Ücretsiz görüşme ayarla <span class="arrow">→</span></button>
+    </div>
+  </section>
+
+  <!-- ============ SCREEN: BOOKING ============ -->
+  <section class="screen" id="screen-booking">
+    <div class="step-eyebrow"><span class="accent">●</span> Son Adım</div>
+    <h2 class="step-title">Ücretsiz <em>tanışma görüşmesi</em></h2>
+    <p class="step-lede">Her Cumartesi 11:00-15:00 arası, online, 20 dakikalık seanslar. Size uygun bir saat seçin.</p>
+
+    <div id="calEmbedContainer" style="min-height: 620px; border: 1px solid var(--line); background: var(--bg-alt); margin-bottom: 16px; display: flex; align-items: center; justify-content: center; color: var(--ink-faint); font-family: var(--mono); font-size: 13px;">Takvim yükleniyor…</div>
+
+    <div style="margin-bottom: 32px; text-align: center;">
+      <a href="#" id="calFallbackLink" target="_blank" rel="noopener" style="font-family: var(--mono); font-size: 12px; color: var(--ink-faint); text-decoration: underline; text-underline-offset: 3px;">
+        Takvim burada görünmüyorsa, Cal.com'da doğrudan açmak için tıklayın →
+      </a>
+    </div>
+
+    <button class="none-match" onclick="toggleAltSlot()">Bu saatler bana uygun değil — başka bir zaman önerelim</button>
+
+    <div class="mini-optin-form" id="altSlotForm">
+      <span class="cf-label" style="display:block; margin-bottom: 14px;">Size uygun bir zaman ayarlayalım</span>
+      <input type="text" class="text-input" id="altName" placeholder="Adınız Soyadınız" oninput="checkAltSlotForm()" />
+      <input type="email" class="text-input" id="altEmail" placeholder="eposta@firmaniz.com" oninput="checkAltSlotForm()" />
+      <input type="text" class="text-input" id="altRole" placeholder="Göreviniz / Unvanınız (opsiyonel)" />
+      <input type="text" class="text-input" id="altPreferredTime" placeholder="Size uygun gün/saat (opsiyonel) — örn: Salı akşamları" />
+      <button class="btn btn-ghost" id="altSlotSubmit" disabled onclick="submitAltSlot()">Gönder</button>
+      <div class="mini-optin-confirmed" id="altSlotConfirmed">✓ Teşekkürler, size uygun bir saat için dönüş yapacağız.</div>
+    </div>
+
+    <div class="demo-note">
+      <strong>Kurulum notu:</strong> Yukarıdaki alan gerçek Cal.com randevu takviminizi gösterir. Aşağıdaki JavaScript'te (dosyanın sonuna yakın) <code>CAL_LINK</code> değerini kendi Cal.com kullanıcı adınız + event type slug'ınızla değiştirin — örn: <code>payandalab/tanisma-gorusmesi</code>. Cal.com hesabı henüz bağlanmadıysa bu alan boş görünebilir.
+    </div>
+  </section>
+
+</div>
+
+<footer>
+  <div class="foot-inner">Payanda Lab · Ankara · Bu bir akış prototipidir</div>
+</footer>
+
+<script>
+// ============ CAL.COM EMBED ============
+// Cal.com event type linki bağlandı: muhlis-cevik-sy1nce/payanda-lab-tanışma-gorusmesi
+const CAL_LINK = "muhlis-cevik-sy1nce/payanda-lab-tanışma-gorusmesi";
+
+(function (C, A, L) {
+  let p = function (a, ar) { a.q.push(ar); };
+  let d = C.document;
+  C.Cal = C.Cal || function () {
+    let cal = C.Cal; let ar = arguments;
+    if (!cal.loaded) {
+      cal.ns = {}; cal.q = cal.q || [];
+      d.head.appendChild(d.createElement("script")).src = A;
+      cal.loaded = true;
+    }
+    if (ar[0] === L) {
+      const api = function () { p(api, arguments); };
+      const namespace = ar[1];
+      api.q = api.q || [];
+      if (typeof namespace === "string") {
+        cal.ns[namespace] = cal.ns[namespace] || api;
+        p(cal.ns[namespace], ar); p(cal, ["initNamespace", namespace]);
+      } else p(cal, ar);
+      return;
+    }
+    p(cal, ar);
+  };
+})(window, "https://app.cal.com/embed/embed.js", "init");
+
+Cal("init", { origin: "https://cal.com" });
+
+function buildBookingNotes() {
+  if (currentVaka) {
+    return 'Payanda Lab sitesinden geldi — Seçilen vaka: ' + currentVaka.tip + ' — "' + currentVaka.title + '"';
+  }
+  if (answers.q1 || answers.q2 || (answers.q3 && answers.q3.trim())) {
+    return 'Payanda Lab sitesinden geldi — Teşhis cevapları — Soru 1: ' + (answers.q1 || '—') +
+      ' | Soru 2: ' + (answers.q2 || '—') + ' | Kendi açıklaması: ' + (answers.q3 || '—');
+  }
+  return 'Payanda Lab sitesinden "Randevu Al" ile doğrudan geldi — vaka/teşhis bağlamı yok.';
+}
+
+function initCalEmbed() {
+  const container = document.getElementById('calEmbedContainer');
+  if (!container) return;
+
+  // Yedek linki her zaman doldur (embed çalışmasa bile randevu alınabilsin)
+  const fallback = document.getElementById('calFallbackLink');
+  if (fallback) fallback.href = 'https://cal.com/' + CAL_LINK;
+
+  container.innerHTML = 'Takvim yükleniyor…';
+
+  try {
+    Cal("inline", {
+      elementOrSelector: "#calEmbedContainer",
+      calLink: CAL_LINK,
+      config: {
+        name: "",
+        email: "",
+        notes: buildBookingNotes(),
+        theme: "dark",
+        layout: "month_view",
+      },
+    });
+    Cal("ui", {
+      theme: "dark",
+      styles: { branding: { brandColor: "#f59e0b" } },
+      cssVarsPerTheme: {
+        dark: {
+          "cal-brand": "#f59e0b",
+          "cal-border-booker": "#2a2e33",
+          "cal-text-emphasis": "#e8e6e1",
+          "cal-bg-emphasis": "#1a1d20",
+        },
+      },
+      hideEventTypeDetails: false,
+    });
+  } catch (err) {
+    container.innerHTML = 'Takvim yüklenemedi. Aşağıdaki bağlantıyı kullanın.';
+    console.error('Cal.com embed hatası:', err);
+  }
+
+  // 4 saniye sonra hâlâ "yükleniyor" yazıyorsa (iframe hiç gelmediyse) uyarı göster
+  setTimeout(() => {
+    if (container.textContent.trim() === 'Takvim yükleniyor…') {
+      container.innerHTML = 'Takvim yüklenemedi — reklam engelleyici veya bağlantı sorunu olabilir. Aşağıdaki bağlantıyı kullanın.';
+    }
+  }, 4000);
+}
+
+// ============ VAKA DATA ============
+const vakalar = [
+  {
+    id: 1, tip: 'TİP A', num: '01',
+    title: 'Üretim Akışı Görünmüyor',
+    hook: 'Hangi parçanın hangi aşamada olduğunu sorduğunuzda net bir cevap alamıyor musunuz? Müşteriye verdiğiniz teslim tarihi, sahada olanla örtüşmüyor mu?',
+    ctaType: 'full',
+    body: `
+      <h2>Bu sizin hikayeniz mi?</h2>
+      <ul>
+        <li>Hangi parçanın hangi aşamada olduğunu sorduğunuzda net bir cevap alamıyorsunuz.</li>
+        <li>Müşteriye verdiğiniz teslim tarihi, üretim hattında gerçekte ne olduğuyla örtüşmüyor.</li>
+        <li>CNC operatörü değiştiğinde, yeni gelen kişi işin nerede kaldığını anlamak için eski operatörü arıyor.</li>
+        <li>Bir değişiklik talebi geldiğinde, kimin onayladığı yazılı bir yerde durmuyor — hafızalarda.</li>
+        <li>"Her şey aslında iyi gidiyor" diyorsunuz, ama içinizde bir huzursuzluk var.</li>
+      </ul>
+      <hr/>
+      <h2>Durum</h2>
+      <p>Firma, savunma sanayii için mekanik parça üreten, sektöründe uzun yıllardır yer edinmiş bir KOBİ. Ürün kalitesi konusunda bir sıkıntı yok — asıl mesele, üretimin kendi içindeki görünürlüğü.</p>
+      <p>Bir üretim emri geldiğinde, parça hangi tezgahtan geçecek, ne zaman bitecek — bunların hepsi biliniyor, ama bir yerde yazılı değil. Bilgi, formenin kafasında, birkaç operatörün hafızasında dağınık halde duruyor.</p>
+      <p>CNC operatörü rotasyonu yüksek olduğunda, o operatörün kafasındaki bilgi de onunla birlikte gidiyor. Müşteri sayısı arttıkça, hangi işin öncelikli olduğu konusunda kafa karışıklığı büyüyor. Ve müşteri "benim parçam ne durumda?" diye sorduğunda, patron bunu gerçek zamanlı olarak bilmiyor.</p>
+      <hr/>
+      <h2>Bunun bedeli</h2>
+      <ul>
+        <li><strong>Zaman:</strong> Günde 1-1.5 saat "nerede kaldık?" sorularına cevap aramakla geçiyor.</li>
+        <li><strong>Teslim güvenilirliği:</strong> İzlenebilirlik olmadan verilen tarihler tutmuyor.</li>
+        <li><strong>Operatör bağımlılığı:</strong> Bir kişinin ayrılması gerçek bir kriz yaratabiliyor.</li>
+      </ul>
+    `
+  },
+  {
+    id: 2, tip: 'TİP B', num: '02',
+    title: 'Bilgi Neden Kasıtlı Paylaşılmıyor?',
+    hook: 'Tasarım ekibiniz güncel kararlardan haberdar olmuyor mu? "Biz bunu istemedik" diyen bir müşteri yaşadınız mı?',
+    ctaType: 'soft',
+    ctaText: 'Bu durumu yapısal bir kopukluk olarak yaşıyorsanız, konuşalım.',
+    body: `
+      <h2>Bu sizin hikayeniz mi?</h2>
+      <ul>
+        <li>Tasarım ekibiniz, ana sanayiyle yapılan son toplantıda konuşulan güncel bilgiden haberdar olmuyor mu?</li>
+        <li>Teslim ettiğiniz ürün, müşterinin "biz bunu istemedik" dediği bir şeye mi dönüşüyor?</li>
+        <li>Bir bilginin paylaşılmaması — kasıtlı bir tercih mi, yoksa bir iletişim kopukluğu mu, ayırt edemiyor musunuz?</li>
+      </ul>
+      <hr/>
+      <h2>Durum</h2>
+      <p>Bir yan sanayi firması, ana sanayi ile toplantı yapıyor. Malzeme değişikliği kararı netleşiyor. Ama bu bilgi, firmanın kendi tasarım ekibine ulaşmıyor. Eski tasarımla üretime devam ediliyor. Teslimat sonrası kriz çıkıyor.</p>
+      <p>Bu ya bilinçli bir strateji (belirsizlik pazarlık gücü yaratıyor), ya da sadece zayıf bir iletişim yapısının sonucu.</p>
+      <hr/>
+      <h2>Ne yapılabilir</h2>
+      <p>Eğer bu durumu kasıtlı bir strateji olarak yaşıyorsanız — bu bizim çözebileceğimiz bir problem değil. Ama yapısal bir kopukluktan kaynaklanıyorsa, çözülebilir bir sorun.</p>
+    `
+  },
+  {
+    id: 3, tip: 'TİP C', num: '03',
+    title: 'Kapasitenizin Bir Kısmı Kayboluyor',
+    hook: '"İşler iyi gidiyor" diyorsunuz ama kapasitenizin gerçekte ne kadarını kullandığınızı biliyor musunuz?',
+    ctaType: 'full',
+    body: `
+      <h2>Bu sizin hikayeniz mi?</h2>
+      <ul>
+        <li>1. müşteriniz kapasitenizin büyük kısmını mı dolduruyor, geri kalanı düzensiz mi dağılıyor?</li>
+        <li>"İşler iyi gidiyor" diyorsunuz ama yeni bir teklifi "kapasitemiz dolu" diye mi geri çeviriyorsunuz?</li>
+        <li>Ekibiniz sürekli yoğun görünüyor ama çıktınız beklediğinizin gerisinde mi kalıyor?</li>
+      </ul>
+      <hr/>
+      <h2>Durum</h2>
+      <p>Firma, kapasitesinin %70'ini dolduran iyi ödeme yapan bir 1. müşteriye sahip. Geriye kalan kapasite için ikinci müşteri alınmış ama sürekli erteleniyor. Patron rahatsız değil — "iyi gidiyoruz" hissinde. Ama gerçekte, kapasitenin önemli bir kısmı kullanılamıyor.</p>
+      <p>Bu, Vaka 1'den farklı: burada acı yok, sadece görünmeyen bir fırsat kaybı var.</p>
+      <hr/>
+      <h2>Bunun bedeli</h2>
+      <p>Kapasite kullanımını %70'ten %85'e çıkarmak — ek yatırım olmadan — kabaca %20'lik bir üretim artışı demek. Bu, ek gelir, aynı sabit maliyetle daha fazla ciro demek.</p>
+    `
+  },
+  {
+    id: 4, tip: 'TİP D', num: '04',
+    title: 'Anlaşmazlığı Uzatmak: Strateji mi, Tuzak mı?',
+    hook: 'Maliyet baskısında, anlaşmazlığı uzatmanın tek çareniz olduğunu mu hissediyorsunuz?',
+    ctaType: 'soft',
+    ctaText: 'Bu döngüyü tanıyorsanız ve farklı bir yol arıyorsanız, konuşmaya değer olabilir.',
+    body: `
+      <h2>Bu sizin hikayeniz mi?</h2>
+      <ul>
+        <li>Ana sanayi bir iş tanımı güncellemesi istediğinde, ilk tepkiniz "maliyetlerimiz arttı" mı oluyor?</li>
+        <li>Bir anlaşmazlık çıktığında, uzatmanın size zaman kazandırdığını mı düşünüyorsunuz?</li>
+        <li>Doğrulamalar tamamlanmadan üretime başlamak zorunda kaldığınız oldu mu?</li>
+      </ul>
+      <hr/>
+      <h2>Durum</h2>
+      <p>Ana sanayi iş tanımı güncellemesi istiyor. Yan sanayi direniyor. Pazarlık hızlanıyor, anlaşma sağlanıyor ama doğrulama tamamlanmadan üretim başlıyor. Kriz çıkıyor, tekrar pazarlık masası kuruluyor.</p>
+      <p>Firma, maliyet etkisini somut gösterecek bir yöntemi olmadığı için elindeki tek silahı zaman kazanmak ve baskı yapmak olarak kullanıyor.</p>
+    `
+  },
+  {
+    id: 5, tip: 'TİP A+', num: '05',
+    title: 'ARGE\'ye Geçtik Ama Yöntemimiz Yok',
+    hook: 'Üretimden ARGE\'ye genişlediniz ama ekibiniz belirsizlik içinde mi çalışıyor?',
+    ctaType: 'full',
+    body: `
+      <h2>Bu sizin hikayeniz mi?</h2>
+      <ul>
+        <li>Üretimden kazandığınız kar marjları daralıyor, bu yüzden ARGE'ye girmeyi mi düşünüyorsunuz?</li>
+        <li>Tasarım ekibinize yetki verdiniz ama net bir yöntem sunmadınız mı?</li>
+        <li>Yeni işe aldığınız mühendisler deneyimsiz oldukları bir belirsizliğin içine mi atılıyor?</li>
+      </ul>
+      <hr/>
+      <h2>Durum</h2>
+      <p>Firma, marj artışı için ARGE'ye giriyor. Patron vizyon sahibi ama yöntem bilmiyor. Tasarımcıya yetki veriliyor, metodoloji olmadan. Yeni mezun mühendisler belirsizliğin içine atılıyor. Kalite düşüyor, kriz büyüyor.</p>
+      <p>İki kişi var burada: vizyonu olan ama yöntem bilmeyen patron, ve sorumluluğun farkında olan tasarım yöneticisi.</p>
+      <hr/>
+      <h2>Bunun bedeli</h2>
+      <p>Yatırım kaybı, ekip kaybı (istifa riski), zaman kaybı, güven aşınması — hepsi, doğru yöntem olmadan ARGE'ye girmenin bedeli.</p>
+    `
+  },
+  {
+    id: 6, tip: 'TİP E', num: '06',
+    title: 'İyi Mühendislik Neden Yetmiyor?',
+    hook: 'Süreçleriniz oturmuş ama büyüme gelmiyor mu? (Bu bizim çözdüğümüz bir sorun olmayabilir.)',
+    ctaType: 'none',
+    body: `
+      <h2>Bu tanıdık geliyor mu?</h2>
+      <ul>
+        <li>Süreçleriniz oturmuş, kaliteniz tutarlı — ama büyüme bir türlü gelmiyor mu?</li>
+        <li>Tek veya çok az sayıda müşteriye mi bağımlısınız?</li>
+        <li>Çeşitlendirme denediniz ama dağıldınız mı?</li>
+      </ul>
+      <hr/>
+      <h2>Neden bu vakayı anlatıyoruz?</h2>
+      <p>Çünkü dürüst olmak istiyoruz. Bu firmanın mühendisliği gerçekten iyi — ama pazarlama, müşteri çeşitlendirme, stratejik karar ve finansal yönetimde zayıf kalmışlar. Bunlar bizim çözdüğümüz problemler değil.</p>
+      <p>Eğer sizin durumunuz da buysa, dürüst cevabımız: "Süreçleriniz zaten iyi durumda, ihtiyacınız farklı bir uzmanlık alanı."</p>
+    `
+  },
+];
+
+// ============ STATE ============
+let currentVaka = null;
+let answers = { q1: null, q2: null, q3: '' };
+let selectedSlot = null;
+
+// ============ RENDER VAKA CARDS ============
+function renderVakaCards() {
+  const grid = document.getElementById('vakaGrid');
+  grid.innerHTML = vakalar.map(v => `
+    <button class="vaka-card" onclick="openVaka(${v.id})">
+      <div class="vc-top">
+        <span class="vc-tip">${v.tip}</span>
+        <span class="vc-num">VAKA ${v.num}</span>
+      </div>
+      <h3>${v.title}</h3>
+      <p>${v.hook}</p>
+    </button>
+  `).join('');
+}
+renderVakaCards();
+
+function openVaka(id) {
+  currentVaka = vakalar.find(v => v.id === id);
+  const container = document.getElementById('vakaDetailContent');
+
+  let ctaHtml = '';
+  if (currentVaka.ctaType === 'full') {
+    ctaHtml = `
+      <div class="cta-box">
+        <p class="cta-line">"Bu size tanıdık geldiyse, konuşalım."</p>
+        <button class="btn btn-primary" onclick="goTo('booking')">Ücretsiz görüşme ayarla <span class="arrow">→</span></button>
+        <div class="schedule-note">Her Cumartesi 11:00-15:00 arası, online, 20 dakikalık seanslar.</div>
+      </div>`;
+  } else if (currentVaka.ctaType === 'soft') {
+    ctaHtml = `
+      <div class="cta-box soft">
+        <p class="cta-line">"${currentVaka.ctaText}"</p>
+        <button class="btn btn-ghost" onclick="goTo('booking')">Görüşme ayarla <span class="arrow">→</span></button>
+      </div>`;
+  } else {
+    ctaHtml = `
+      <div class="cta-box none">
+        <p style="color: var(--ink-faint); font-family: var(--mono); font-size: 12px; font-style: italic;">
+          Bu vaka için bir "ücretsiz görüşme" daveti bilerek yapmıyoruz — çünkü bu bizim çözdüğümüz bir sorun olmayabilir.
+        </p>
+      </div>`;
+  }
+
+  container.innerHTML = `
+    <span class="vaka-detail-tip">${currentVaka.tip} · VAKA ${currentVaka.num}</span>
+    <div class="vaka-detail">
+      <h1>${currentVaka.title}</h1>
+      <div class="italic-sub">Ankara'daki bir savunma KOBİ'sinde sahadan bire bir gözlemlenmiş bir durum.</div>
+      <div class="vaka-body">${currentVaka.body}</div>
+      ${ctaHtml}
+      <div class="detail-nav">
+        <button class="btn btn-ghost" onclick="goTo('vaka-cards')">← Diğer vakalara dön</button>
+        <button class="btn btn-ghost" onclick="goTo('diagnostic-q1')">Hiçbiri tam uymuyor →</button>
+      </div>
+    </div>
+  `;
+  goTo('vaka-detail');
+}
+
+// ============ DIAGNOSTIC ============
+function selectOption(qNum, btn) {
+  const parent = btn.parentElement;
+  parent.querySelectorAll('.opt-btn').forEach(b => b.classList.remove('selected'));
+  btn.classList.add('selected');
+  answers['q' + qNum] = btn.textContent;
+  document.getElementById('q' + qNum + '-next').disabled = false;
+}
+
+function checkFreeText() {
+  const val = document.getElementById('freeTextInput').value;
+  answers.q3 = val;
+  document.getElementById('charCount').textContent = val.length + ' karakter';
+  document.getElementById('q3-submit').disabled = val.trim().length < 15;
+}
+
+// ============ BOOKING (Cal.com embed — yukarıda tanımlı) ============
+function openDirectBooking() {
+  currentVaka = null;
+  answers = { q1: null, q2: null, q3: '' };
+  goTo('booking');
+}
+
+function toggleAltSlot() {
+  document.getElementById('altSlotForm').classList.toggle('visible');
+}
+
+function checkAltSlotForm() {
+  const name = document.getElementById('altName').value.trim();
+  const email = document.getElementById('altEmail').value.trim();
+  const emailValid = email.includes('@') && email.includes('.') && email.length > 5;
+  document.getElementById('altSlotSubmit').disabled = !(name.length > 1 && emailValid);
+}
+
+function submitAltSlot() {
+  document.getElementById('altSlotSubmit').disabled = true;
+  document.getElementById('altName').disabled = true;
+  document.getElementById('altEmail').disabled = true;
+  document.getElementById('altRole').disabled = true;
+  document.getElementById('altPreferredTime').disabled = true;
+  document.getElementById('altSlotConfirmed').classList.add('visible');
+}
+
+function toggleMiniOptin() {
+  document.getElementById('miniOptinForm').classList.toggle('visible');
+}
+
+function checkMiniOptin() {
+  const email = document.getElementById('miniOptinEmail').value.trim();
+  const emailValid = email.includes('@') && email.includes('.') && email.length > 5;
+  document.getElementById('miniOptinSubmit').disabled = !emailValid;
+}
+
+function submitMiniOptin() {
+  document.getElementById('miniOptinSubmit').disabled = true;
+  document.getElementById('miniOptinEmail').disabled = true;
+  document.getElementById('miniOptinConfirmed').classList.add('visible');
+}
+
+// ============ NAVIGATION ============
+const progressLabels = {
+  'hero': 'giriş',
+  'about': 'hakkımızda',
+  'vaka-cards': 'adım 1 / 2',
+  'vaka-detail': 'vaka detayı',
+  'diagnostic-q1': 'adım 2 / 2 — soru 1',
+  'diagnostic-q2': 'adım 2 / 2 — soru 2',
+  'diagnostic-q3': 'adım 2 / 2 — soru 3',
+  'thank-you': 'teşekkürler',
+  'booking': 'randevu',
+};
+
+let screenHistory = [];
+let currentScreen = 'hero';
+
+function goTo(screenId, isBack) {
+  if (!isBack && screenId !== currentScreen) {
+    screenHistory.push(currentScreen);
+  }
+  currentScreen = screenId;
+  document.querySelectorAll('.screen').forEach(s => s.classList.remove('active'));
+  document.getElementById('screen-' + screenId).classList.add('active');
+  document.getElementById('progressTrack').textContent = progressLabels[screenId] || '';
+  document.getElementById('globalBackBtn').classList.toggle('visible', screenHistory.length > 0);
+  if (screenId === 'booking') {
+    initCalEmbed();
+  }
+  window.scrollTo({ top: 0, behavior: 'smooth' });
+}
+
+function goBack() {
+  if (screenHistory.length === 0) return;
+  const prev = screenHistory.pop();
+  goTo(prev, true);
+}
+
+function restart() {
+  screenHistory = [];
+  answers = { q1: null, q2: null, q3: '' };
+  selectedSlot = null;
+  document.querySelectorAll('.opt-btn').forEach(b => b.classList.remove('selected'));
+  document.getElementById('q1-next').disabled = true;
+  document.getElementById('q2-next').disabled = true;
+  document.getElementById('q3-submit').disabled = true;
+  document.getElementById('freeTextInput').value = '';
+  document.getElementById('charCount').textContent = '0 karakter';
+  document.getElementById('altSlotForm').classList.remove('visible');
+  document.getElementById('altName').value = '';
+  document.getElementById('altName').disabled = false;
+  document.getElementById('altEmail').value = '';
+  document.getElementById('altEmail').disabled = false;
+  document.getElementById('altRole').value = '';
+  document.getElementById('altRole').disabled = false;
+  document.getElementById('altPreferredTime').value = '';
+  document.getElementById('altPreferredTime').disabled = false;
+  document.getElementById('altSlotSubmit').disabled = true;
+  document.getElementById('altSlotConfirmed').classList.remove('visible');
+  document.getElementById('miniOptinForm').classList.remove('visible');
+  document.getElementById('miniOptinEmail').value = '';
+  document.getElementById('miniOptinEmail').disabled = false;
+  document.getElementById('miniOptinSubmit').disabled = true;
+  document.getElementById('miniOptinConfirmed').classList.remove('visible');
+  goTo('hero', true);
+}
+</script>
+
+</body>
+</html>

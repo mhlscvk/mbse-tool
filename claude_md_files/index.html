@@ -1,0 +1,186 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Pan başlığı doğrulama döngüsü</title>
+<meta name="claude:search" content="Açık kaynak araçlarla SysML v2 modelinden CAD, firmware, simülasyon ve elektronik doğrulamasına uzanan döngünün, örnek ürün pan başlığı üzerindeki sonuçlarını gösteren Türkçe vitrin sayfası. Gereksinim tablosu, seyir hızı grafiği, değişiklik etki tablosu ve varsayımlar. Teknik çizim kâğıdı görünümünde; system2product demosu.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans+Condensed:wght@500;600&family=IBM+Plex+Sans:wght@400;500&display=swap" rel="stylesheet">
+<style>
+/* Düzen: tek sütun, teknik çizim kâğıdı; sol kenarda mono etiketler, sağda içerik. */
+:root{--paper:#eef1f2;--card:#f9fafb;--ink:#12212b;--mute:#566570;--line:#c9d2d7;--accent:#c2410c;--ok:#18794e;--bad:#b42318;--wait:#8a6d00;
+--display:"IBM Plex Sans Condensed","Arial Narrow",sans-serif;--body:"IBM Plex Sans",system-ui,sans-serif;--mono:"IBM Plex Mono",ui-monospace,monospace;color-scheme:light}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--paper:#0f1a21;--card:#16242d;--ink:#e6edf1;--mute:#93a4af;--line:#2b3d48;--accent:#f08a54;--ok:#4cc38a;--bad:#ff8a80;--wait:#e3c04a;color-scheme:dark}}
+:root[data-theme="dark"]{--paper:#0f1a21;--card:#16242d;--ink:#e6edf1;--mute:#93a4af;--line:#2b3d48;--accent:#f08a54;--ok:#4cc38a;--bad:#ff8a80;--wait:#e3c04a;color-scheme:dark}
+*{box-sizing:border-box}
+body{margin:0;background:var(--paper);color:var(--ink);font:400 16px/1.55 var(--body)}
+h1,h2,h3{font-family:var(--display);font-weight:600;text-wrap:balance;margin:0}
+a{color:var(--accent)}
+:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+<style>
+.wrap{max-width:1020px;margin:0 auto;padding:0 20px}
+header.top{border-bottom:1px solid var(--line);padding:36px 0 28px}
+.tag{font:500 12px/1 var(--mono);letter-spacing:.06em;color:var(--accent);text-transform:uppercase}
+h1{font-size:clamp(30px,5vw,46px);line-height:1.08;margin:12px 0 14px;max-width:18ch}
+.lede{max-width:62ch;color:var(--mute);margin:0}
+.meta{display:flex;flex-wrap:wrap;gap:8px 22px;margin-top:20px;font:400 13px var(--mono);color:var(--mute)}
+.meta b{color:var(--ink);font-weight:500}
+</style>
+<header class="top"><div class="wrap">
+<div class="tag">system2product · örnek ürün PYD-PAN-0001 · benzetim sonuçları, ölçüm değil</div>
+<h1>Model değişir, kanıt yeniden üretilir</h1>
+<p class="lede">Tek eksenli motorlu yönlendirme ünitesinin (pan başlığı) gereksinimleri SysML v2 modelinde durur. CAD betiği, firmware, ortak benzetim ve elektronik kartı açık kaynak araçlarla koşturulur; sonuçlar kanıt olarak modele geri yazılır. Bu sayfadaki sayıların hepsi o döngünün 12 Aralık 2026 çıktısıdır. Hepsi benzetimdir; fiziksel ölçümle henüz doğrulanmadı ve varsayımları en altta listelenmiştir.</p>
+<div class="meta"><span><b>10</b> gereksinim</span><span><b>6</b> kanıtı üretilmiş</span><span><b>9</b> değişiklik senaryosu sınandı</span><span>araçlar: build123d · Renode · FMPy · KiCad · StrictDoc</span></div>
+</div></header>
+
+<style>
+section{padding:34px 0;border-bottom:1px solid var(--line)}
+.grid{display:grid;grid-template-columns:150px minmax(0,1fr);gap:8px 28px}
+@media (max-width:700px){.grid{grid-template-columns:1fr}}
+.label{font:500 12px/1.4 var(--mono);color:var(--mute);text-transform:uppercase;letter-spacing:.05em;padding-top:6px}
+h2{font-size:26px;margin-bottom:10px}
+p{margin:0 0 12px;max-width:66ch}
+.flow{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:10px;margin:18px 0 6px;padding:0;list-style:none;counter-reset:s}
+@media (max-width:760px){.flow{grid-template-columns:1fr}}
+.flow li{background:var(--card);border:1px solid var(--line);border-top:3px solid var(--accent);padding:12px 12px 14px;counter-increment:s}
+.flow li::before{content:"0" counter(s);font:500 12px var(--mono);color:var(--accent)}
+.flow strong{display:block;font:600 16px var(--display);margin:2px 0 4px}
+.flow span{font-size:13.5px;color:var(--mute);display:block}
+</style>
+<section><div class="wrap grid">
+<div class="label">Döngü</div>
+<div>
+<h2>Beş adımda bir doğrulama</h2>
+<p>Her adaptör aynı sözleşmeyle konuşur: girdi modelden gelir, çıktı ve hüküm sözleşmeye göre doğrulanır. Başarısız koşu kanıt sayılmaz ve modele yazılmaz.</p>
+<ol class="flow">
+<li><strong>Model</strong><span>SysML v2: gereksinim, parça, doğrulama vakası</span></li>
+<li><strong>İş</strong><span>Değişen girdiden üretilen iş; aynı girdi önbellekten gelir</span></li>
+<li><strong>Adaptör</strong><span>Ağsız ortamda koşan araç: CAD, Renode, FMU, kicad-cli</span></li>
+<li><strong>Hüküm</strong><span>geçti, kaldı, belirsiz ya da hata (hata kanıt değildir)</span></li>
+<li><strong>Kanıt</strong><span>Modele işlenen değer ve koşu kimliği</span></li>
+</ol>
+</div></div></section>
+
+<style>
+.tw{overflow-x:auto;border:1px solid var(--line);background:var(--card)}
+table{border-collapse:collapse;width:100%;min-width:760px;font-size:14px}
+th,td{text-align:left;padding:9px 12px;border-bottom:1px solid var(--line);vertical-align:top}
+th{font:500 12px var(--mono);text-transform:uppercase;letter-spacing:.04em;color:var(--mute);background:var(--paper)}
+td.n{font-variant-numeric:tabular-nums;font-family:var(--mono);font-size:13px;white-space:nowrap}
+tr:last-child td{border-bottom:0}
+.pill{display:inline-block;font:500 12px var(--mono);padding:2px 8px;border-radius:2px;border:1px solid currentColor}
+.ok{color:var(--ok)}.wait{color:var(--wait)}.bad{color:var(--bad)}
+</style>
+<section><div class="wrap grid">
+<div class="label">Gereksinimler</div>
+<div>
+<h2>Gereksinim, ölçüt, sonuç</h2>
+<p>Altı gereksinimin kanıtı var, dördü henüz araç beklemiyor. Pay, sınıra olan uzaklığın sınıra oranıdır.</p>
+<div class="tw"><table>
+<thead><tr><th>No</th><th>Gereksinim</th><th>Ölçüt</th><th>Sonuç</th><th>Pay</th><th>Hüküm</th><th>Araç</th></tr></thead>
+<tbody>
+<tr><td class="n">PAN-002</td><td>90° dönüş süresi, 2 kg yük</td><td class="n">≤ 1,0 s</td><td class="n">0,844 s</td><td class="n">%15,6</td><td><span class="pill ok">geçti</span></td><td>FMPy, FMI 2.0</td></tr>
+<tr><td class="n">PAN-006</td><td>Komuttan harekete gecikme</td><td class="n">≤ 10 ms</td><td class="n">0,95 ms</td><td class="n">%90,5</td><td><span class="pill ok">geçti</span></td><td>Renode, STM32G071</td></tr>
+<tr><td class="n">PAN-007</td><td>Toplam kütle</td><td class="n">≤ 1,5 kg</td><td class="n">1,4105 kg</td><td class="n">%6,0</td><td><span class="pill ok">geçti</span></td><td>build123d, kütle toplamı</td></tr>
+<tr><td class="n">PAN-008</td><td>STEP üretimi, işlemci yükü</td><td class="n">≤ %50</td><td class="n">%9,8</td><td class="n">%80</td><td><span class="pill ok">geçti</span></td><td>Renode</td></tr>
+<tr><td class="n">PAN-009</td><td>Motor yük açısı payı (adım kaybı yok)</td><td class="n">≥ 0,40</td><td class="n">0,592</td><td class="n">%48</td><td><span class="pill ok">geçti</span></td><td>FMPy, açık çevrim</td></tr>
+<tr><td class="n">PAN-010</td><td>Kart, model ve firmware pin tutarlılığı</td><td class="n">= 0 uyumsuzluk</td><td class="n">0</td><td class="n">—</td><td><span class="pill ok">geçti</span></td><td>kicad-cli</td></tr>
+<tr><td class="n">PAN-001</td><td>Konumlama tekrarlanabilirliği</td><td class="n">≤ 0,1°</td><td class="n">—</td><td class="n">—</td><td><span class="pill wait">kanıt yok</span></td><td>enkoder modeli yok</td></tr>
+<tr><td class="n">PAN-003</td><td>Sürücü bileşen sıcaklığı</td><td class="n">≤ 85 °C</td><td class="n">—</td><td class="n">—</td><td><span class="pill wait">kanıt yok</span></td><td>ısıl ağ henüz yok</td></tr>
+<tr><td class="n">PAN-004</td><td>Gövde ilk doğal frekansı</td><td class="n">≥ 80 Hz</td><td class="n">—</td><td class="n">—</td><td><span class="pill wait">kanıt yok</span></td><td>CalculiX bekleniyor</td></tr>
+<tr><td class="n">PAN-005</td><td>Ortalama güç</td><td class="n">≤ 15 W</td><td class="n">—</td><td class="n">—</td><td><span class="pill wait">kanıt yok</span></td><td>güç modeli yok</td></tr>
+</tbody></table></div>
+</div></div></section>
+
+<style>
+.chart{background:var(--card);border:1px solid var(--line);padding:14px 14px 8px}
+.chart svg{width:100%;height:auto;display:block}
+.chart text{font:400 11px var(--mono);fill:var(--mute)}
+.chart .t{fill:var(--ink)}
+.key{display:flex;flex-wrap:wrap;gap:6px 18px;font:400 12px var(--mono);color:var(--mute);margin-top:6px}
+.key i{display:inline-block;width:18px;height:0;border-top:2px solid;vertical-align:middle;margin-right:6px}
+</style>
+<section><div class="wrap grid">
+<div class="label">Ödünleşim</div>
+<div>
+<h2>Seyir hızı süreyi kısaltır, yük açısı payını yer</h2>
+<p>Aynı model, firmware'in seyir hızı değiştirilerek koşturuldu. Seçilen 3200 tam adım/s: süre payı %15,6, yük açısı payı 0,59. 4000'de süre kısalır ama motor çekme torkunu aşar ve adım kaybeder.</p>
+<div class="chart"><svg id="c" viewBox="0 0 760 330" role="img" aria-label="Seyir hızına göre 90 derece dönüş süresi ve yük açısı payı"></svg>
+<div class="key"><span><i style="border-color:var(--accent)"></i>dönüş süresi (sol eksen, s)</span><span><i style="border-color:var(--ok)"></i>yük açısı payı (sağ eksen)</span><span><i style="border-top-style:dashed;border-color:var(--mute)"></i>sınırlar: 1,0 s ve 0,40</span></div></div>
+</div></div></section>
+
+<style>
+.imp td:first-child{white-space:nowrap}
+.imp code{font:400 13px var(--mono)}
+</style>
+<section><div class="wrap grid">
+<div class="label">Etki analizi</div>
+<div>
+<h2>Bir değer değişince yalnız gerekeni koşturur</h2>
+<p>Sistem, değişikliğin hangi işi ve hangi doğrulamayı eskittiğini işi koşturmadan önce öngörür. Dokuz senaryonun dokuzunda öngörü, fiilen yeniden koşan işlerle aynı çıktı.</p>
+<div class="tw imp"><table style="min-width:640px">
+<thead><tr><th>Değişiklik</th><th>Yeniden koşan iş</th><th>Eskiyen doğrulama</th></tr></thead>
+<tbody>
+<tr><td>Gövde duvarı 3 → 4 mm</td><td>Gövde CAD, toplam kütle</td><td class="n">PAN-VC-007</td></tr>
+<tr><td>Dişli oranı, yük kütlesi, motor torku ya da sönümü</td><td>Dönüş benzetimi</td><td class="n">PAN-VC-002, 009</td></tr>
+<tr><td>STEP seyir hızı</td><td>STEP ölçümü, dönüş benzetimi</td><td class="n">PAN-VC-002, 008, 009</td></tr>
+<tr><td>Firmware ikilisi (ELF) değişti</td><td>Komut gecikmesi, STEP ölçümü</td><td class="n">PAN-VC-006, 008</td></tr>
+<tr><td>Kart zarfı, parça listesi ya da pin haritası</td><td>Kart tutarlılık denetimi</td><td class="n">PAN-VC-010</td></tr>
+<tr><td>Hiçbir girdi değişmedi</td><td>Hiçbiri (önbellek)</td><td class="n">—</td></tr>
+</tbody></table></div>
+</div></div></section>
+
+<style>
+.note{background:var(--card);border:1px solid var(--line);border-left:3px solid var(--wait);padding:16px 18px}
+.note ul{margin:8px 0 0;padding-left:18px}
+.note li{margin:5px 0;max-width:70ch}
+footer{padding:26px 0 40px;color:var(--mute);font-size:14px}
+</style>
+<section><div class="wrap grid">
+<div class="label">Sınırlar</div>
+<div>
+<h2>Neyin kanıt olmadığı</h2>
+<div class="note"><p style="margin:0">Bu bir benzetim kanıtıdır, ölçüm değil. Sonuçlar şu varsayımlara dayanır:</p>
+<ul>
+<li>Motor torku, aday motorun (17HS4401) veri sayfası sabitlerinden hesaplanan ideal çekme eğrisidir; üreticinin sayısal tablosu henüz yok.</li>
+<li>Sürücü gerilim payı %90, sürtünme 0,03 N·m ve sönüm oranı 0,1 varsayımdır. Dönüş süresinin %15,6'lık payı bunlara duyarlıdır.</li>
+<li>Firmware, çevrim doğruluklu olmayan Renode benzetiminde (48 MIPS varsayımı) ölçüldü; işlemci yükü kesme payı için iki katına çıkarıldı. Firmware iskeletinin yalnız STEP çıkışı gerçek; yön ve etkinleştirme pinleri bildirilmiş ama sürülmüyor.</li>
+<li>Kart şeması modelden üretilmiş yer tutucudur; gerçek bileşen sembolleri ve elektriksel kural denetimi yok.</li>
+<li>Adaptörler bu aşamada ağsız bir ad alanında koşuyor; kapsayıcı imajlarına geçiş bekliyor.</li>
+</ul></div>
+</div></div></section>
+
+<footer><div class="wrap">Payanda Lab · system2product. Kullanılan açık kaynak araçlar: build123d, Renode, FMPy ve pythonfmu, KiCad (kicad-cli), StrictDoc. Model: SysML v2 (Systemodel).</div></footer>
+
+<script>
+(function(){
+var d=[[2500,1.036,0.69],[3000,0.898,0.673],[3200,0.844,0.592],[3300,0.819,0.54],[3500,0.774,0.425],[4000,0.681,-0.197]];
+var W=760,H=330,L=54,R=54,T=18,B=48,pw=W-L-R,ph=H-T-B;
+var x=function(v){return L+(v-2400)/(4100-2400)*pw};
+var yT=function(v){return T+(1.1-v)/(1.1-0.6)*ph};      // süre 0,6..1,1 s
+var yM=function(v){return T+(0.8-v)/(0.8+0.4)*ph};      // pay -0,4..0,8
+var s='';
+for(var g=0.6;g<=1.1001;g+=0.1){s+='<line x1="'+L+'" x2="'+(W-R)+'" y1="'+yT(g)+'" y2="'+yT(g)+'" stroke="var(--line)" stroke-width="0.6"/><text x="'+(L-8)+'" y="'+(yT(g)+4)+'" text-anchor="end">'+g.toFixed(1)+'</text>';}
+for(var m=-0.4;m<=0.8001;m+=0.2){s+='<text x="'+(W-R+8)+'" y="'+(yM(m)+4)+'">'+m.toFixed(1)+'</text>';}
+[2500,3000,3500,4000].forEach(function(v){s+='<text x="'+x(v)+'" y="'+(H-B+20)+'" text-anchor="middle">'+v+'</text>';});
+s+='<text x="'+(L+pw/2)+'" y="'+(H-6)+'" text-anchor="middle" class="t">seyir hızı, tam adım/s (1/16 mikro adım)</text>';
+s+='<line x1="'+L+'" x2="'+(W-R)+'" y1="'+yT(1)+'" y2="'+yT(1)+'" stroke="var(--mute)" stroke-dasharray="5 4"/>';
+s+='<line x1="'+L+'" x2="'+(W-R)+'" y1="'+yM(0.4)+'" y2="'+yM(0.4)+'" stroke="var(--mute)" stroke-dasharray="5 4"/>';
+s+='<line x1="'+x(3200)+'" x2="'+x(3200)+'" y1="'+T+'" y2="'+(T+ph)+'" stroke="var(--accent)" stroke-width="1" opacity="0.5"/>';
+var pT=d.map(function(r){return x(r[0])+','+yT(r[1])}).join(' '), pM=d.map(function(r){return x(r[0])+','+yM(r[2])}).join(' ');
+s+='<polyline fill="none" stroke="var(--accent)" stroke-width="2" points="'+pT+'"/><polyline fill="none" stroke="var(--ok)" stroke-width="2" points="'+pM+'"/>';
+d.forEach(function(r){s+='<circle cx="'+x(r[0])+'" cy="'+yT(r[1])+'" r="3.5" fill="var(--accent)"/><circle cx="'+x(r[0])+'" cy="'+yM(r[2])+'" r="3.5" fill="var(--ok)"/>';});
+s+='<text x="'+(x(3200)+7)+'" y="'+(yT(0.844)-9)+'" class="t">3200: 0,844 s</text>';
+s+='<text x="'+(x(3200)+7)+'" y="'+(yM(0.592)+16)+'" class="t">3200: 0,59</text>';
+s+='<text x="'+(x(4000)-6)+'" y="'+(yM(-0.197)-9)+'" text-anchor="end" class="t">4000: −0,20 (adım kaybı)</text>';
+document.getElementById('c').innerHTML=s;
+})();
+</script>
+</body>
+</html>
