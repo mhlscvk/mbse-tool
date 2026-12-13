@@ -125,3 +125,13 @@ Commits contain only the project's own elements. References into the standard li
 - The ids are derived by the pilot from the library elements themselves (name-based UUIDv5), not from the project. They are the same in every pilot process and on every server that loads the same library version, and they do not depend on the project or commit.
 - The library is the one bundled with the pilot (`pilotVersion`, currently 0.63.1, recorded on every commit). A library element keeps its id in a new library version as long as it keeps its name and place in the library.
 - If a new library version renames, moves or removes an element, references to it in older commits keep the old id. Since the lookup uses the library loaded now, such an id then returns `404`. The commit's `pilotVersion` tells which library it was parsed with.
+
+
+## Commit source files (Systemodel extension)
+
+Not part of the OMG API. Two read-only paths let a service that holds only a `sysml-api:read` token run against exactly the model a commit names (the Payanda verification CI uses this):
+
+- `GET /projects/{id}/commits/{commitId}/x-systemodel-files` → `[{name, sha256}]`, sorted by name, no contents.
+- `GET /projects/{id}/commits/{commitId}/x-systemodel-files/{name}` → `{name, sha256, commit, content}`; unknown name is 404.
+
+Same access rule as the rest of the API. The head commit id comes from `branches/{mainBranchId}` (`head`).

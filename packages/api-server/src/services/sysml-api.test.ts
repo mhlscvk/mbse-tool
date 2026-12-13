@@ -7,6 +7,7 @@ vi.mock('../db.js', () => ({
     sysmlCommit: { findMany: vi.fn(), findFirst: vi.fn(), findUnique: vi.fn() },
     sysmlCommitElement: { findMany: vi.fn(), findUnique: vi.fn() },
     sysmlElementData: { findMany: vi.fn() },
+    sysmlBlob: { findUnique: vi.fn() },
   },
 }));
 vi.mock('../lib/auth-helpers.js', () => ({ assertProjectAccess: vi.fn() }));
@@ -285,5 +286,31 @@ describe('getByUrl (MCP sysml_api_get)', () => {
     expect((await api.getByUrl('/nope', 'u1', undefined, opts)).status).toBe(404);
     expect((await api.getByUrl('/projects/x/commits/y/elements/z/relationships?direction=up', 'u1', undefined, opts)).status).toBe(400);
     expect((await api.getByUrl('/projects', 'u1', undefined, { ...opts, query: { 'page[size]': '0' } })).status).toBe(400);
+  });
+});
+
+describe('commit source files (x-systemodel-files)', () => {
+  const FILES = [{ fileId: 'f2', name: 'PanBasligi.sysml', sha256: 'bb' }, { fileId: 'f1', name: 'A.sysml', sha256: 'aa' }];
+  beforeEach(() => {
+    p.sysmlCommit.findFirst.mockResolvedValue({ id: COMMIT_ID });
+    p.sysmlCommit.findUnique.mockResolvedValue({ files: FILES });
+  });
+
+  it('lists names and hashes of the commit, sorted, without contents', async () => {
+    expect(await api.listCommitFiles(PID, COMMIT_ID, 'u1')).toEqual([
+      { name: 'A.sysml', sha256: 'aa' }, { name: 'PanBasligi.sysml', sha256: 'bb' }]);
+  });
+
+  it('returns one file as text from its content-addressed blob', async () => {
+    p.sysmlBlob.findUnique.mockResolvedValue({ sha256: 'bb', content: 'package P {}' });
+    expect(await api.getCommitFile(PID, COMMIT_ID, 'PanBasligi.sysml', 'u1')).toEqual({
+      name: 'PanBasligi.sysml', sha256: 'bb', commit: COMMIT_ID, content: 'package P {}' });
+  });
+
+  it('unknown file name is 404 and the route is reachable through dispatchGet', async () => {
+    await expect(api.getCommitFile(PID, COMMIT_ID, 'yok.sysml', 'u1')).rejects.toMatchObject({ status: 404 });
+    p.sysmlBlob.findUnique.mockResolvedValue({ sha256: 'aa', content: 'x' });
+    const out = await api.dispatchGet(`/projects/${PID}/commits/${COMMIT_ID}/x-systemodel-files/A.sysml`, {}, 'u1');
+    expect((out.body as any).content).toBe('x');
   });
 });
