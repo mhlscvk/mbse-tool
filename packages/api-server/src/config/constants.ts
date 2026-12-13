@@ -141,7 +141,8 @@ export const TOKEN_SCOPE_PAYANDA_METADATA_WRITE = 'payanda:metadata-write';
  */
 export const PAYANDA_METADATA_ALLOWLIST: Record<string, {
   definition: string;
-  fields: Record<string, { kind: 'string'; pattern: RegExp } | { kind: 'enum'; enumName: string; literals: readonly string[] }>;
+  fields: Record<string, { kind: 'string'; pattern: RegExp } | { kind: 'natural' }
+    | { kind: 'enum'; enumName: string; literals: readonly string[] }>;
 }> = {
   PayandaItem: {
     definition: 'PayandaCore::PayandaItem',
@@ -160,6 +161,16 @@ export const PAYANDA_METADATA_ALLOWLIST: Record<string, {
       producedBy: { kind: 'string', pattern: /^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$/ },
       runRef: { kind: 'string', pattern: /^pyd:payanda:Run:[0-9A-Z]{26}$/ },
       producedAt: { kind: 'string', pattern: /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/ },
+    },
+  },
+  // Production summary (decision 2026-12-13): Payanda's üretim app records how many serial units of a part
+  // were built, at which revision, and how many work orders are open, in an existing `@ProductionRef { … }`.
+  ProductionRef: {
+    definition: 'PayandaCore::ProductionRef',
+    fields: {
+      builtRevision: { kind: 'string', pattern: /^[A-Za-z0-9][A-Za-z0-9._-]{0,31}$/ },
+      unitsBuilt: { kind: 'natural' },
+      openWorkOrders: { kind: 'natural' },
     },
   },
 };

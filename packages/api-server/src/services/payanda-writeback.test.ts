@@ -37,7 +37,7 @@ import { assertOwnedPersonalProject } from './file-ops.js';
 import { createCommit } from './sysml-commits.js';
 import { requestDiagnostics } from './diagnostics-ops.js';
 import { pilotIssues } from './pilot-diagnostics.js';
-import { writeMetadata, checkRequest, WritebackError } from './payanda-writeback.js';
+import { writeMetadata, checkRequest, replacementsFor, WritebackError } from './payanda-writeback.js';
 
 const p = prisma as any;
 const PROJECT = '23e9761d-03ff-53b5-a604-cea0e738764a';
@@ -184,6 +184,31 @@ describe('payanda write-back: request checks (422)', () => {
     expect(() => checkRequest(request([edit('PYD-SPD-0001', { runRef: 'x"; y = "' }, 'Evidence')]))).toThrow(/invalid runRef/);
     expect(() => checkRequest(request([edit('PYD-SPD-0001', { producedAt: 'yarin' }, 'Evidence')]))).toThrow(/invalid producedAt/);
     expect(() => checkRequest(request([edit('PYD-SPD-0001', { note: 'x' }, 'Evidence')]))).toThrow(/may not be edited/);
+  });
+
+  it('accepts the ProductionRef summary and refuses anything but whole numbers for the counts', () => {
+    const ok = { builtRevision: 'B', unitsBuilt: '12', openWorkOrders: '0' };
+    const r = checkRequest(request([edit('PYD-SPD-0001', ok, 'ProductionRef')]));
+    expect(r.edits[0].metadata).toBe('ProductionRef');
+    for (const bad of ['-1', '1.5', '007', '1; x = 2', '']) {
+      expect(() => checkRequest(request([edit('PYD-SPD-0001', { unitsBuilt: bad }, 'ProductionRef')]))).toThrow(/whole number/);
+    }
+    expect(() => checkRequest(request([edit('PYD-SPD-0001', { note: 'x' }, 'ProductionRef')]))).toThrow(/may not be edited/);
+  });
+
+  it('replaces only the number of a ProductionRef count', () => {
+    const content = '@ProductionRef { unitsBuilt = 3; openWorkOrders = 1; }';
+    const at = (text: string) => ({ valueStart: content.indexOf(text), valueEnd: content.indexOf(text) + 1 });
+    const loc = {
+      id: 'x', file: 'a.sysml', type: 'MetadataUsage', start: 0, end: content.length,
+      metadataDefinition: 'PayandaCore::ProductionRef',
+      features: [{ name: 'unitsBuilt', start: 0, end: content.length, ...at('3') },
+        { name: 'openWorkOrders', start: 0, end: content.length, ...at('1;') }],
+    };
+    const [checked] = checkRequest(request([edit('PYD-SPD-0001', { unitsBuilt: '4', openWorkOrders: '1' }, 'ProductionRef')])).edits;
+    expect(replacementsFor(checked, loc, content)).toEqual([
+      { file: 'a.sysml', ...{ start: at('3').valueStart, end: at('3').valueEnd }, text: '4', element: checked.element },
+    ]);
   });
 
   it('refuses a field outside the allowlist', () => {

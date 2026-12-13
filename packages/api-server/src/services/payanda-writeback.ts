@@ -33,6 +33,8 @@ import { pilotIssues } from './pilot-diagnostics.js';
 export const WRITEBACK_SOURCE = 'payanda-writeback';
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+/** A `Natural` value as sent: no sign, no leading zeros, at most 7 digits. */
+const NATURAL_LITERAL = /^(?:0|[1-9]\d{0,6})$/;
 
 /** An error with the status and body the endpoint answers with. */
 export class WritebackError extends Error {
@@ -167,6 +169,7 @@ export function checkRequest(body: unknown): { baseCommit: string | null; messag
       if (typeof value !== 'string') fail(`${field} must be a string`, element);
       const v = value as string;
       if (rule!.kind === 'string' && !rule!.pattern.test(v)) fail(`invalid ${field} '${v}'`, element);
+      if (rule!.kind === 'natural' && !NATURAL_LITERAL.test(v)) fail(`invalid ${field} '${v}': expected a whole number`, element);
       if (rule!.kind === 'enum' && !rule!.literals.includes(v)) {
         fail(`invalid ${field} '${v}': expected one of ${rule!.literals.join(', ')}`, element);
       }
@@ -251,7 +254,11 @@ export function replacementsFor(edit: CheckedEdit, loc: ElementLocation, content
     const current = content.slice(f.valueStart, f.valueEnd);
     const rule = allowed.fields[field];
     let next: string;
-    if (rule.kind === 'string') {
+    if (rule.kind === 'natural') {
+      if (!/^\d+$/.test(current)) throw new WritebackError(422, `'${field}' is not a whole number in the model`, edit.element);
+      if (Number(current) === Number(value)) continue;
+      next = value;
+    } else if (rule.kind === 'string') {
       const m = STRING_LITERAL.exec(current);
       if (!m) throw new WritebackError(422, `'${field}' is not a string literal in the model`, edit.element);
       if (m[1] === value) continue;
