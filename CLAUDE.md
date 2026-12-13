@@ -24,7 +24,7 @@ Systemodel is a web-based SysML v2 modeling platform. It parses SysML v2 text, g
 - The husky pre-commit hook runs the three test suites on every commit.
 
 **Git and PR rules:**
-- Work on a branch and open a PR to `master`. Never push to `master`, and never merge PRs yourself: the owner merges.
+- Work on a branch and open a PR to `master`. Never push to `master`. Merge your own PR yourself once the required checks (`test`, `build`, `pilot`) are green (owner's standing decision, 2026-12-13; applies to Claude in Antigravity and in mobile chat). If a check is red, fix it; never bypass.
 - `master` is protected: PR required, `test`/`build`/`pilot` must be green, no force push, admins included.
 - A merge deploys to production automatically and rolls back on a failed health check (see Deployment → CI/CD).
 - Fill in the PR template: summary, tests, deploy impact, rollback.
@@ -372,7 +372,7 @@ Nginx (80/443, SSL) → api-server (3003) + diagram-service (3002) + lsp-server 
 PM2 manages services. Always use `pm2 start ecosystem.config.cjs` (not `pm2 restart all`) to ensure correct `cwd` for dotenv.
 
 ### CI/CD (GitHub Actions)
-- **Flow:** work on a branch → PR to `master` → CI green → merge → automatic deploy. `master` is protected: no direct or force push, PR required, the `test`, `build` and `pilot` checks must pass (admins included).
+- **Flow:** work on a branch → PR to `master` → CI green → the PR's author (Claude) merges → automatic deploy. `master` is protected: no direct or force push, PR required, the `test`, `build` and `pilot` checks must pass (admins included).
 - **`.github/workflows/ci.yml`:**
   - `test`: tsc `--noEmit` for api, diagram, lsp and web, plus the tests of api, diagram and web.
   - `build`: every package as production builds it.
