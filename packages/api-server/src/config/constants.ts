@@ -143,6 +143,8 @@ export const PAYANDA_METADATA_ALLOWLIST: Record<string, {
   definition: string;
   fields: Record<string, { kind: 'string'; pattern: RegExp } | { kind: 'natural' }
     | { kind: 'enum'; enumName: string; literals: readonly string[] }>;
+  /** The usage must already have this enumeration value (not written; checked before any edit). */
+  requires?: { field: string; literal: string };
 }> = {
   PayandaItem: {
     definition: 'PayandaCore::PayandaItem',
@@ -173,16 +175,34 @@ export const PAYANDA_METADATA_ALLOWLIST: Record<string, {
       openWorkOrders: { kind: 'natural' },
     },
   },
+  // Computed values (decision 2026-12-13, C2): Payanda records which customer-CI run produced the value of an
+  // existing `...Computed` attribute, in its existing `@ValueSource { source = ValueSourceKind::computed; … }`.
+  // Only usages whose source is already `computed`; `source` itself is never written.
+  ValueSource: {
+    definition: 'PayandaCore::ValueSource',
+    fields: {
+      sourceRef: { kind: 'string', pattern: /^pyd:payanda:Run:[0-9A-Z]{26}$/ },
+      recordedAt: { kind: 'string', pattern: /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/ },
+    },
+    requires: { field: 'source', literal: 'computed' },
+  },
 };
 /**
  * Attribute values Payanda may write in `@PayandaItem` part defs: the envelope (upper size limit) of a
  * part, changed in plm by an approved envelope ECO (decision 2026-12-10: same token, this narrow list).
  * Only the value of an existing `attribute <name> … = <number> [<unit>];` is replaced.
  */
-export const PAYANDA_ATTRIBUTE_ALLOWLIST: { names: readonly string[]; value: RegExp; owner: RegExp } = {
+export const PAYANDA_ATTRIBUTE_ALLOWLIST: {
+  names: readonly string[]; value: RegExp; owner: RegExp; computedName: RegExp; computedValue: RegExp;
+} = {
   names: ['envelopeLength', 'envelopeWidth', 'envelopeHeight'],
   value: /^(?:0|[1-9]\d{0,5})(?:\.\d{1,6})? \[(?:mm|cm|m)\]$/,
   owner: /@\s*(?:PayandaCore::)?PayandaItem\b/,
+  // Computed values (decision 2026-12-13, C2, same token): the existing value of a `...Computed` attribute
+  // of a `@PayandaItem` part def, written from a customer-CI run. A number, with a unit only when the model's
+  // value has the same unit (no unit conversion).
+  computedName: /^[a-z][A-Za-z0-9_]{0,60}Computed$/,
+  computedValue: /^-?(?:0|[1-9]\d{0,11})(?:\.\d{1,12})?(?: \[[A-Za-z]{1,8}\])?$/,
 };
 /**
  * Assembly additions (decision 2026-12-11, same token): inside a `@PayandaItem` part def, add one part

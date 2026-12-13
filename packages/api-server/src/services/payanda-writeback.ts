@@ -145,6 +145,13 @@ export function checkRequest(body: unknown): { baseCommit: string | null; messag
       }
       const out = new Map<string, string>();
       for (const [name, value] of Object.entries(attrs as Record<string, unknown>)) {
+        if (PAYANDA_ATTRIBUTE_ALLOWLIST.computedName.test(name)) {
+          if (typeof value !== 'string' || !PAYANDA_ATTRIBUTE_ALLOWLIST.computedValue.test(value)) {
+            fail(`invalid ${name} '${String(value)}': expected e.g. "1.4105 [kg]" or "0.59"`, element);
+          }
+          out.set(name, value as string);
+          continue;
+        }
         if (!PAYANDA_ATTRIBUTE_ALLOWLIST.names.includes(name)) fail(`attribute '${name}' may not be edited`, element);
         if (typeof value !== 'string' || !PAYANDA_ATTRIBUTE_ALLOWLIST.value.test(value)) {
           fail(`invalid ${name} '${String(value)}': expected e.g. "66 [mm]"`, element);
@@ -242,6 +249,15 @@ export function replacementsFor(edit: CheckedEdit, loc: ElementLocation, content
   if (!(loc.start >= 0 && loc.start < loc.end && loc.end <= content.length)) {
     throw new WritebackError(500, 'element location is outside its file', edit.element);
   }
+  if (allowed.requires) {
+    const { field, literal } = allowed.requires;
+    const f = loc.features.find(x => x.name === field);
+    const ok = f && f.valueStart !== undefined && f.valueEnd !== undefined
+      && loc.start <= f.valueStart && f.valueEnd <= loc.end
+      && QUALIFIED_NAME.test(content.slice(f.valueStart, f.valueEnd))
+      && content.slice(f.valueStart, f.valueEnd).split('::').pop() === literal;
+    if (!ok) throw new WritebackError(422, `${edit.metadata} ${field} is not ${literal} in the model`, edit.element);
+  }
   const out: Replacement[] = [];
   for (const [field, value] of edit.values) {
     const f = loc.features.find(x => x.name === field);
@@ -276,6 +292,8 @@ export function replacementsFor(edit: CheckedEdit, loc: ElementLocation, content
 }
 
 const QUANTITY_LITERAL = /^[+-]?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?\s*\[\s*[A-Za-z]+\s*\]$/;
+/** `1.4105 [kg]` → ['1.4105', 'kg']; `0.59` → ['0.59', undefined]. */
+const NUMBER_WITH_UNIT = /^([+-]?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?)(?:\s*\[\s*([A-Za-z]+)\s*\])?$/;
 
 /**
  * Attribute edits: the element must be a part def carrying `@PayandaItem`, and each named attribute
@@ -299,6 +317,18 @@ function attributeReplacements(edit: CheckedEdit, loc: ElementLocation, content:
       throw new WritebackError(500, `the value of '${name}' is outside its element`, edit.element);
     }
     const current = content.slice(f.valueStart, f.valueEnd);
+    if (PAYANDA_ATTRIBUTE_ALLOWLIST.computedName.test(name)) {
+      // Same kind of literal as in the model: a number stays a number, a quantity keeps its unit.
+      const have = NUMBER_WITH_UNIT.exec(current.trim());
+      const want = NUMBER_WITH_UNIT.exec(value);
+      if (!have) throw new WritebackError(422, `'${name}' is not a number in the model`, edit.element);
+      if ((have[2] ?? null) !== (want?.[2] ?? null)) {
+        throw new WritebackError(422, `'${name}' has unit '${have[2] ?? '(none)'}' in the model; no unit conversion`, edit.element);
+      }
+      if (Number(have[1]) === Number(want![1])) continue;
+      out.push({ file: loc.file, start: f.valueStart, end: f.valueEnd, text: value, element: edit.element });
+      continue;
+    }
     if (!QUANTITY_LITERAL.test(current)) {
       throw new WritebackError(422, `'${name}' is not a number with a unit in the model`, edit.element);
     }

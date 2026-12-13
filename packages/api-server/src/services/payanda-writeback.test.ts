@@ -473,3 +473,69 @@ describe('payanda write-back: assembly additions (addPart)', () => {
       .toThrow(/carries nothing else/);
   });
 });
+
+describe('payanda write-back: computed values (C2)', () => {
+  const PART = '77777777-7777-5777-8777-777777777777';
+  const VS = '88888888-8888-5888-8888-888888888888';
+  const RUN = 'pyd:payanda:Run:01M9NW63WBK71GN77390XDXDGC';
+  const TEXT = [
+    'part def PanUnit {',
+    '    @PayandaItem { partNumber = "PYD-PAN-0001"; revision = "A"; lifecycle = LifecycleState::draft; }',
+    '    attribute massComputed : MassValue = 1.4105 [kg] {',
+    '        @ValueSource { source = ValueSourceKind::computed; sourceRef = "pyd:payanda:Run:01M9NW61BYJ9G6CJ94S660MMG4"; recordedAt = "2026-12-12T19:37:55Z"; }',
+    '    }',
+    '    attribute loadAngleMarginComputed : Real = 0.5923 {',
+    '        @ValueSource { source = ValueSourceKind::budget; sourceRef = "x"; recordedAt = "2026-12-12T19:37:55Z"; }',
+    '    }',
+    '}',
+  ].join('\n');
+  const feature = (name: string, value: string, from = 0) => {
+    const at = TEXT.indexOf(value, TEXT.indexOf(name, from));
+    return { name, start: at, end: at + value.length, valueStart: at, valueEnd: at + value.length };
+  };
+  const partLoc = { id: PART, file: 'Pan.sysml', type: 'PartDefinition', start: 0, end: TEXT.length,
+    features: [feature('massComputed', '1.4105 [kg]'), feature('loadAngleMarginComputed', '0.5923')] };
+  const vsLoc = (line: number) => {
+    const start = TEXT.indexOf('@ValueSource', line === 0 ? 0 : TEXT.indexOf('loadAngleMarginComputed'));
+    const end = TEXT.indexOf('}', start) + 1;
+    return { id: VS, file: 'Pan.sysml', type: 'MetadataUsage', start, end, metadataDefinition: 'PayandaCore::ValueSource',
+      features: [feature('source', line === 0 ? 'ValueSourceKind::computed' : 'ValueSourceKind::budget', start),
+        feature('sourceRef', line === 0 ? '"pyd:payanda:Run:01M9NW61BYJ9G6CJ94S660MMG4"' : '"x"', start),
+        feature('recordedAt', '"2026-12-12T19:37:55Z"', start)] };
+  };
+  const checked = (e: unknown) => checkRequest(request([e])).edits[0];
+
+  it('replaces only the number of a ...Computed attribute, keeping its unit; same number → nothing', () => {
+    const reps = replacementsFor(checked({ element: PART, attributes: { massComputed: '1.5682 [kg]', loadAngleMarginComputed: '0.6' } }), partLoc, TEXT);
+    expect(reps.map(r => r.text)).toEqual(['1.5682 [kg]', '0.6']);
+    expect(TEXT.slice(reps[0].start, reps[0].end)).toBe('1.4105 [kg]');
+    expect(replacementsFor(checked({ element: PART, attributes: { massComputed: '1.41050 [kg]' } }), partLoc, TEXT)).toEqual([]);
+  });
+
+  it('refuses a unit conversion or a unit where the model has none (422)', () => {
+    expect(() => replacementsFor(checked({ element: PART, attributes: { massComputed: '1410 [g]' } }), partLoc, TEXT)).toThrow(/no unit conversion/);
+    expect(() => replacementsFor(checked({ element: PART, attributes: { massComputed: '1.5' } }), partLoc, TEXT)).toThrow(/no unit conversion/);
+    expect(() => replacementsFor(checked({ element: PART, attributes: { loadAngleMarginComputed: '0.6 [s]' } }), partLoc, TEXT)).toThrow(/no unit conversion/);
+  });
+
+  it('refuses names and values outside the rule', () => {
+    for (const a of [{ massBudget: '1 [kg]' }, { Computed: '1' }, { massComputedX: '1' }]) {
+      expect(() => checkRequest(request([{ element: PART, attributes: a }]))).toThrow(/may not be edited/);
+    }
+    for (const v of ['1e3', '1,5', '01.5', '1.5 kg', '1.5 [kg]; x = 2', 1.5, '']) {
+      expect(() => checkRequest(request([{ element: PART, attributes: { massComputed: v } }]))).toThrow(/invalid massComputed/);
+    }
+  });
+
+  it('writes sourceRef and recordedAt of a computed @ValueSource, never its source', () => {
+    const reps = replacementsFor(checked({ element: VS, metadata: 'ValueSource', values: { sourceRef: RUN, recordedAt: '2026-12-13T10:00:00Z' } }), vsLoc(0), TEXT);
+    expect(reps.map(r => r.text)).toEqual([`"${RUN}"`, '"2026-12-13T10:00:00Z"']);
+    expect(() => checkRequest(request([{ element: VS, metadata: 'ValueSource', values: { source: 'measured' } }]))).toThrow(/may not be edited/);
+    expect(() => checkRequest(request([{ element: VS, metadata: 'ValueSource', values: { sourceRef: 'cad://x' } }]))).toThrow(/invalid sourceRef/);
+  });
+
+  it('refuses a @ValueSource whose source is not computed (422)', () => {
+    expect(() => replacementsFor(checked({ element: VS, metadata: 'ValueSource', values: { sourceRef: RUN } }), vsLoc(1), TEXT))
+      .toThrow(/source is not computed/);
+  });
+});
