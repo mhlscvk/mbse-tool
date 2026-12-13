@@ -263,6 +263,31 @@ export async function getCommit(apiId: string, commitId: string, userId: string,
   return commitJson(await resolveCommit(p, commitId), p.sysmlUuid!);
 }
 
+// ── Source files of a commit (Systemodel extension) ─────────────────────────
+
+/** Source files frozen in a commit: names and sha256 (`x-systemodel-files`). */
+export async function listCommitFiles(apiId: string, commitId: string, userId: string, userRole?: string) {
+  const p = await resolveProject(apiId, userId, userRole);
+  const c = await resolveCommit(p, commitId);
+  const row = await prisma.sysmlCommit.findUnique({ where: { id: c.id }, select: { files: true } });
+  const files = (row?.files ?? []) as { name: string; sha256: string }[];
+  return files.map(f => ({ name: f.name, sha256: f.sha256 })).sort((a, b) => a.name.localeCompare(b.name));
+}
+
+/**
+ * One source file of a commit, as text. Lets a service that only has a
+ * `sysml-api:read` token (e.g. a customer's verification CI) run against exactly
+ * the model a commit id names. Same access rule as the rest of the API.
+ */
+export async function getCommitFile(apiId: string, commitId: string, name: string, userId: string, userRole?: string) {
+  const files = await listCommitFiles(apiId, commitId, userId, userRole);
+  const f = files.find(x => x.name === name);
+  if (!f) throw notFound('File');
+  const blob = await prisma.sysmlBlob.findUnique({ where: { sha256: f.sha256 } });
+  if (!blob) throw notFound('File');
+  return { name: f.name, sha256: f.sha256, commit: commitId.toLowerCase(), content: blob.content };
+}
+
 /** Wait (bounded) for a pending commit's elements, so write-then-read works. */
 async function waitForParse(commitId: string, status: string, maxMs = SYSML_PARSE_WAIT_MS): Promise<void> {
   if (status !== 'pending') return;
@@ -388,6 +413,8 @@ const ROUTES: [string, Handler][] = [
   ['projects/:p/commits/:c/elements/:e', (s, _q, u, r) => getElement(s[1], s[3], s[5], u, r)],
   ['projects/:p/commits/:c/elements/:e/relationships', (s, q, u, r, pg) =>
     listRelationships(s[1], s[3], s[5], parseDirection(q.direction), u, r, pg)],
+  ['projects/:p/commits/:c/x-systemodel-files', (s, _q, u, r) => listCommitFiles(s[1], s[3], u, r)],
+  ['projects/:p/commits/:c/x-systemodel-files/:n', (s, _q, u, r) => getCommitFile(s[1], s[3], s[5], u, r)],
   ['projects/:p/commits/:c/roots', (s, _q, u, r, pg) => listRoots(s[1], s[3], u, r, pg)],
 ];
 
