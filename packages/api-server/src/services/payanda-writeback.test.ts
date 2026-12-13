@@ -174,6 +174,18 @@ describe('payanda write-back: request checks (422)', () => {
       .toThrow(/may not be edited/);
   });
 
+  it('accepts the verification Evidence fields and refuses anything else about it', () => {
+    const ok = { result: 'passed', producedBy: 'payanda-dogrulama', runRef: 'pyd:payanda:Run:01M9NZBYW416JRMMEPJRPE679V',
+      producedAt: '2026-12-12T20:32:44Z' };
+    const r = checkRequest(request([edit('PYD-SPD-0001', ok, 'Evidence')]));
+    expect(r.edits[0].metadata).toBe('Evidence');
+    expect([...r.edits[0].values.keys()]).toEqual(['result', 'producedBy', 'runRef', 'producedAt']);
+    expect(() => checkRequest(request([edit('PYD-SPD-0001', { result: 'error' }, 'Evidence')]))).toThrow(/passed, failed, inconclusive/);
+    expect(() => checkRequest(request([edit('PYD-SPD-0001', { runRef: 'x"; y = "' }, 'Evidence')]))).toThrow(/invalid runRef/);
+    expect(() => checkRequest(request([edit('PYD-SPD-0001', { producedAt: 'yarin' }, 'Evidence')]))).toThrow(/invalid producedAt/);
+    expect(() => checkRequest(request([edit('PYD-SPD-0001', { note: 'x' }, 'Evidence')]))).toThrow(/may not be edited/);
+  });
+
   it('refuses a field outside the allowlist', () => {
     expect(() => checkRequest(request([edit('PYD-SPD-0001', { partNumber: 'PYD-X' })]))).toThrow(/partNumber/);
   });
