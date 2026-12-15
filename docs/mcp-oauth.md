@@ -12,8 +12,10 @@ Plan and decisions: `claude_md_files/systemodel-mcp-oauth-plan.md`. Code: `servi
   - Authorization server metadata is at `/.well-known/oauth-authorization-server`.
 - **Registration:** dynamic client registration (RFC 7591) at `/api/oauth/register`.
   - Every client is public: no client secret.
-  - Redirect URIs must be `https://claude.ai/api/mcp/auth_callback`, http loopback (`localhost` / `127.0.0.1`, any port), or Gemini web's `https://oauth-redirect.googleusercontent.com/r/<segment>` (one segment of letters, digits, `_` and `-`; Gemini gives each user its own; no query, port or fragment; `OAUTH_ALLOWED_REDIRECT_PREFIXES`).
-  - A client that asks for `client_secret_basic` or `client_secret_post` is registered as public anyway (`token_endpoint_auth_method: none`), as RFC 7591 allows.
+  - Redirect URIs must be `https://claude.ai/api/mcp/auth_callback`, http loopback (`localhost` / `127.0.0.1`, any port), or Gemini web's `https://oauth-redirect.googleusercontent.com/r/user_bound_custom-mcp-<id>` (letters, digits, `_` and `-` only; Gemini gives each user its own; no query, port or fragment; `OAUTH_ALLOWED_REDIRECT_PREFIXES`). Only the `user_bound_custom-mcp-` form: Google's relay forwards any other `/r/<id>` to a Google Cloud project of that id.
+  - A registration keeps its allowed redirect URIs and drops the others (Gemini also lists its sandbox and test relays); with none allowed it is refused. Dropped and refused URIs are logged (host and path only).
+  - A client that asks for `client_secret_basic` or `client_secret_post` is registered as public anyway (`token_endpoint_auth_method: none`), as RFC 7591 allows. Grant types other than the code flow are dropped; `authorization_code` is required.
+  - `/token` and `/revoke` also read `client_id` from an `Authorization: Basic` header when the body has none.
 - **Authorization:** `/api/oauth/authorize` with PKCE S256 stores the request and sends the browser to `/oauth/consent?req=…`.
   - The consent page needs the web session; a signed-out user goes through `/login?next=…` and comes back.
   - **Connect** issues a single-use code (60 s) and returns the browser to the client.

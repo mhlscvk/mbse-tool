@@ -37,7 +37,7 @@ import { prisma } from '../db.js';
 import { NotFound, BadRequest } from '../lib/errors.js';
 import {
   OAUTH_ACCESS_TOKEN_TTL_S, OAUTH_REFRESH_TOKEN_TTL_S, OAUTH_AUTH_REQUEST_TTL_MS, OAUTH_CODE_TTL_MS,
-  OAUTH_SCOPES, OAUTH_ALLOWED_REDIRECT_URIS, OAUTH_ALLOWED_REDIRECT_PREFIXES, OAUTH_LOOPBACK_HOSTS, OAUTH_MAX_CLIENT_NAME, OAUTH_CLEANUP_GRACE_MS,
+  OAUTH_SCOPES, OAUTH_ALLOWED_REDIRECT_URIS, OAUTH_ALLOWED_REDIRECT_PREFIXES, OAUTH_MAX_REDIRECT_URIS, OAUTH_LOOPBACK_HOSTS, OAUTH_MAX_CLIENT_NAME, OAUTH_CLEANUP_GRACE_MS,
   OAUTH_SIGNIN_SCOPES, OAUTH_SIGNIN_ACCESS_TOKEN_TTL_S,
 } from '../config/constants.js';
 
@@ -115,6 +115,11 @@ export function isAllowedRedirectUri(uri: string): boolean {
   }
 }
 
+/** Host and path of a redirect URI for logs (no query: it could carry anything). */
+function redirectHostPath(uri: string): string {
+  try { const u = new URL(uri); return `${u.protocol}//${u.host}${u.pathname}`.slice(0, 200); } catch { return 'unparseable'; }
+}
+
 function checkScopes(requested: string[] | undefined): string[] {
   // Sign-in scopes are listed in scopes_supported for the sign-in clients. Some
   // MCP clients (Gemini CLI) request every advertised scope, so an MCP grant
@@ -171,15 +176,27 @@ export const clientsStore: OAuthRegisteredClientsStore = {
 
   async registerClient(client: Omit<OAuthClientInformationFull, 'client_id' | 'client_id_issued_at'>) {
     const info = client as OAuthClientInformationFull;
-    const redirectUris = (info.redirect_uris ?? []).map(String);
-    if (redirectUris.length === 0 || redirectUris.length > 10) {
-      throw new InvalidClientMetadataError('redirect_uris must list 1 to 10 URIs');
+    const requested = (info.redirect_uris ?? []).map(String);
+    if (requested.length === 0 || requested.length > OAUTH_MAX_REDIRECT_URIS) {
+      throw new InvalidClientMetadataError(`redirect_uris must list 1 to ${OAUTH_MAX_REDIRECT_URIS} URIs`);
     }
-    const bad = redirectUris.find(u => !isAllowedRedirectUri(u));
-    if (bad) throw new InvalidClientMetadataError(`redirect_uri not allowed: ${bad}`);
+    // Keep the allowed URIs and drop the rest (RFC 7591 §3.2.1 lets the server
+    // replace requested metadata): Gemini lists its sandbox and test relays next
+    // to the production callback, and rejecting the whole registration for them
+    // would block it. The client can only ever be sent to the URIs kept here.
+    const redirectUris = [...new Set(requested.filter(u => isAllowedRedirectUri(u)))];
+    const dropped = requested.filter(u => !redirectUris.includes(u));
+    if (redirectUris.length === 0) {
+      console.warn(`[oauth] registration rejected: no allowed redirect_uri (${requested.length} given: ${requested.map(redirectHostPath).join(', ')})`);
+      throw new InvalidClientMetadataError(`redirect_uri not allowed: ${requested[0]}`);
+    }
+    if (dropped.length) {
+      console.info(`[oauth] registration: dropped ${dropped.length} redirect_uri(s) not allowed: ${dropped.map(redirectHostPath).join(', ')}`);
+    }
+    // Only the code flow is offered; other requested grants are dropped, not refused.
     const grants = info.grant_types ?? ['authorization_code', 'refresh_token'];
-    if (grants.some(g => g !== 'authorization_code' && g !== 'refresh_token')) {
-      throw new InvalidClientMetadataError('Only authorization_code and refresh_token grants are supported');
+    if (!grants.includes('authorization_code')) {
+      throw new InvalidClientMetadataError('The authorization_code grant is required');
     }
 
     // Every client is public: drop any secret the SDK generated (RFC 7591 lets

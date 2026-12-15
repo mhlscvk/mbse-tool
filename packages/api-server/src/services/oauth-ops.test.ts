@@ -53,25 +53,29 @@ describe('redirect URI allowlist', () => {
     expect(oauth.isAllowedRedirectUri('http://localhost:3118/callback')).toBe(true);
     expect(oauth.isAllowedRedirectUri('http://127.0.0.1:50211/callback')).toBe(true);
   });
-  it('accepts Gemini\'s per-user redirect under oauth-redirect.googleusercontent.com/r/', () => {
+  it('accepts Gemini\'s per-user redirect under oauth-redirect.googleusercontent.com/r/user_bound_custom-mcp-', () => {
     expect(oauth.isAllowedRedirectUri('https://oauth-redirect.googleusercontent.com/r/user_bound_custom-mcp-4e8f06950cf3afd151056384')).toBe(true);
-    expect(oauth.isAllowedRedirectUri('https://oauth-redirect.googleusercontent.com/r/abc-123')).toBe(true);
+    expect(oauth.isAllowedRedirectUri('https://oauth-redirect.googleusercontent.com/r/user_bound_custom-mcp-123abc-systemodel_com')).toBe(true);
   });
   it('rejects look-alikes of the Gemini redirect', () => {
     for (const uri of [
-      'http://oauth-redirect.googleusercontent.com/r/abc',
+      'http://oauth-redirect.googleusercontent.com/r/user_bound_custom-mcp-abc',
       'https://oauth-redirect.googleusercontent.com/r/',
-      'https://oauth-redirect.googleusercontent.com/x/abc',
-      'https://oauth-redirect.googleusercontent.com/r/abc/def',
-      'https://oauth-redirect.googleusercontent.com/r/abc?next=https://evil.example',
-      'https://oauth-redirect.googleusercontent.com/r/abc#x',
-      'https://oauth-redirect.googleusercontent.com:8443/r/abc',
-      'https://user@oauth-redirect.googleusercontent.com/r/abc',
-      'https://oauth-redirect.googleusercontent.com.evil.com/r/abc',
-      'https://evil.googleusercontent.com/r/abc',
-      'https://oauth-redirect.googleusercontent.com/r/../evil',
-      'https://oauth-redirect.googleusercontent.com/r/a%2Fb',
-      'https://OAUTH-REDIRECT.googleusercontent.com/r/abc',
+      'https://oauth-redirect.googleusercontent.com/r/abc-123',
+      'https://oauth-redirect.googleusercontent.com/r/user_bound_custom-mcp-',
+      'https://oauth-redirect.googleusercontent.com/a/user_bound_custom-mcp-abc',
+      'https://oauth-redirect-sandbox.googleusercontent.com/r/user_bound_custom-mcp-abc',
+      'https://oauth-redirect.googleusercontent.com/x/user_bound_custom-mcp-abc',
+      'https://oauth-redirect.googleusercontent.com/r/user_bound_custom-mcp-abc/def',
+      'https://oauth-redirect.googleusercontent.com/r/user_bound_custom-mcp-abc?next=https://evil.example',
+      'https://oauth-redirect.googleusercontent.com/r/user_bound_custom-mcp-abc#x',
+      'https://oauth-redirect.googleusercontent.com:8443/r/user_bound_custom-mcp-abc',
+      'https://user@oauth-redirect.googleusercontent.com/r/user_bound_custom-mcp-abc',
+      'https://oauth-redirect.googleusercontent.com.evil.com/r/user_bound_custom-mcp-abc',
+      'https://evil.googleusercontent.com/r/user_bound_custom-mcp-abc',
+      'https://oauth-redirect.googleusercontent.com/r/user_bound_custom-mcp-x/../evil',
+      'https://oauth-redirect.googleusercontent.com/r/user_bound_custom-mcp-a%2Fb',
+      'https://OAUTH-REDIRECT.googleusercontent.com/r/user_bound_custom-mcp-abc',
     ]) expect(oauth.isAllowedRedirectUri(uri)).toBe(false);
   });
   it('rejects everything else', () => {
@@ -83,9 +87,27 @@ describe('redirect URI allowlist', () => {
 });
 
 describe('dynamic client registration', () => {
-  it('rejects a redirect URI outside the allowlist', async () => {
-    await expect(register({ redirect_uris: [CLAUDE, 'https://evil.example/cb'] }))
+  it('rejects a registration with no allowed redirect URI', async () => {
+    await expect(register({ redirect_uris: ['https://evil.example/cb', 'https://evil.example/cb2'] }))
       .rejects.toMatchObject({ errorCode: 'invalid_client_metadata' });
+  });
+
+  it('keeps only the allowed redirect URIs (Gemini also lists its sandbox and test relays)', async () => {
+    const gemini = 'https://oauth-redirect.googleusercontent.com/r/user_bound_custom-mcp-4e8f06950cf3afd151056384';
+    const c = await register({ redirect_uris: [
+      gemini,
+      'https://oauth-redirect.googleusercontent.com/a/user_bound_custom-mcp-4e8f06950cf3afd151056384',
+      'https://oauth-redirect-sandbox.googleusercontent.com/r/user_bound_custom-mcp-4e8f06950cf3afd151056384',
+      'https://oauth-redirect-test.googleusercontent.com/r/user_bound_custom-mcp-4e8f06950cf3afd151056384',
+      'https://evil.example/cb',
+    ] });
+    expect(c.redirect_uris).toEqual([gemini]);
+    expect((await oauth.clientsStore.getClient(c.client_id))!.redirect_uris).toEqual([gemini]);
+  });
+
+  it('drops extra grant types but requires authorization_code', async () => {
+    const c = await register({ grant_types: ['authorization_code', 'refresh_token', 'client_credentials'] });
+    expect(c.grant_types).toEqual(['authorization_code', 'refresh_token']);
   });
 
   it('registers Gemini web with its per-user redirect URI as a public client', async () => {

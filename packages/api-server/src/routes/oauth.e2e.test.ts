@@ -154,6 +154,56 @@ describe('OAuth for remote MCP clients (SDK client, real HTTP)', () => {
     expect((await mcpInit(provider.saved!.access_token)).status).toBe(401);
   });
 
+  it('a Gemini-shaped client (client_secret_basic, several relays, id in a Basic header) connects', async () => {
+    const gemini = 'https://oauth-redirect.googleusercontent.com/r/user_bound_custom-mcp-4e8f06950cf3afd151056384';
+    const reg = await fetch(`${base}/api/oauth/register`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        client_name: 'Gemini', token_endpoint_auth_method: 'client_secret_basic',
+        grant_types: ['authorization_code', 'refresh_token'], response_types: ['code'], scope: 'mcp offline_access openid profile email',
+        redirect_uris: [gemini, gemini.replace('oauth-redirect.', 'oauth-redirect-sandbox.'), gemini.replace('/r/', '/a/')],
+      }),
+    });
+    expect(reg.status).toBe(201);
+    const client: any = await reg.json();
+    expect(client).toMatchObject({ redirect_uris: [gemini], token_endpoint_auth_method: 'none' });
+    expect(client.client_secret).toBeUndefined();
+
+    const verifier = 'v'.repeat(64);
+    const { createHash } = await import('crypto');
+    const challenge = createHash('sha256').update(verifier).digest('base64url');
+    const authUrl = new URL(`${base}/api/oauth/authorize`);
+    for (const [k, v] of Object.entries({
+      response_type: 'code', client_id: client.client_id, redirect_uri: gemini, code_challenge: challenge,
+      code_challenge_method: 'S256', state: 'st', scope: 'mcp offline_access openid profile email', resource: `${base}/mcp`,
+    })) authUrl.searchParams.set(k, v);
+    const a = await fetch(authUrl, { redirect: 'manual' });
+    expect(a.status).toBe(302);
+    const req = new URL(a.headers.get('location')!).searchParams.get('req')!;
+    const d: any = await (await fetch(`${base}/api/oauth/consent`, {
+      method: 'POST',
+      headers: { authorization: `Bearer ${webJwt}`, 'content-type': 'application/json' },
+      body: JSON.stringify({ request: req, approve: true }),
+    })).json();
+    const back = new URL(d.data.redirectUrl);
+    expect(back.origin + back.pathname).toBe(gemini);
+
+    const basic = Buffer.from(`${encodeURIComponent(client.client_id)}:`).toString('base64');
+    const t = await fetch(`${base}/api/oauth/token`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/x-www-form-urlencoded', authorization: `Basic ${basic}` },
+      body: new URLSearchParams({
+        grant_type: 'authorization_code', code: back.searchParams.get('code')!, redirect_uri: gemini,
+        code_verifier: verifier, resource: `${base}/mcp`,
+      }),
+    });
+    expect(t.status).toBe(200);
+    const tokens: any = await t.json();
+    expect(tokens.access_token).toMatch(/^smo_at_/);
+    expect((await mcpInit(tokens.access_token)).status).toBe(200);
+  });
+
   it('registration with a redirect URI outside the allowlist is refused', async () => {
     const r = await fetch(`${base}/api/oauth/register`, {
       method: 'POST',
