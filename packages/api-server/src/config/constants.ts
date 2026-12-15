@@ -115,6 +115,15 @@ export const OAUTH_SIGNIN_ACCESS_TOKEN_TTL_S = 5 * 60;
  * mobile) exactly, plus http loopback on any port (Claude Code, RFC 8252).
  */
 export const OAUTH_ALLOWED_REDIRECT_URIS = ['https://claude.ai/api/mcp/auth_callback'];
+/**
+ * Redirect URIs allowed by prefix: an https origin plus a path prefix, followed by
+ * one path segment of [A-Za-z0-9_-] and nothing else (no query, fragment, port or
+ * userinfo). Gemini (gemini.google.com custom MCP connector) gives each user and
+ * server its own segment: https://oauth-redirect.googleusercontent.com/r/<segment>.
+ */
+export const OAUTH_ALLOWED_REDIRECT_PREFIXES = [
+  { origin: 'https://oauth-redirect.googleusercontent.com', pathPrefix: '/r/' },
+] as const;
 export const OAUTH_LOOPBACK_HOSTS = ['localhost', '127.0.0.1'];
 export const OAUTH_MAX_CLIENT_NAME = 200;
 /** Expired requests and tokens are deleted this long after expiry. */

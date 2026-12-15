@@ -6,7 +6,8 @@
  *
  * - Dynamic client registration (RFC 7591). Every client is public
  *   (token_endpoint_auth_method "none"); no client secret is issued or stored.
- *   Redirect URIs are limited to claude.ai's callback and http loopback.
+ *   Redirect URIs are limited to claude.ai's callback, http loopback and
+ *   Gemini web's per-user https://oauth-redirect.googleusercontent.com/r/<segment>.
  * - Authorization code + PKCE S256. /authorize stores the request and sends the
  *   user to the consent page (web-client /oauth/consent); approving it issues
  *   a single-use code (60 s).
@@ -36,7 +37,7 @@ import { prisma } from '../db.js';
 import { NotFound, BadRequest } from '../lib/errors.js';
 import {
   OAUTH_ACCESS_TOKEN_TTL_S, OAUTH_REFRESH_TOKEN_TTL_S, OAUTH_AUTH_REQUEST_TTL_MS, OAUTH_CODE_TTL_MS,
-  OAUTH_SCOPES, OAUTH_ALLOWED_REDIRECT_URIS, OAUTH_LOOPBACK_HOSTS, OAUTH_MAX_CLIENT_NAME, OAUTH_CLEANUP_GRACE_MS,
+  OAUTH_SCOPES, OAUTH_ALLOWED_REDIRECT_URIS, OAUTH_ALLOWED_REDIRECT_PREFIXES, OAUTH_LOOPBACK_HOSTS, OAUTH_MAX_CLIENT_NAME, OAUTH_CLEANUP_GRACE_MS,
   OAUTH_SIGNIN_SCOPES, OAUTH_SIGNIN_ACCESS_TOKEN_TTL_S,
 } from '../config/constants.js';
 
@@ -98,10 +99,17 @@ const REFRESH_PREFIX = 'smo_rt_';
 
 export function isAllowedRedirectUri(uri: string): boolean {
   if (OAUTH_ALLOWED_REDIRECT_URIS.includes(uri)) return true;
+  if (typeof uri !== 'string' || uri.length > 500) return false;
   try {
     const u = new URL(uri);
+    if (u.username || u.password || u.hash) return false;
     // RFC 8252 loopback redirect: http, localhost / 127.0.0.1, any port.
-    return u.protocol === 'http:' && OAUTH_LOOPBACK_HOSTS.includes(u.hostname) && !u.username && !u.password && !u.hash;
+    if (u.protocol === 'http:') return OAUTH_LOOPBACK_HOSTS.includes(u.hostname);
+    // Prefix allowlist (Gemini): exact https origin, one safe path segment, no query.
+    // Compared on the raw string too, so URL normalisation (../, %2F) cannot sneak a path in.
+    return OAUTH_ALLOWED_REDIRECT_PREFIXES.some(({ origin, pathPrefix }) =>
+      u.origin === origin && !u.search && uri === `${origin}${u.pathname}`
+      && u.pathname.startsWith(pathPrefix) && /^[A-Za-z0-9_-]{1,200}$/.test(u.pathname.slice(pathPrefix.length)));
   } catch {
     return false;
   }

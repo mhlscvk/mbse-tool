@@ -53,6 +53,27 @@ describe('redirect URI allowlist', () => {
     expect(oauth.isAllowedRedirectUri('http://localhost:3118/callback')).toBe(true);
     expect(oauth.isAllowedRedirectUri('http://127.0.0.1:50211/callback')).toBe(true);
   });
+  it('accepts Gemini\'s per-user redirect under oauth-redirect.googleusercontent.com/r/', () => {
+    expect(oauth.isAllowedRedirectUri('https://oauth-redirect.googleusercontent.com/r/user_bound_custom-mcp-4e8f06950cf3afd151056384')).toBe(true);
+    expect(oauth.isAllowedRedirectUri('https://oauth-redirect.googleusercontent.com/r/abc-123')).toBe(true);
+  });
+  it('rejects look-alikes of the Gemini redirect', () => {
+    for (const uri of [
+      'http://oauth-redirect.googleusercontent.com/r/abc',
+      'https://oauth-redirect.googleusercontent.com/r/',
+      'https://oauth-redirect.googleusercontent.com/x/abc',
+      'https://oauth-redirect.googleusercontent.com/r/abc/def',
+      'https://oauth-redirect.googleusercontent.com/r/abc?next=https://evil.example',
+      'https://oauth-redirect.googleusercontent.com/r/abc#x',
+      'https://oauth-redirect.googleusercontent.com:8443/r/abc',
+      'https://user@oauth-redirect.googleusercontent.com/r/abc',
+      'https://oauth-redirect.googleusercontent.com.evil.com/r/abc',
+      'https://evil.googleusercontent.com/r/abc',
+      'https://oauth-redirect.googleusercontent.com/r/../evil',
+      'https://oauth-redirect.googleusercontent.com/r/a%2Fb',
+      'https://OAUTH-REDIRECT.googleusercontent.com/r/abc',
+    ]) expect(oauth.isAllowedRedirectUri(uri)).toBe(false);
+  });
   it('rejects everything else', () => {
     for (const uri of [
       'https://evil.example/cb', 'https://claude.ai/other', 'https://claude.ai.evil.com/api/mcp/auth_callback',
@@ -65,6 +86,14 @@ describe('dynamic client registration', () => {
   it('rejects a redirect URI outside the allowlist', async () => {
     await expect(register({ redirect_uris: [CLAUDE, 'https://evil.example/cb'] }))
       .rejects.toMatchObject({ errorCode: 'invalid_client_metadata' });
+  });
+
+  it('registers Gemini web with its per-user redirect URI as a public client', async () => {
+    const gemini = 'https://oauth-redirect.googleusercontent.com/r/user_bound_custom-mcp-4e8f06950cf3afd151056384';
+    const c = await register({ redirect_uris: [gemini], token_endpoint_auth_method: 'client_secret_basic' });
+    expect(c.redirect_uris).toEqual([gemini]);
+    expect(c.token_endpoint_auth_method).toBe('none');
+    expect((c as { client_secret?: string }).client_secret).toBeUndefined();
   });
 
   it('makes every client public: no secret is returned or stored', async () => {
