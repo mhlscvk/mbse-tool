@@ -117,13 +117,17 @@ export const OAUTH_SIGNIN_ACCESS_TOKEN_TTL_S = 5 * 60;
 export const OAUTH_ALLOWED_REDIRECT_URIS = ['https://claude.ai/api/mcp/auth_callback'];
 /**
  * Redirect URIs allowed by prefix: an https origin plus a path prefix, followed by
- * one path segment of [A-Za-z0-9_-] and nothing else (no query, fragment, port or
+ * [A-Za-z0-9_-] only and nothing else (no extra segment, query, fragment, port or
  * userinfo). Gemini (gemini.google.com custom MCP connector) gives each user and
- * server its own segment: https://oauth-redirect.googleusercontent.com/r/<segment>.
+ * server its own callback, https://oauth-redirect.googleusercontent.com/r/user_bound_custom-mcp-<id>.
+ * The prefix keeps the user_bound_custom-mcp- form only: Google's relay forwards any
+ * /r/<id> to the Google Cloud project of that id, and project ids have no underscore.
  */
 export const OAUTH_ALLOWED_REDIRECT_PREFIXES = [
-  { origin: 'https://oauth-redirect.googleusercontent.com', pathPrefix: '/r/' },
+  { origin: 'https://oauth-redirect.googleusercontent.com', pathPrefix: '/r/user_bound_custom-mcp-' },
 ] as const;
+/** Most redirect URIs a dynamic registration may list (Gemini sends several). */
+export const OAUTH_MAX_REDIRECT_URIS = 10;
 export const OAUTH_LOOPBACK_HOSTS = ['localhost', '127.0.0.1'];
 export const OAUTH_MAX_CLIENT_NAME = 200;
 /** Expired requests and tokens are deleted this long after expiry. */

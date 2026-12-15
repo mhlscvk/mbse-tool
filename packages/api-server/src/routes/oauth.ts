@@ -65,6 +65,21 @@ export function protectedResourceMetadata() {
   };
 }
 
+/** id and secret from an `Authorization: Basic` header, form-decoded (RFC 6749 §2.3.1). */
+export function basicCredentials(header: string | undefined): { id: string; secret: string } | null {
+  if (!header || !/^Basic /i.test(header)) return null;
+  const raw = Buffer.from(header.slice(6).trim(), 'base64').toString('utf8');
+  const i = raw.indexOf(':');
+  if (i <= 0) return null;
+  try {
+    const dec = (v: string) => decodeURIComponent(v.replace(/\+/g, ' '));
+    const id = dec(raw.slice(0, i));
+    return id && id.length <= 100 ? { id, secret: dec(raw.slice(i + 1)) } : null;
+  } catch {
+    return null;
+  }
+}
+
 /**
  * Sign-in clients are confidential: check their client_secret before the SDK
  * handler, which compares secrets in plain text and so is never given one
@@ -73,6 +88,20 @@ export function protectedResourceMetadata() {
 function confidentialClientAuth(): RequestHandler[] {
   return [
     express.urlencoded({ extended: false }),
+    (req, _res, next) => {
+      // client_secret_basic: a client that sends its id in the Authorization
+      // header instead of the body (RFC 6749 §2.3.1). The SDK handler reads the
+      // body only, so copy the id (and secret) there; the body wins if it has one.
+      // A public client's secret is ignored by the SDK; a sign-in client's is
+      // checked below.
+      const basic = basicCredentials(req.headers.authorization);
+      const body = (req.body ?? (req.body = {})) as Record<string, unknown>;
+      if (basic && body.client_id === undefined) {
+        body.client_id = basic.id;
+        if (body.client_secret === undefined && basic.secret) body.client_secret = basic.secret;
+      }
+      next();
+    },
     (req, res, next) => {
       const body = (req.body ?? {}) as Record<string, unknown>;
       oauth.checkClientSecret(body.client_id, body.client_secret).then((r) => {
