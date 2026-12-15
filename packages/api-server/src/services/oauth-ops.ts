@@ -108,7 +108,10 @@ export function isAllowedRedirectUri(uri: string): boolean {
 }
 
 function checkScopes(requested: string[] | undefined): string[] {
-  const scopes = (requested ?? []).filter(Boolean);
+  // Sign-in scopes are listed in scopes_supported for the sign-in clients. Some
+  // MCP clients (Gemini CLI) request every advertised scope, so an MCP grant
+  // drops them instead of failing (RFC 6749 §3.3 lets the server narrow scope).
+  const scopes = (requested ?? []).filter(s => s && !(OAUTH_SIGNIN_SCOPES as readonly string[]).includes(s));
   const unknown = scopes.filter(s => !(OAUTH_SCOPES as readonly string[]).includes(s));
   if (unknown.length) throw new InvalidScopeError(`Unsupported scope: ${unknown.join(' ')}`);
   // `mcp` is always granted: it is the only thing a token can do.

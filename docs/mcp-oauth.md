@@ -20,6 +20,7 @@ Plan and decisions: `claude_md_files/systemodel-mcp-oauth-plan.md`. Code: `servi
   - Access tokens (`smo_at_…`) live 1 hour.
   - Refresh tokens (`smo_rt_…`) live 30 days and rotate on every use. Reusing an old one revokes the whole connection.
   - Revocation (RFC 7009) is at `/api/oauth/revoke`.
+- **Scopes:** an MCP grant is `mcp` (always) plus `offline_access` if asked. `scopes_supported` also lists the sign-in scopes (`openid profile email`); an MCP client that asks for them (Gemini CLI asks for every advertised scope) gets them dropped, not an error.
 - **Scope of a token:**
   - Tokens are bound to the `/mcp` resource and are refused by `/api/sysml/v2` and the web API.
   - They carry the user's identity only, so the MCP least-privilege policy applies unchanged.
