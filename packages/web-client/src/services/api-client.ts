@@ -102,6 +102,10 @@ export const api = {
       }),
     delete: (id: string) => request<void>(`/projects/${id}`, { method: 'DELETE' }),
     download: (id: string) => `${BASE_URL}/projects/${id}/download`,
+    setPayandaLink: (id: string, linked: boolean) =>
+      request<import('@systemodel/shared-types').Project>(`/projects/${id}/payanda`, {
+        method: 'PATCH', body: JSON.stringify({ linked }),
+      }),
   },
   files: {
     list: (projectId: string) =>

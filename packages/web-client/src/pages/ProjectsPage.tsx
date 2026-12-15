@@ -228,6 +228,21 @@ export default function ProjectsPage() {
     }
   };
 
+  const togglePayandaLink = async (project: Project) => {
+    const linked = !project.payandaLinked;
+    const msg = linked
+      ? tr('projects.confirm_payanda_link', { name: project.name })
+      : tr('projects.confirm_payanda_unlink', { name: project.name });
+    if (!confirm(msg)) return;
+    try {
+      const updated = await api.projects.setPayandaLink(project.id, linked);
+      if (selectedProject?.id === project.id) setSelectedProject({ ...selectedProject, payandaLinked: updated.payandaLinked });
+      await refreshProjects();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : tr('projects.err_payanda_link'));
+    }
+  };
+
   const downloadProject = (project: Project) => {
     const token = useAuthStore.getState().token;
     const url = api.projects.download(project.id);
@@ -262,6 +277,10 @@ export default function ProjectsPage() {
       items.push({ label: tr('projects.menu_new_subproject'), onClick: () => createSubproject(project) });
     }
     items.push(
+      {
+        label: project.payandaLinked ? tr('projects.menu_payanda_unlink') : tr('projects.menu_payanda_link'),
+        onClick: () => togglePayandaLink(project),
+      },
       { label: tr('projects.menu_download'), onClick: () => downloadProject(project) },
       { label: tr('projects.menu_delete'), onClick: () => deleteProject(project), danger: true },
     );
@@ -437,6 +456,9 @@ export default function ProjectsPage() {
           </span>
           {project.projectType === 'STARTUP' && depth === 0 && (
             <span title={tr('projects.ent_badge_title')} style={{ fontSize: 9, background: t.warning, color: '#fff', borderRadius: 3, padding: '1px 4px', flexShrink: 0, display: 'inline-flex', alignItems: 'center', gap: 2 }}>&#128274; ENT</span>
+          )}
+          {project.payandaLinked && (
+            <span title={tr('projects.payanda_badge_title')} style={{ fontSize: 9, border: `1px solid ${t.textSecondary}`, color: t.textSecondary, borderRadius: 3, padding: '0 4px', flexShrink: 0 }}>Payanda</span>
           )}
           {(project._count?.files ?? 0) > 0 && (
             <span style={{ color: t.textDim, fontSize: 10, marginLeft: 'auto', flexShrink: 0 }}>

@@ -40,6 +40,8 @@ export interface Project {
   parentId: string | null;
   depth: number;
   isSystem?: boolean;
+  /** Linked to Payanda: shown there to the people who can read it here. */
+  payandaLinked?: boolean;
   createdAt: string;
   updatedAt: string;
   children?: Project[];
