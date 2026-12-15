@@ -134,88 +134,142 @@ export const MCP_TOKEN_SCOPES = [TOKEN_SCOPE_SYSML_API_READ] as const;
 export const TOKEN_SCOPE_PAYANDA_METADATA_WRITE = 'payanda:metadata-write';
 
 // ─── Payanda metadata write-back (services/payanda-writeback.ts) ───────────
-/**
- * The metadata that write-back may edit, by the name a request uses: the
- * definition's qualified name in the model and, per field, what a value may be.
- * Only these fields of only these definitions are ever touched.
- */
-export const PAYANDA_METADATA_ALLOWLIST: Record<string, {
+/** What a written metadata field may be. */
+export type PayandaFieldRule = { kind: 'string'; pattern: RegExp } | { kind: 'natural' }
+  | { kind: 'enum'; enumName: string; literals: readonly string[] };
+/** A metadata definition write-back may edit: only these fields of existing usages are ever touched. */
+export interface PayandaMetadataRule {
   definition: string;
-  fields: Record<string, { kind: 'string'; pattern: RegExp } | { kind: 'natural' }
-    | { kind: 'enum'; enumName: string; literals: readonly string[] }>;
+  fields: Record<string, PayandaFieldRule>;
   /** The usage must already have this enumeration value (not written; checked before any edit). */
   requires?: { field: string; literal: string };
-}> = {
-  PayandaItem: {
-    definition: 'PayandaCore::PayandaItem',
-    fields: {
-      revision: { kind: 'string', pattern: /^[A-Za-z0-9][A-Za-z0-9._-]{0,31}$/ },
-      lifecycle: { kind: 'enum', enumName: 'LifecycleState', literals: ['draft', 'inReview', 'released', 'obsolete'] },
-    },
-  },
-  // Verification evidence (decision 2026-12-13): Payanda's doğrulama app records the verdict of a customer-CI
-  // adapter run in an existing `@Evidence { … }` of a verification usage. `error` is not evidence, so it is not
-  // a literal here.
-  Evidence: {
-    definition: 'PayandaCore::Evidence',
-    fields: {
-      result: { kind: 'enum', enumName: 'EvidenceResult', literals: ['passed', 'failed', 'inconclusive'] },
-      producedBy: { kind: 'string', pattern: /^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$/ },
-      runRef: { kind: 'string', pattern: /^pyd:payanda:Run:[0-9A-Z]{26}$/ },
-      producedAt: { kind: 'string', pattern: /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/ },
-    },
-  },
-  // Production summary (decision 2026-12-13): Payanda's üretim app records how many serial units of a part
-  // were built, at which revision, and how many work orders are open, in an existing `@ProductionRef { … }`.
-  ProductionRef: {
-    definition: 'PayandaCore::ProductionRef',
-    fields: {
-      builtRevision: { kind: 'string', pattern: /^[A-Za-z0-9][A-Za-z0-9._-]{0,31}$/ },
-      unitsBuilt: { kind: 'natural' },
-      openWorkOrders: { kind: 'natural' },
-    },
-  },
-  // Computed values (decision 2026-12-13, C2): Payanda records which customer-CI run produced the value of an
-  // existing `...Computed` attribute, in its existing `@ValueSource { source = ValueSourceKind::computed; … }`.
-  // Only usages whose source is already `computed`; `source` itself is never written.
-  ValueSource: {
-    definition: 'PayandaCore::ValueSource',
-    fields: {
-      sourceRef: { kind: 'string', pattern: /^pyd:payanda:Run:[0-9A-Z]{26}$/ },
-      recordedAt: { kind: 'string', pattern: /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/ },
-    },
-    requires: { field: 'source', literal: 'computed' },
-  },
-};
+}
+
+const PAYANDA_REVISION = /^[A-Za-z0-9][A-Za-z0-9._-]{0,31}$/;
+const PAYANDA_RUN_REF = /^pyd:payanda:Run:[0-9A-Z]{26}$/;
+const PAYANDA_UTC_TIME = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/;
+const PAYANDA_ENVELOPE = ['envelopeLength', 'envelopeWidth', 'envelopeHeight'] as const;
+const PAYANDA_LENGTH_VALUE = /^(?:0|[1-9]\d{0,5})(?:\.\d{1,6})? \[(?:mm|cm|m)\]$/;
+
 /**
- * Attribute values Payanda may write in `@PayandaItem` part defs: the envelope (upper size limit) of a
- * part, changed in plm by an approved envelope ECO (decision 2026-12-10: same token, this narrow list).
- * Only the value of an existing `attribute <name> … = <number> [<unit>];` is replaced.
+ * The one contract for everything Payanda may write into a model (architecture assessment rec 4,
+ * 2026-12-15). Its kinds are the kinds of Payanda's single write queue (`model_writeback.CONTRACT` in
+ * payanda-platform), in the same words: one request edit belongs to exactly one kind, and nothing outside
+ * this table is ever written. Every rule is the same one that was allowlisted before (decisions
+ * 2026-12-10, -11, -13); the three views below are derived from it and are what the code checks.
+ *
+ * - `owner`: attribute edits and `addPart` only touch part defs whose text carries `@PayandaItem`.
+ * - `metadata`: the definitions (by the name a request uses) whose existing usages' fields may change.
+ * - `attributes`: existing attribute values of those part defs, by fixed names or by a name pattern.
+ * - `addPart`: one new part usage (and, optionally, a new part def written by Systemodel itself).
  */
+export const PAYANDA_WRITE_CONTRACT = {
+  owner: /@\s*(?:PayandaCore::)?PayandaItem\b/,
+  kinds: {
+    // plm → model: revision and lifecycle of an Item.
+    item: {
+      metadata: {
+        PayandaItem: {
+          definition: 'PayandaCore::PayandaItem',
+          fields: {
+            revision: { kind: 'string', pattern: PAYANDA_REVISION },
+            lifecycle: { kind: 'enum', enumName: 'LifecycleState', literals: ['draft', 'inReview', 'released', 'obsolete'] },
+          },
+        },
+      },
+    },
+    // An approved envelope ECO (decision 2026-12-10): the existing `attribute <name> … = <number> [<unit>];`.
+    envelope: {
+      attributes: { names: PAYANDA_ENVELOPE, value: PAYANDA_LENGTH_VALUE },
+    },
+    // An approved assembly ECO (decision 2026-12-11): one `part name[n] : Type;` inside a `@PayandaItem` part
+    // def; the type is an existing `@PayandaItem` part def or a new one Systemodel writes after the parent from
+    // checked fields only. Existing text is never changed.
+    assembly_add: {
+      addPart: {
+        name: /^[A-Za-z][A-Za-z0-9_]{0,59}$/,
+        partNumber: /^[A-Z0-9][A-Z0-9-]{2,39}$/,
+        material: /^[^"\\\r\n]{1,60}$/,
+        maxMultiplicity: 100,
+        envelope: PAYANDA_ENVELOPE,
+      },
+    },
+    // The üretim app (decision 2026-12-13): an existing `@ProductionRef { … }`.
+    production: {
+      metadata: {
+        ProductionRef: {
+          definition: 'PayandaCore::ProductionRef',
+          fields: {
+            builtRevision: { kind: 'string', pattern: PAYANDA_REVISION },
+            unitsBuilt: { kind: 'natural' },
+            openWorkOrders: { kind: 'natural' },
+          },
+        },
+      },
+    },
+    // The doğrulama app (decision 2026-12-13): the verdict of a customer-CI adapter run in an existing
+    // `@Evidence { … }`. `error` is not evidence, so it is not a literal here.
+    evidence: {
+      metadata: {
+        Evidence: {
+          definition: 'PayandaCore::Evidence',
+          fields: {
+            result: { kind: 'enum', enumName: 'EvidenceResult', literals: ['passed', 'failed', 'inconclusive'] },
+            producedBy: { kind: 'string', pattern: /^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$/ },
+            runRef: { kind: 'string', pattern: PAYANDA_RUN_REF },
+            producedAt: { kind: 'string', pattern: PAYANDA_UTC_TIME },
+          },
+        },
+      },
+    },
+    // Computed values (decision 2026-12-13, C2): the existing value of a `...Computed` attribute (a number,
+    // with a unit only when the model's value has the same unit; no conversion) and which run produced it, in
+    // its existing `@ValueSource { source = ValueSourceKind::computed; … }`. `source` itself is never written.
+    computed: {
+      metadata: {
+        ValueSource: {
+          definition: 'PayandaCore::ValueSource',
+          fields: {
+            sourceRef: { kind: 'string', pattern: PAYANDA_RUN_REF },
+            recordedAt: { kind: 'string', pattern: PAYANDA_UTC_TIME },
+          },
+          requires: { field: 'source', literal: 'computed' },
+        },
+      },
+      attributes: {
+        namePattern: /^[a-z][A-Za-z0-9_]{0,60}Computed$/,
+        value: /^-?(?:0|[1-9]\d{0,11})(?:\.\d{1,12})?(?: \[[A-Za-z]{1,8}\])?$/,
+      },
+    },
+  },
+} as const satisfies {
+  owner: RegExp;
+  kinds: Record<string, {
+    metadata?: Record<string, PayandaMetadataRule>;
+    attributes?: { names?: readonly string[]; namePattern?: RegExp; value: RegExp };
+    addPart?: { name: RegExp; partNumber: RegExp; material: RegExp; maxMultiplicity: number; envelope: readonly string[] };
+  }>;
+};
+export type PayandaWriteKind = keyof typeof PAYANDA_WRITE_CONTRACT.kinds;
+
+/** Derived from `PAYANDA_WRITE_CONTRACT`: the metadata definitions write-back may edit, by request name. */
+export const PAYANDA_METADATA_ALLOWLIST: Record<string, PayandaMetadataRule> = Object.freeze(Object.fromEntries(
+  Object.values(PAYANDA_WRITE_CONTRACT.kinds).flatMap(k => ('metadata' in k ? Object.entries(k.metadata) : [])),
+));
+/** Derived from `PAYANDA_WRITE_CONTRACT`: attribute values in `@PayandaItem` part defs (envelope, `...Computed`). */
 export const PAYANDA_ATTRIBUTE_ALLOWLIST: {
   names: readonly string[]; value: RegExp; owner: RegExp; computedName: RegExp; computedValue: RegExp;
-} = {
-  names: ['envelopeLength', 'envelopeWidth', 'envelopeHeight'],
-  value: /^(?:0|[1-9]\d{0,5})(?:\.\d{1,6})? \[(?:mm|cm|m)\]$/,
-  owner: /@\s*(?:PayandaCore::)?PayandaItem\b/,
-  // Computed values (decision 2026-12-13, C2, same token): the existing value of a `...Computed` attribute
-  // of a `@PayandaItem` part def, written from a customer-CI run. A number, with a unit only when the model's
-  // value has the same unit (no unit conversion).
-  computedName: /^[a-z][A-Za-z0-9_]{0,60}Computed$/,
-  computedValue: /^-?(?:0|[1-9]\d{0,11})(?:\.\d{1,12})?(?: \[[A-Za-z]{1,8}\])?$/,
-};
-/**
- * Assembly additions (decision 2026-12-11, same token): inside a `@PayandaItem` part def, add one part
- * usage (`part name[n] : Type;`) whose type is an existing `@PayandaItem` part def or a new one that
- * Systemodel itself writes after the parent, with only these fields. Existing text is never changed.
- */
-export const PAYANDA_ADD_PART = {
-  name: /^[A-Za-z][A-Za-z0-9_]{0,59}$/,
-  partNumber: /^[A-Z0-9][A-Z0-9-]{2,39}$/,
-  material: /^[^"\\\r\n]{1,60}$/,
-  maxMultiplicity: 100,
-  envelope: ['envelopeLength', 'envelopeWidth', 'envelopeHeight'] as readonly string[],
-} as const;
+} = Object.freeze({
+  names: PAYANDA_WRITE_CONTRACT.kinds.envelope.attributes.names,
+  value: PAYANDA_WRITE_CONTRACT.kinds.envelope.attributes.value,
+  owner: PAYANDA_WRITE_CONTRACT.owner,
+  computedName: PAYANDA_WRITE_CONTRACT.kinds.computed.attributes.namePattern,
+  computedValue: PAYANDA_WRITE_CONTRACT.kinds.computed.attributes.value,
+});
+/** Derived from `PAYANDA_WRITE_CONTRACT`: assembly additions. */
+export const PAYANDA_ADD_PART: {
+  name: RegExp; partNumber: RegExp; material: RegExp; maxMultiplicity: number; envelope: readonly string[];
+} = PAYANDA_WRITE_CONTRACT.kinds.assembly_add.addPart;
 export const PAYANDA_WRITEBACK_MAX_EDITS = 200;
 export const PAYANDA_WRITEBACK_MAX_MESSAGE = 300;
 /** Locating elements parses the whole project in the pilot; same bound as a commit parse. */
