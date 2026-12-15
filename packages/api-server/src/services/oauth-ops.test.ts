@@ -92,6 +92,15 @@ describe('authorize and consent', () => {
     expect(req).toMatchObject({ clientId: c.client_id, scopes: ['mcp'], resource: RESOURCE, codeChallenge: 'x' });
   });
 
+  it('drops sign-in scopes from an MCP grant (clients that request every advertised scope)', async () => {
+    const c = await register();
+    const res = fakeRes();
+    await oauth.oauthProvider.authorize(c, {
+      redirectUri: CLAUDE, codeChallenge: 'x', scopes: ['mcp', 'offline_access', 'openid', 'profile', 'email'],
+    }, res);
+    expect(db.oAuthAuthRequest.rows[0]).toMatchObject({ scopes: ['mcp', 'offline_access'], resource: RESOURCE });
+  });
+
   it('rejects unknown scopes and a foreign resource', async () => {
     const c = await register();
     await expect(oauth.oauthProvider.authorize(c, { redirectUri: CLAUDE, codeChallenge: 'x', scopes: ['admin'] }, fakeRes()))
