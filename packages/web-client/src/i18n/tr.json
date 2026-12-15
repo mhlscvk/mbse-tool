@@ -657,7 +657,13 @@
     "err_download_file": "Dosya indirilemedi",
     "err_upload_file": "{{name}} yüklenemedi",
     "err_move_file": "Dosya taşınamadı",
-    "err_copy_file": "Dosya kopyalanamadı"
+    "err_copy_file": "Dosya kopyalanamadı",
+    "payanda_badge_title": "Payanda'ya bağlı: Payanda bu projeyi, burada okuyabilen kişilere gösterir",
+    "menu_payanda_link": "Payanda'ya bağla",
+    "menu_payanda_unlink": "Payanda bağlantısını kaldır",
+    "confirm_payanda_link": "\"{{name}}\" Payanda'ya bağlansın mı? Payanda (plm, cad…) bu projeyi, Systemodel'de okuyabilen kişilere gösterir.",
+    "confirm_payanda_unlink": "\"{{name}}\" projesinin Payanda bağlantısı kaldırılsın mı? Payanda bu projeyi artık kimseye göstermez.",
+    "err_payanda_link": "Payanda bağlantısı değiştirilemedi"
   },
   "training_hint": {
     "use_full_syntax": "Tam söz dizimini kullanın: `{{keyword}} {{name}} { }`",

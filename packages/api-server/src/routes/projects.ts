@@ -6,6 +6,7 @@ import { isAdmin } from '../lib/auth-helpers.js';
 import { asyncHandler, NotFound, Forbidden, BadRequest } from '../lib/errors.js';
 import { MAX_PROJECT_DEPTH } from '../config/constants.js';
 import { generateProjectDisplayId, generateFileDisplayId, projectOwnerRef } from '../lib/id-generator.js';
+import { setPayandaLink } from '../services/payanda-projects.js';
 
 const router: IRouter = Router();
 
@@ -189,6 +190,13 @@ router.patch('/:id', asyncHandler(async (req: AuthRequest, res) => {
     where: { id: req.params.id },
     data: { name: body.name, description: body.description },
   });
+  res.json({ data: updated });
+}));
+
+// Link to / unlink from Payanda (owner, startup admin or site admin)
+router.patch('/:id/payanda', asyncHandler(async (req: AuthRequest, res) => {
+  const body = z.object({ linked: z.boolean() }).parse(req.body);
+  const updated = await setPayandaLink(req.params.id, req.userId!, req.userRole, body.linked);
   res.json({ data: updated });
 }));
 

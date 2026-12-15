@@ -657,7 +657,13 @@
     "err_download_file": "Failed to download file",
     "err_upload_file": "Failed to upload {{name}}",
     "err_move_file": "Failed to move file",
-    "err_copy_file": "Failed to copy file"
+    "err_copy_file": "Failed to copy file",
+    "payanda_badge_title": "Linked to Payanda: Payanda shows this project to the people who can read it here",
+    "menu_payanda_link": "Link to Payanda",
+    "menu_payanda_unlink": "Unlink from Payanda",
+    "confirm_payanda_link": "Link \"{{name}}\" to Payanda? Payanda (plm, cad…) shows this project to the people who can read it in Systemodel.",
+    "confirm_payanda_unlink": "Unlink \"{{name}}\" from Payanda? Payanda will no longer show this project to anyone.",
+    "err_payanda_link": "Could not change the Payanda link"
   },
   "training_hint": {
     "use_full_syntax": "Use the full syntax: `{{keyword}} {{name}} { }`",
