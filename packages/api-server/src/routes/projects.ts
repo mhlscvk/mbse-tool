@@ -7,6 +7,7 @@ import { asyncHandler, NotFound, Forbidden, BadRequest } from '../lib/errors.js'
 import { MAX_PROJECT_DEPTH } from '../config/constants.js';
 import { generateProjectDisplayId, generateFileDisplayId, projectOwnerRef } from '../lib/id-generator.js';
 import { setPayandaLink } from '../services/payanda-projects.js';
+import { projectUuid } from '../lib/sysml-uuid.js';
 import * as shareOps from '../services/project-share-ops.js';
 
 const router: IRouter = Router();
@@ -114,7 +115,9 @@ router.get('/', asyncHandler(async (req: AuthRequest, res) => {
     : [];
   const countById = new Map(shareCounts.map(c => [c.projectId, c._count._all]));
 
-  const rows = projects.map((p) => {
+  const rows = projects.map((raw) => {
+    // a linked project carries its Payanda id (the SysML v2 API project @id) for the "Open in plm" link
+    const p = raw.payandaLinked ? { ...raw, payandaId: raw.sysmlUuid ?? projectUuid(raw.id) } : raw;
     const info = p.ownerId === req.userId ? undefined : shared.get(p.id);
     if (info) {
       return { ...p, shareRole: info.role, shareId: info.shareId ?? null, sharedBy: info.sharedBy };

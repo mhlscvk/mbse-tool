@@ -7,6 +7,7 @@ import { useTheme } from '../store/theme.js';
 import { useI18nStore } from '../store/i18n.js';
 import Header from '../components/Layout/Header.js';
 import ShareDialog from '../components/Projects/ShareDialog.js';
+import { plmProjectUrl } from '../config/payanda.js';
 import type { Project, SysMLFile, Startup, ProjectType, ProjectShareInvitation, ProjectShareAwaiting } from '@systemodel/shared-types';
 
 // ─── Context Menu ────────────────────────────────────────────────────────────
@@ -102,6 +103,9 @@ export default function ProjectsPage() {
 
   /** Files of this project can be changed by the user (view-only shares and, for non-admins, system projects cannot). */
   const canWrite = (p: Project | null) => !!p && (!p.isSystem || isAdmin) && p.shareRole !== 'VIEWER';
+  /** Only the owner shares a personal project (the server enforces the same rule). */
+  const canShare = (p: Project | null) => !!p && p.projectType === 'USER' && !p.isSystem && !p.shareRole && p.ownerId === user?.id;
+  const openInPlm = (p: Project) => { if (p.payandaId) window.open(plmProjectUrl(p.payandaId), '_blank', 'noopener,noreferrer'); };
 
   const acceptInvitation = async (inv: ProjectShareInvitation) => {
     setError('');
@@ -362,6 +366,9 @@ export default function ProjectsPage() {
       const items: ContextMenuItem[] = [
         { label: tr('projects.menu_download'), onClick: () => downloadProject(project) },
       ];
+      if (project.payandaLinked && project.payandaId) {
+        items.push({ label: tr('projects.menu_open_in_plm'), onClick: () => openInPlm(project) });
+      }
       if (project.shareId) {
         items.push({ label: tr('share.menu_leave'), onClick: () => leaveShare(project), danger: true });
       }
@@ -376,6 +383,9 @@ export default function ProjectsPage() {
     }
     if (project.depth < 2) {
       items.push({ label: tr('projects.menu_new_subproject'), onClick: () => createSubproject(project) });
+    }
+    if (project.payandaLinked && project.payandaId) {
+      items.push({ label: tr('projects.menu_open_in_plm'), onClick: () => openInPlm(project) });
     }
     items.push(
       {
@@ -587,6 +597,17 @@ export default function ProjectsPage() {
     );
   }, [collapsed, selectedProject, onProjectContextMenu, t]);
 
+  // The selected project as the latest list has it (share count and Payanda id change after a share or a link).
+  const findProject = (nodes: Project[], id: string): Project | null => {
+    for (const p of nodes) {
+      if (p.id === id) return p;
+      const hit = p.children?.length ? findProject(p.children, id) : null;
+      if (hit) return hit;
+    }
+    return null;
+  };
+  const currentProject = selectedProject ? findProject(projects, selectedProject.id) ?? selectedProject : null;
+
   // ─── Render ──────────────────────────────────────────────────────────────
 
   return (
@@ -797,6 +818,32 @@ export default function ProjectsPage() {
                   )}
                 </span>
                 </div>
+                {(canShare(currentProject) || (currentProject?.payandaLinked && currentProject.payandaId)) && (
+                  <div style={{ display: 'flex', gap: 6, marginLeft: 'auto' }}>
+                    {canShare(currentProject) && (
+                      <button
+                        onClick={() => setShareTarget(currentProject)}
+                        title={tr('share.button_share_title')}
+                        style={{ background: t.btnBg, color: t.text, border: `1px solid ${t.btnBorder}`, borderRadius: 4, padding: '5px 12px', cursor: 'pointer', fontSize: 12 }}
+                        onMouseEnter={(e) => { e.currentTarget.style.background = t.btnBgHover; }}
+                        onMouseLeave={(e) => { e.currentTarget.style.background = t.btnBg; }}
+                      >
+                        {tr('share.button_share')}{(currentProject?.shareCount ?? 0) > 0 ? ` (${currentProject!.shareCount})` : ''}
+                      </button>
+                    )}
+                    {currentProject?.payandaLinked && currentProject.payandaId && (
+                      <a
+                        href={plmProjectUrl(currentProject.payandaId)}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        title={tr('projects.open_in_plm_title')}
+                        style={{ background: t.btnBg, color: t.text, border: `1px solid ${t.btnBorder}`, borderRadius: 4, padding: '5px 12px', fontSize: 12, textDecoration: 'none' }}
+                      >
+                        {tr('projects.open_in_plm')} &#8599;
+                      </a>
+                    )}
+                  </div>
+                )}
                 {canWrite(selectedProject) && (
                   <div style={{ display: 'flex', gap: 6 }}>
                     <input

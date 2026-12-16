@@ -604,6 +604,9 @@
     "alt_full_screenshot": "tam ekran görüntüsü"
   },
   "projects": {
+    "menu_open_in_plm": "plm'de aç",
+    "open_in_plm": "plm'de aç",
+    "open_in_plm_title": "Bu projenin parçalarını, ürün ağacını ve proje ekibini Payanda plm'de yeni sekmede açar",
     "header": "Projeler",
     "new_placeholder": "Yeni proje adı",
     "personal_option": "Kişisel",
@@ -744,6 +747,8 @@
     "Unknown": "Bir sorun oluştu."
   },
   "share": {
+    "button_share": "Paylaş",
+    "button_share_title": "Projeyi bir e-posta adresiyle paylaş: görüntüleyebilir ya da düzenleyebilir. Payanda'daki yetkiler de bu paylaşıma göredir.",
     "status_awaiting_owner": "Kabul etti, onayın bekleniyor",
     "confirm": "Onayla",
     "reject": "Reddet",
