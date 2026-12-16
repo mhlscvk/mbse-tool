@@ -201,6 +201,10 @@ const PAYANDA_LENGTH_VALUE = /^(?:0|[1-9]\d{0,5})(?:\.\d{1,6})? \[(?:mm|cm|m)\]$
  * - `attributes`: existing attribute values of those part defs, by fixed names or by a name pattern.
  * - `addPart`: one new part usage (and, optionally, a new part def written by Systemodel itself).
  */
+export interface PayandaVerificationRule {
+  shortName: RegExp; name: RegExp; reference: RegExp; criterionValue: RegExp;
+  operators: readonly string[]; maxVerifies: number; maxCriteria: number; maxDoc: number;
+}
 export const PAYANDA_WRITE_CONTRACT = {
   owner: /@\s*(?:PayandaCore::)?PayandaItem\b/,
   kinds: {
@@ -279,6 +283,23 @@ export const PAYANDA_WRITE_CONTRACT = {
         value: /^-?(?:0|[1-9]\d{0,11})(?:\.\d{1,12})?(?: \[[A-Za-z]{1,8}\])?$/,
       },
     },
+    // Test cases from system2product's Koştur page (decision 2026-12-16): a `verification def <'SHORT'> Name`
+    // whose body is only `doc`, `subject` and an `objective` of `verify` lines and simple `require constraint`
+    // criteria (`target.<attribute> <op> <number> [unit]`). An existing one is rewritten in that shape (its
+    // short name and subject stay); a new one is written with its usage after the file's last verification
+    // usage (else after its subject, a `@PayandaItem` part def). Anything else in the def refuses the edit.
+    verification: {
+      verification: {
+        shortName: /^[A-Z0-9][A-Z0-9-]{2,39}$/,
+        name: /^[A-Z][A-Za-z0-9_]{0,59}$/,
+        reference: /^[A-Za-z_][A-Za-z0-9_]{0,60}$/,
+        criterionValue: /^-?(?:0|[1-9]\d{0,11})(?:\.\d{1,12})?(?: \[[A-Za-z]{1,8}\])?$/,
+        operators: ['<=', '>=', '<', '>', '=='],
+        maxVerifies: 20,
+        maxCriteria: 10,
+        maxDoc: 2000,
+      },
+    },
   },
 } as const satisfies {
   owner: RegExp;
@@ -286,6 +307,7 @@ export const PAYANDA_WRITE_CONTRACT = {
     metadata?: Record<string, PayandaMetadataRule>;
     attributes?: { names?: readonly string[]; namePattern?: RegExp; value: RegExp };
     addPart?: { name: RegExp; partNumber: RegExp; material: RegExp; maxMultiplicity: number; envelope: readonly string[] };
+    verification?: PayandaVerificationRule;
   }>;
 };
 export type PayandaWriteKind = keyof typeof PAYANDA_WRITE_CONTRACT.kinds;
@@ -308,6 +330,8 @@ export const PAYANDA_ATTRIBUTE_ALLOWLIST: {
 export const PAYANDA_ADD_PART: {
   name: RegExp; partNumber: RegExp; material: RegExp; maxMultiplicity: number; envelope: readonly string[];
 } = PAYANDA_WRITE_CONTRACT.kinds.assembly_add.addPart;
+/** Derived from `PAYANDA_WRITE_CONTRACT`: test cases (verification defs). */
+export const PAYANDA_VERIFICATION: PayandaVerificationRule = PAYANDA_WRITE_CONTRACT.kinds.verification.verification;
 export const PAYANDA_WRITEBACK_MAX_EDITS = 200;
 export const PAYANDA_WRITEBACK_MAX_MESSAGE = 300;
 /** Locating elements parses the whole project in the pilot; same bound as a commit parse. */

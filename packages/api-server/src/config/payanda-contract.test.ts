@@ -5,7 +5,7 @@
  */
 import { describe, it, expect } from 'vitest';
 import {
-  PAYANDA_ADD_PART, PAYANDA_ATTRIBUTE_ALLOWLIST, PAYANDA_METADATA_ALLOWLIST, PAYANDA_WRITE_CONTRACT,
+  PAYANDA_ADD_PART, PAYANDA_ATTRIBUTE_ALLOWLIST, PAYANDA_METADATA_ALLOWLIST, PAYANDA_VERIFICATION, PAYANDA_WRITE_CONTRACT,
 } from './constants.js';
 
 const src = (r: RegExp) => r.source;
@@ -13,7 +13,7 @@ const src = (r: RegExp) => r.source;
 describe('PAYANDA_WRITE_CONTRACT', () => {
   it('has the kinds of Payanda\'s write queue, in the same words', () => {
     expect(Object.keys(PAYANDA_WRITE_CONTRACT.kinds)).toEqual(
-      ['item', 'envelope', 'assembly_add', 'production', 'evidence', 'computed']);
+      ['item', 'envelope', 'assembly_add', 'production', 'evidence', 'computed', 'verification']);
   });
 
   it('names every metadata definition in exactly one kind', () => {
@@ -84,6 +84,18 @@ describe('PAYANDA_WRITE_CONTRACT', () => {
       name: '^[A-Za-z][A-Za-z0-9_]{0,59}$', partNumber: '^[A-Z0-9][A-Z0-9-]{2,39}$',
       material: '^[^"\\\\\\r\\n]{1,60}$', maxMultiplicity: 100,
       envelope: ['envelopeLength', 'envelopeWidth', 'envelopeHeight'],
+    });
+  });
+
+  it('derives the test case rules (verification, decision 2026-12-16)', () => {
+    const v = PAYANDA_VERIFICATION;
+    expect({
+      shortName: src(v.shortName), name: src(v.name), reference: src(v.reference), criterionValue: src(v.criterionValue),
+      operators: [...v.operators], maxVerifies: v.maxVerifies, maxCriteria: v.maxCriteria, maxDoc: v.maxDoc,
+    }).toEqual({
+      shortName: '^[A-Z0-9][A-Z0-9-]{2,39}$', name: '^[A-Z][A-Za-z0-9_]{0,59}$', reference: '^[A-Za-z_][A-Za-z0-9_]{0,60}$',
+      criterionValue: '^-?(?:0|[1-9]\\d{0,11})(?:\\.\\d{1,12})?(?: \\[[A-Za-z]{1,8}\\])?$',
+      operators: ['<=', '>=', '<', '>', '=='], maxVerifies: 20, maxCriteria: 10, maxDoc: 2000,
     });
   });
 

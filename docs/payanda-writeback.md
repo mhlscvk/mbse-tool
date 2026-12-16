@@ -47,7 +47,19 @@ inside a `@PayandaItem` part def, whose type is an existing `@PayandaItem` part 
                               "material": "Aluminum"}}}}
 ```
 
-Metadata, attribute and addPart edits can be mixed in one request (one commit). An edit is one kind only.
+An edit may also write a test case (decision 2026-12-16, kind `verification`; same token and scope), from
+system2product's Koştur page through Payanda. The element is the verification def to rewrite, or, for a new
+test case, its subject (a `@PayandaItem` part def):
+
+```
+{"element": "<VerificationCaseDefinition @id | subject PartDefinition @id>",
+ "verification": {"shortName": "PAN-VC-011", "name": "HizliDonusDogrulama",
+                  "doc": "Senaryo: 2 kg yük, 90° dönüş.",
+                  "verifies": ["slewTime"],
+                  "criteria": [{"feature": "slewTime90", "op": "<=", "value": "0.9 [s]"}]}}
+```
+
+Metadata, attribute, addPart and verification edits can be mixed in one request (one commit). An edit is one kind only.
 
 `projectId` is the SysML v2 API project id (UUID) or the internal id.
 
@@ -64,7 +76,7 @@ Metadata, attribute and addPart edits can be mixed in one request (one commit). 
 
 ## Rules
 
-- **One contract** (`PAYANDA_WRITE_CONTRACT` in `config/constants.ts`, 2026-12-15): every rule below sits in one table under the kind of Payanda's write queue it serves: `item` (`PayandaItem`), `envelope` (envelope attributes), `assembly_add` (`addPart`), `production` (`ProductionRef`), `evidence` (`Evidence`), `computed` (`ValueSource` and `…Computed` attributes). The allowlists named below are views derived from it; `config/payanda-contract.test.ts` pins them to these exact rules. The request shape is unchanged.
+- **One contract** (`PAYANDA_WRITE_CONTRACT` in `config/constants.ts`, 2026-12-15): every rule below sits in one table under the kind of Payanda's write queue it serves: `item` (`PayandaItem`), `envelope` (envelope attributes), `assembly_add` (`addPart`), `production` (`ProductionRef`), `evidence` (`Evidence`), `computed` (`ValueSource` and `…Computed` attributes), `verification` (test cases). The allowlists named below are views derived from it; `config/payanda-contract.test.ts` pins them to these exact rules. The request shape is unchanged.
 - **Allowlist** (`PAYANDA_METADATA_ALLOWLIST`, derived from the contract): `PayandaItem` (`PayandaCore::PayandaItem`) with `revision` (string, `^[A-Za-z0-9][A-Za-z0-9._-]{0,31}$`) and `lifecycle` (`draft | inReview | released | obsolete`, written as `LifecycleState::<literal>`). `Evidence` (`PayandaCore::Evidence`, decision 2026-12-13) is allowlisted for the doğrulama app: `result` (`EvidenceResult::passed | failed | inconclusive`; `error` is not evidence and is refused), `producedBy` (`^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$`), `runRef` (`^pyd:payanda:Run:[0-9A-Z]{26}$`) and `producedAt` (`YYYY-MM-DDTHH:MM:SSZ`). As with `PayandaItem`, only the values of an existing `@Evidence { … }` usage are replaced; nothing is added. `ProductionRef` (`PayandaCore::ProductionRef`, decision 2026-12-13) is allowlisted for the üretim app: `builtRevision` (as `revision`), `unitsBuilt` and `openWorkOrders` (whole numbers, sent as strings); again only values of an existing `@ProductionRef { … }` are replaced. `ValueSource` (`PayandaCore::ValueSource`, decision 2026-12-13, C2) is allowlisted for computed values: `sourceRef` (`^pyd:payanda:Run:[0-9A-Z]{26}$`) and `recordedAt` (`YYYY-MM-DDTHH:MM:SSZ`), only in a usage whose `source` is already `ValueSourceKind::computed` (else 422); `source` itself is never written. `DesignArtifact` can be added the same way.
 - **Attribute allowlist** (`PAYANDA_ATTRIBUTE_ALLOWLIST`): `envelopeLength`, `envelopeWidth`, `envelopeHeight`; value `<number> [mm|cm|m]` (`^(?:0|[1-9]\d{0,5})(?:\.\d{1,6})? \[(?:mm|cm|m)\]$`). The element must be a `PartDefinition` whose text carries `@PayandaItem`, and the attribute must already have a number-with-unit value (`= 60 [mm]`): only that value range is replaced, nothing is added. Computed values (decision 2026-12-13, C2): any attribute named `…Computed` (`^[a-z][A-Za-z0-9_]{0,60}Computed$`) in the same part defs, value a plain number with an optional unit (`1.4105 [kg]`, `0.5923`; no exponent). The new value must have the same unit as the model's value, or none when the model has none (no unit conversion, 422 otherwise). Payanda sends it with the attribute's `@ValueSource` edit (`sourceRef`, `recordedAt`) in one request.
 - **Assembly additions** (`addPart`, `PAYANDA_ADD_PART`): Systemodel writes the text itself from checked fields; nothing that exists is changed.
@@ -73,6 +85,11 @@ Metadata, attribute and addPart edits can be mixed in one request (one commit). 
   - `type.new`: names and part number checked (`^[A-Za-z][A-Za-z0-9_]{0,59}$`, `^[A-Z0-9][A-Z0-9-]{2,39}$`), revision and lifecycle as in the metadata allowlist (defaults `A`, `draft`), envelope values as in the attribute allowlist, material without quotes or line breaks. The part def is written after the parent part def: `@PayandaItem { partNumber; revision; lifecycle = LifecycleState::…; }`, `attribute envelope… : LengthValue = …;`, `attribute material : String = "…";` (the file needs `ScalarValues` and ISQ in scope, as the envelope does).
   - Idempotent: a usage of that name already in the parent with that type adds nothing (another type: 422); a part def of that name with the same part number is reused (another part number: 422).
   - The pilot then validates the result like any edit: an unresolved type or a duplicate name is a new error, so 422.
+- **Test cases** (`verification`, `PAYANDA_VERIFICATION`, decision 2026-12-16): Systemodel writes the def in one shape, `verification def <'SHORT'> Name { doc /* … */ subject target : Part; objective { verify req; … require constraint { target.attr <op> value } … } }`.
+  - Fields: short name `^[A-Z0-9][A-Z0-9-]{2,39}$`, name `^[A-Z][A-Za-z0-9_]{0,59}$`, `verifies` 1–20 requirement usage names, `criteria` 0–10 of `{feature, op, value}` (op `<= >= < > ==`, value a number with an optional unit as for computed values), `doc` up to 2000 characters without `*/` (optional).
+  - Update (element is a `VerificationCaseDefinition`): its short name must be the request's. Its body may hold only `doc`, `subject` and an `objective` of `verify` lines and simple criteria (one comparison of a subject attribute with a number); anything else (actions, other members, comments, compound constraints) is 422, so nothing Payanda cannot read back is dropped. The def is rewritten in place; the subject line stays. A new name also renames its usages (`verification x : Old;`) in every file; a name already used in the project is 422.
+  - Create (element is a `@PayandaItem` part def, the subject): the short name and name must be unused (422). The def and `verification <name in lowerCamel> : Name;` are written after the file's last verification usage, else after the part def. Retrying a create whose def is already there with this name adds nothing.
+  - Unresolved requirements or attributes are pilot errors, so the edit is refused as any edit that adds an error.
 - **Locating:** the SysML pilot parses the project's current files with the same namespace and file names as a commit parse, so the `@id`s are the commit's. `/parse` with `locate: [ids]` returns each element's file and character range and its features' value ranges (`ModelExporter.writeLocation`). Only those value ranges are replaced; comments, whitespace and line ends stay byte for byte.
 - **Conflict:** with `baseCommit`, the element is located in that commit's snapshot too; its text must be identical now. Other changes in the file are not a conflict. `baseCommit: null` uses the current files.
 - **Atomic:** all edits are validated together; a new error from the Systemodel parser or the pilot in any file refuses the whole request (existing errors and warnings do not). The files are written in one transaction that fails if any changed meanwhile, then frozen into one commit: `source = payanda-writeback`, author = the token's owner, description = `message`. The commit is parsed like any other (`x-systemodel-parse`).
