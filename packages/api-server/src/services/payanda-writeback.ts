@@ -16,7 +16,9 @@
  * - Assembly additions (`addPart`): one part usage appended inside a `@PayandaItem` part def; its type is an
  *   existing `@PayandaItem` part def (by @id) or a new part def that Systemodel writes right after the parent
  *   from checked fields only (`@PayandaItem`, envelope, material). Nothing that already exists is changed.
- * - Access: the caller's own personal (USER) projects only, as for MCP writes.
+ * - Test cases (`verification`, decision 2026-12-16): a verification def rewritten or written in the shape
+ *   Payanda reads (doc, subject, objective with `verify` lines and simple criteria); see payanda-verification.ts.
+ * - Access: projects linked to Payanda, or the caller's own personal (USER) projects.
  */
 import { prisma } from '../db.js';
 import { mcpEvents } from '../mcp/events.js';
@@ -30,6 +32,9 @@ import { assertOwnedPersonalProject, assertContentSize } from './file-ops.js';
 import { createCommit, pilotUrl, sha256 } from './sysml-commits.js';
 import { requestDiagnostics } from './diagnostics-ops.js';
 import { pilotIssues } from './pilot-diagnostics.js';
+import {
+  checkVerification, verificationReplacements, VerificationRefused, type VerificationEdit,
+} from './payanda-verification.js';
 
 export const WRITEBACK_SOURCE = 'payanda-writeback';
 
@@ -47,7 +52,7 @@ export class WritebackError extends Error {
 /** A metadata edit (`metadata` + `values`), an attribute edit (`attributes`) or an assembly addition (`addPart`). */
 export interface MetadataEdit {
   element: string; metadata?: string; values?: Record<string, unknown>; attributes?: Record<string, unknown>;
-  addPart?: Record<string, unknown>;
+  addPart?: Record<string, unknown>; verification?: Record<string, unknown>;
 }
 export interface WritebackRequest { baseCommit: string | null; message: string; edits: MetadataEdit[] }
 export interface WritebackResult { commitId: string | null; changed: string[] }
@@ -59,8 +64,8 @@ export interface NewPartDef {
 }
 export interface AddPart { usage: string; multiplicity: number; typeElement: string | null; newType: NewPartDef | null }
 export interface CheckedEdit {
-  element: string; kind: 'metadata' | 'attribute' | 'addPart'; metadata: string; values: Map<string, string>;
-  addPart?: AddPart;
+  element: string; kind: 'metadata' | 'attribute' | 'addPart' | 'verification'; metadata: string; values: Map<string, string>;
+  addPart?: AddPart; verification?: VerificationEdit;
 }
 
 function checkAddPart(raw: unknown, element: string, fail: (msg: string, element?: string) => never): AddPart {
@@ -131,8 +136,15 @@ export function checkRequest(body: unknown): { baseCommit: string | null; messag
     if (seen.has(element)) fail('the same element is edited twice', element);
     seen.add(element);
 
+    if (e.verification !== undefined) {
+      if (e.metadata !== undefined || e.values !== undefined || e.attributes !== undefined || e.addPart !== undefined) {
+        fail('a verification edit carries nothing else', element);
+      }
+      return { element, kind: 'verification', metadata: '', values: new Map(), verification: checkVerification(e.verification, element, fail) };
+    }
+
     if (e.addPart !== undefined) {
-      if (e.metadata !== undefined || e.values !== undefined || e.attributes !== undefined) {
+      if (e.metadata !== undefined || e.values !== undefined || e.attributes !== undefined || e.verification !== undefined) {
         fail('an addPart edit carries nothing else', element);
       }
       return { element, kind: 'addPart', metadata: '', values: new Map(), addPart: checkAddPart(e.addPart, element, fail) };
@@ -243,6 +255,15 @@ export interface EditContext { locations: Map<string, ElementLocation>; files: W
 export function replacementsFor(edit: CheckedEdit, loc: ElementLocation, content: string, ctx?: EditContext): Replacement[] {
   if (edit.kind === 'attribute') return attributeReplacements(edit, loc, content);
   if (edit.kind === 'addPart') return addPartReplacements(edit, loc, content, ctx ?? { locations: new Map(), files: [] });
+  if (edit.kind === 'verification') {
+    try {
+      return verificationReplacements(edit.verification!, loc, ctx?.files ?? [{ name: loc.file, content }])
+        .map(r => ({ ...r, element: edit.element }));
+    } catch (err) {
+      if (err instanceof VerificationRefused) throw new WritebackError(err.status, err.message, edit.element);
+      throw err;
+    }
+  }
   const allowed = PAYANDA_METADATA_ALLOWLIST[edit.metadata];
   if (loc.type !== 'MetadataUsage' || loc.metadataDefinition !== allowed.definition) {
     throw new WritebackError(422, `element is not a @${edit.metadata} usage`, edit.element);
