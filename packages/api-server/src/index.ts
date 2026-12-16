@@ -134,7 +134,7 @@ const diagramLimiter = rateLimit({ ...RATE_LIMIT.diagram, ...limiterOpts });
 
 const DIAGRAM_RENDER_PATH = '/api/diagram/render';
 
-// Default JSON body parser (skip /mcp — the MCP SDK reads the raw body itself)
+// Default JSON body parser (skip /mcp — routes/mcp.ts parses its own body, with a larger limit)
 app.use((req, res, next) => {
   if (req.path.startsWith('/mcp')) return next();
   // The diagram fallback carries a whole file (up to 10 MB); it has its own parser below.
@@ -212,7 +212,7 @@ app.use('/mcp', cors({
     callback(new Error('CORS not allowed'));
   },
   credentials: true,
-  allowedHeaders: ['Content-Type', 'Authorization', 'Mcp-Session-Id'],
+  allowedHeaders: ['Content-Type', 'Authorization', 'Mcp-Session-Id', 'Mcp-Protocol-Version', 'Last-Event-ID'],
   exposedHeaders: ['Mcp-Session-Id', 'WWW-Authenticate'],
 }), mcpLimiter, mcpRoutes);
 

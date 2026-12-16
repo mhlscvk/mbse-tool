@@ -292,7 +292,7 @@ OMG Systems Modeling API and Services 1.0 at `/api/sysml/v2` (`routes/sysml-api.
 - File naming: `.sysml` extension enforced server-side via `normalizeSysMLFileName()`, all extensions stripped and `.sysml` appended
 - File size: 10MB max, file names sanitized, search bounded (100 files, 50 results, 200-char lines)
 - Admin visibility: admins no longer see other users' personal projects in normal listing (fixed data leak); cross-user visibility only via Settings → Admin
-- MCP sessions: max 5/user, 500 total, 24h TTL
+- MCP sessions (`routes/mcp.ts`, constants `MCP_*SESSION*`): max 20/user, 500 total. At the per-user cap the least recently used **idle** session is evicted, never one answering a call (Gemini web opens new sessions while it keeps using an older one; the old oldest-first eviction cut its `update_file` mid-call, 2026-12-16). Idle sessions close after 2 h, any idle session after 24 h. A request on an unknown session id (api restart, deploy, idle close) is served by a one-shot stateless transport instead of 404, so clients need no re-initialize; GET on an unknown id answers 405 (no notification stream), DELETE 404. The router parses JSON itself (`MCP_MAX_BODY` 25 MB) to tell initialize from other calls.
 - Error middleware: never leaks internal details (Prisma, stack traces)
 - Element locks: TOCTOU prevention via unique constraint catch (P2002), file-to-project validation
 - Element name sanitization: control characters stripped, length enforced (max 500)

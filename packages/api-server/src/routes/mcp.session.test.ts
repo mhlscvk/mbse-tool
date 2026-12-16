@@ -1,9 +1,10 @@
 /**
  * MCP Streamable HTTP session handling (routes/mcp.ts) over real HTTP with the
  * real SDK transport and MCP server. An api restart/deploy loses the in-memory
- * sessions; a request carrying such an unknown Mcp-Session-Id must get 404
- * (MCP spec), so the client (claude.ai) re-initializes on its own instead of
- * staying disconnected with 400 "Server not initialized".
+ * sessions; a request carrying such an unknown Mcp-Session-Id is served by a
+ * one-shot stateless transport, so the call works without a re-initialize
+ * (Gemini web showed a 404 as a dropped connection). The per-user cap evicts the
+ * least recently used idle session, never the one the client keeps using.
  */
 import { describe, it, expect, vi, beforeAll, afterAll, beforeEach } from 'vitest';
 
@@ -16,7 +17,8 @@ vi.mock('../lib/request-auth.js', () => ({
 import express from 'express';
 import type { AddressInfo } from 'net';
 import type { Server } from 'http';
-import mcpRoutes, { _resetSessionsForTests } from './mcp.js';
+import mcpRoutes, { _resetSessionsForTests, _sweepSessions, _sessionCountForTests } from './mcp.js';
+import { MCP_MAX_SESSIONS_PER_USER, MCP_SESSION_IDLE_TTL_MS } from '../config/constants.js';
 
 let server: Server;
 let base: string;
@@ -70,31 +72,91 @@ describe('MCP sessions', () => {
     expect(await res.text()).toContain('get_diagnostics');
   });
 
-  it('answers 404 (not 400) for a session lost in a restart, and a new initialize recovers', async () => {
+  it('serves a call on a session lost in a restart without a re-initialize', async () => {
     const old = await initialize();
     _resetSessionsForTests(); // what pm2 reload does to in-memory sessions
 
     const lost = await post(LIST, old);
-    expect(lost.status).toBe(404);
-    expect(await lost.json()).toEqual(NOT_FOUND);
-
-    // The client's reaction to 404: initialize again, then retry the call.
-    const fresh = await initialize();
-    expect(fresh).not.toBe(old);
-    const retry = await post(LIST, fresh);
-    expect(retry.status).toBe(200);
-    expect(await retry.text()).toContain('get_diagnostics');
+    expect(lost.status).toBe(200);
+    expect(await lost.text()).toContain('get_diagnostics');
+    // Stateless: no new session is created or announced.
+    expect(lost.headers.get('mcp-session-id')).toBeNull();
+    expect(_sessionCountForTests('u1')).toBe(0);
   });
 
-  it('answers 404 for an unknown session on GET and DELETE too', async () => {
-    for (const method of ['GET', 'DELETE']) {
-      const res = await fetch(base, {
-        method,
-        headers: { authorization: 'Bearer test', accept: 'text/event-stream', 'mcp-session-id': 'gone' },
-      });
-      expect(res.status).toBe(404);
-      expect(await res.json()).toEqual(NOT_FOUND);
+  it('starts a new session for an initialize that carries a stale session id', async () => {
+    const old = await initialize();
+    _resetSessionsForTests();
+    const res = await post(INIT, old);
+    expect(res.status).toBe(200);
+    await res.text();
+    const fresh = res.headers.get('mcp-session-id');
+    expect(fresh).toBeTruthy();
+    expect(fresh).not.toBe(old);
+    expect(_sessionCountForTests('u1')).toBe(1);
+  });
+
+  it('answers 405 on GET (no notification stream) and 404 on DELETE for an unknown session', async () => {
+    const get = await fetch(base, {
+      method: 'GET',
+      headers: { authorization: 'Bearer test', accept: 'text/event-stream', 'mcp-session-id': 'gone' },
+    });
+    expect(get.status).toBe(405);
+    await get.text();
+    const del = await fetch(base, {
+      method: 'DELETE',
+      headers: { authorization: 'Bearer test', 'mcp-session-id': 'gone' },
+    });
+    expect(del.status).toBe(404);
+    expect(await del.json()).toEqual(NOT_FOUND);
+  });
+
+  it('evicts the least recently used session at the per-user cap, not the one in use', async () => {
+    const first = await initialize();
+    const others: string[] = [];
+    for (let i = 1; i < MCP_MAX_SESSIONS_PER_USER; i++) {
+      others.push(await initialize());
+      // The client keeps using its first session while it opens new ones.
+      const use = await post(LIST, first);
+      expect(use.status).toBe(200);
+      await use.text();
     }
+    expect(_sessionCountForTests('u1')).toBe(MCP_MAX_SESSIONS_PER_USER);
+
+    await initialize(); // over the cap
+    expect(_sessionCountForTests('u1')).toBe(MCP_MAX_SESSIONS_PER_USER);
+
+    // The first session is still a live session (it would not need the stateless path).
+    _sweepSessions(Date.now()); // nothing idle long enough: no change
+    const res = await post(LIST, first);
+    expect(res.status).toBe(200);
+    expect(await res.text()).toContain('get_diagnostics');
+    const del = await fetch(base, { method: 'DELETE', headers: { authorization: 'Bearer test', 'mcp-session-id': first } });
+    expect(del.status).toBe(200); // DELETE answers 404 for a session the server does not have
+    await del.text();
+    // The least recently used one (the second, never used again) was the one evicted.
+    const gone = await fetch(base, { method: 'DELETE', headers: { authorization: 'Bearer test', 'mcp-session-id': others[0] } });
+    expect(gone.status).toBe(404);
+    await gone.text();
+  });
+
+  it('closes sessions idle past the TTL, and their calls still work statelessly', async () => {
+    const id = await initialize();
+    _sweepSessions(Date.now() + MCP_SESSION_IDLE_TTL_MS + 1000);
+    expect(_sessionCountForTests('u1')).toBe(0);
+    const res = await post(LIST, id);
+    expect(res.status).toBe(200);
+    expect(await res.text()).toContain('get_diagnostics');
+  });
+
+  it('answers a JSON-RPC parse error for a malformed body', async () => {
+    const res = await fetch(base, {
+      method: 'POST',
+      headers: { authorization: 'Bearer test', 'content-type': 'application/json', accept: 'application/json, text/event-stream' },
+      body: '{not json',
+    });
+    expect(res.status).toBe(400);
+    expect(((await res.json()) as { error: { code: number } }).error.code).toBe(-32700);
   });
 
   it('still rejects a non-initialize request without a session id (400, per spec)', async () => {
