@@ -242,3 +242,56 @@ export const yapayZeka: YzMadde[] = [
       'Asistan değişiklik emri taslağı ve şüpheli bağ için öneri hazırlar. Onay, uygulama ve şüphe kararı yalnızca plm ekranında insanın işidir.',
   },
 ];
+
+// Ana sayfadaki tünel: sistem modelden girer, her durakta daralarak ürüne çıkar.
+// Etiketler kısa tutulur; her biri depodaki gerçek bir özelliği anar (payanda-platform CLAUDE.md).
+export interface TunelDuragi {
+  ad: string;
+  site?: string;
+  etiketler: [string, string];
+  aciklama: string;
+}
+
+export const tunel: TunelDuragi[] = [
+  {
+    ad: 'Model',
+    etiketler: ['@PayandaItem · SysML v2 API', 'gereksinim · fonksiyon · ağaç'],
+    aciklama: "Senkron her birkaç dakikada Systemodel'deki bağlı projeyi okur: @PayandaItem parçaları, gereksinimler, fonksiyonlar, ürün ağacı ve ilişkiler.",
+  },
+  {
+    ad: 'plm',
+    site: 'plm',
+    etiketler: ['parça no · revizyon', 'MDE · şüpheli bağ'],
+    aciklama: 'Her parça numara, revizyon ve yaşam döngüsü alır. Model değişince bağlar şüpheli olur; revizyon yalnızca değişiklik emriyle (MDE) değişir ve modele geri yazılır.',
+  },
+  {
+    ad: 'cad',
+    site: 'cad',
+    etiketler: ['FreeCAD · zarf X/Y/Z', 'montaj · GLB/STEP'],
+    aciklama: 'Tasarım dosyası parçaya bağlanır. Dosyadaki ölçüler modeldeki zarfla eksen eksen karşılaştırılır; aşılırsa zarf MDE’si açılır. Montaj model ağacından kurulur.',
+  },
+  {
+    ad: 'elektronik',
+    site: 'elektronik',
+    etiketler: ['KiCad · Git', 'Gerber · ERC/DRC'],
+    aciklama: 'Kartın deposu bağlanır; her commit’te şema, kart, STEP ve üretim paketi çıkar. Kart dış hattı zarfla, bileşenler PN alanıyla modelle karşılaştırılır.',
+  },
+  {
+    ad: 'yazılım',
+    site: 'yazilim',
+    etiketler: ['CI derleme · test', 'flash/RAM bütçesi'],
+    aciklama: 'Yazılım bileşeninin deposu bağlanır; CI sonucu ve bellek ölçümü okunur, modeldeki bütçeyle karşılaştırılır. Hedef işlemci modeldeki allocate’ten gelir.',
+  },
+  {
+    ad: 'doğrulama',
+    site: 'dogrulama',
+    etiketler: ['hüküm → @Evidence', 'eskiyen kanıt'],
+    aciklama: 'CI’daki doğrulama koşularının hükmü modeldeki kanıta yazılır. Konu parça değişince kanıt eskir; değişikliği içeren yeni koşu bağı kapatır.',
+  },
+  {
+    ad: 'üretim',
+    site: 'uretim',
+    etiketler: ['iş emri · seri birim', 'üretildiği gibi'],
+    aciklama: 'İş emri yalnızca serbest parça için açılır. Her seri birim o anki ürün ağacını kaydeder; farklar onaylı sapmayla üretildiği gibi konfigürasyona girer.',
+  },
+];

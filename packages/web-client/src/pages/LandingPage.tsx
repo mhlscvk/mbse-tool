@@ -4,6 +4,7 @@ import { useTranslation } from 'react-i18next';
 import { useAuthStore } from '../store/auth.js';
 import { useTheme } from '../store/theme.js';
 import LanguageSwitcher from '../components/LanguageSwitcher.js';
+import BirthStory from '../components/landing/BirthStory.js';
 
 // Tanıtım sayfası (systemodel.com/). Dijital mühendislik altyapısını (Systemodel, Payanda,
 // System2Product) ve kayıttan başlayan adımları anlatır. Aynı içerik payandalab.com ve
@@ -95,6 +96,8 @@ export default function LandingPage() {
             <a href="#baslangic" style={ghostBtn}>{tr('landing.cta_steps')}</a>
           </div>
         </section>
+
+        <BirthStory wrap={wrap} eyebrow={eyebrow} h2={h2} lede={lede} />
 
         <section style={section}>
           <div style={wrap}>

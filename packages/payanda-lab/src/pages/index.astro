@@ -2,6 +2,7 @@
 import BaseLayout from '../layouts/BaseLayout.astro';
 import Nav from '../components/Nav.astro';
 import Footer from '../components/Footer.astro';
+import Tunel from '../components/Tunel.astro';
 import { siteler, adimlar, araclar, yapayZeka, SYSTEMODEL_KAYIT, MOTTO } from '../data/altyapi';
 ---
 
@@ -27,8 +28,14 @@ import { siteler, adimlar, araclar, yapayZeka, SYSTEMODEL_KAYIT, MOTTO } from '.
         </div>
       </section>
 
+      <section class="blok tunel-blok">
+        <div class="step-eyebrow"><span class="accent">01</span> · Hayat tüneli</div>
+        <h2 class="step-title">Sistem tünele <em>modelden</em> girer, <em>ürün</em> olarak çıkar.</h2>
+        <Tunel />
+      </section>
+
       <section class="blok">
-        <div class="step-eyebrow"><span class="accent">01</span> · Üç site, tek altyapı</div>
+        <div class="step-eyebrow"><span class="accent">02</span> · Üç site, tek altyapı</div>
         <h2 class="step-title">Her bilginin <em>tek bir kaynağı</em> var.</h2>
         <p class="motto">{MOTTO}</p>
         <p class="step-lede">
@@ -54,7 +61,7 @@ import { siteler, adimlar, araclar, yapayZeka, SYSTEMODEL_KAYIT, MOTTO } from '.
       </section>
 
       <section class="blok" id="baslangic">
-        <div class="step-eyebrow"><span class="accent">02</span> · Adım adım başlangıç</div>
+        <div class="step-eyebrow"><span class="accent">03</span> · Adım adım başlangıç</div>
         <h2 class="step-title">Kayıt <em>Systemodel'den</em> başlar.</h2>
         <p class="step-lede">
           Tek hesap yeter: Systemodel hesabınızla Payanda'nın bütün araçlarına girersiniz.
@@ -80,7 +87,7 @@ import { siteler, adimlar, araclar, yapayZeka, SYSTEMODEL_KAYIT, MOTTO } from '.
       </section>
 
       <section class="blok">
-        <div class="step-eyebrow"><span class="accent">03</span> · Payanda araçları</div>
+        <div class="step-eyebrow"><span class="accent">04</span> · Payanda araçları</div>
         <h2 class="step-title">Modeli izleyen <em>altı araç</em>.</h2>
         <p class="step-lede">
           Hepsi aynı hesapla, aynı veriyle çalışır. Bir parçayı plm'de açtığınızda tasarım dosyasını, kartını,
@@ -101,7 +108,7 @@ import { siteler, adimlar, araclar, yapayZeka, SYSTEMODEL_KAYIT, MOTTO } from '.
       </section>
 
       <section class="blok">
-        <div class="step-eyebrow"><span class="accent">04</span> · Yapay zeka ile çalışma</div>
+        <div class="step-eyebrow"><span class="accent">05</span> · Yapay zeka ile çalışma</div>
         <h2 class="step-title">Asistan hazırlar, <em>karar sizindir</em>.</h2>
         <div class="yz-grid">
           {
