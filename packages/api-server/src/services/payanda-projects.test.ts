@@ -78,17 +78,17 @@ describe('listLinkedProjects', () => {
     const list = await listLinkedProjects('bob', 'EDITOR');
     expect(list.map(x => x.name).sort()).toEqual(['Lib', 'Team']);
     const t = list.find(x => x.name === 'Team')!;
-    expect(t.readers.map(r => r.id)).toEqual(['admin', 'bob', 'carol']);
-    expect(t.readers[0].email).toBe('admin@x.com');
+    expect(t.readers.map(r => r.id)).toEqual(['bob', 'carol']);
+    expect(t.readers[0].email).toBe('bob@x.com');
     expect(t.id).toMatch(/^[0-9a-f-]{36}$/);              // API id computed when not stored yet
     const l = list.find(x => x.name === 'Lib')!;
     expect(l).toMatchObject({ id: 'uuid-3', public: true, readers: [] });
   });
 
-  it('gives a personal project to its owner and the admins', async () => {
+  it('gives a personal project to its owner only, not to the site admins', async () => {
     const list = await listLinkedProjects('alice', 'EDITOR');
     const m = list.find(x => x.name === 'Mine')!;
-    expect(m.readers.map(r => r.id)).toEqual(['admin', 'alice']);
+    expect(m.readers.map(r => r.id)).toEqual(['alice']);
     expect(list.some(x => x.name === 'Dave')).toBe(false);
   });
 
@@ -96,12 +96,13 @@ describe('listLinkedProjects', () => {
     (shareReadersFor as any).mockResolvedValueOnce(new Map([['p4', [U('erin')]]]));
     const list = await listLinkedProjects('erin', 'EDITOR');
     expect(list.map(x => x.name).sort()).toEqual(['Dave', 'Lib']);
-    expect(list.find(x => x.name === 'Dave')!.readers.map(r => r.id)).toEqual(['admin', 'dave', 'erin']);
+    expect(list.find(x => x.name === 'Dave')!.readers.map(r => r.id)).toEqual(['dave', 'erin']);
   });
 
-  it('shows a site admin every linked project', async () => {
+  it('shows a site admin every linked project, without putting them on its team', async () => {
     const list = await listLinkedProjects('admin', 'ADMIN');
     expect(list).toHaveLength(4);
+    expect(list.flatMap(x => x.readers).some(r => r.id === 'admin')).toBe(false);
   });
 
   it('says how each reader reaches the project', async () => {
@@ -110,9 +111,9 @@ describe('listLinkedProjects', () => {
     ]));
     const list = await listLinkedProjects('admin', 'ADMIN');
     const access = (name: string) => Object.fromEntries(list.find(x => x.name === name)!.readers.map(r => [r.id, r.access]));
-    // a share outranks site admin: the admin is on this team as a viewer
+    // a site admin is on a team only through a share or a membership
     expect(access('Mine')).toEqual({ admin: 'viewer', alice: 'owner', erin: 'editor', fred: 'viewer' });
-    expect(access('Team')).toEqual({ admin: 'site_admin', bob: 'startup_user', carol: 'startup_admin' });
-    expect(access('Dave')).toEqual({ admin: 'site_admin', dave: 'owner' });
+    expect(access('Team')).toEqual({ bob: 'startup_user', carol: 'startup_admin' });
+    expect(access('Dave')).toEqual({ dave: 'owner' });
   });
 });

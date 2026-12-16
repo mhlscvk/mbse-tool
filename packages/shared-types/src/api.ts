@@ -42,6 +42,8 @@ export interface Project {
   isSystem?: boolean;
   /** Linked to Payanda: shown there to the people who can read it here. */
   payandaLinked?: boolean;
+  /** A linked project's id in Payanda (its SysML v2 API @id): plm opens it with ?proje=<payandaId>. */
+  payandaId?: string;
   /** Set when the project reaches the user through a share (not their own). */
   shareRole?: ProjectShareRole | null;
   /** The accepted share that reaches this project, on the shared root only (used to leave it). */

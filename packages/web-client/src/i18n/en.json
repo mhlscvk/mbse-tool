@@ -604,6 +604,9 @@
     "alt_full_screenshot": "full screenshot"
   },
   "projects": {
+    "menu_open_in_plm": "Open in plm",
+    "open_in_plm": "Open in plm",
+    "open_in_plm_title": "Opens this project's parts, product tree and project team in Payanda plm in a new tab",
     "header": "Projects",
     "new_placeholder": "New project name",
     "personal_option": "Personal",
@@ -744,6 +747,8 @@
     "Unknown": "Something went wrong."
   },
   "share": {
+    "button_share": "Share",
+    "button_share_title": "Share the project with an e-mail address: can view or can edit. Permissions in Payanda follow these shares too.",
     "status_awaiting_owner": "Accepted, waiting for your confirmation",
     "confirm": "Confirm",
     "reject": "Reject",

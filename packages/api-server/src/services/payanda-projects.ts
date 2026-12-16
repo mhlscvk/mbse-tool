@@ -9,8 +9,12 @@
  * with the users who can read it (same rule as assertProjectAccess) and how
  * each one reaches it (`access`). Payanda derives a person's default project
  * role from `access`: owner → configuration manager, editor / startup_user →
- * engineer, viewer → reader; startup_admin → configuration manager;
- * site_admin (reads every project, not on the team) → no role.
+ * engineer, viewer → reader; startup_admin → configuration manager.
+ *
+ * Site admins read every project here, but they are not on a project's team:
+ * Payanda follows the owner and the people the project is shared with (startup
+ * members for a startup project), so a site admin is listed only when one of
+ * those rules reaches them (decision 2026-12-16).
  */
 import { prisma } from '../db.js';
 import { isAdmin } from '../lib/auth-helpers.js';
@@ -18,7 +22,7 @@ import { NotFound, Forbidden } from '../lib/errors.js';
 import { projectUuid } from '../lib/sysml-uuid.js';
 import { shareReadersFor } from './project-share-ops.js';
 
-export type PayandaAccess = 'owner' | 'editor' | 'viewer' | 'startup_admin' | 'startup_user' | 'site_admin';
+export type PayandaAccess = 'owner' | 'editor' | 'viewer' | 'startup_admin' | 'startup_user';
 export interface PayandaReader { id: string; email: string; access: PayandaAccess }
 type UserRef = { id: string; email: string };
 export interface LinkedProject {
@@ -66,14 +70,13 @@ export async function listLinkedProjects(userId: string, userRole?: string): Pro
 
   const startupIds = [...new Set(rows.map(r => r.startupId).filter((s): s is string => !!s))];
   const userRows = rows.filter(r => !r.isSystem && r.projectType === 'USER');
-  const [members, admins, owners, sharedReaders] = await Promise.all([
+  const [members, owners, sharedReaders] = await Promise.all([
     startupIds.length
       ? prisma.startupMember.findMany({
         where: { startupId: { in: startupIds } },
         select: { startupId: true, role: true, user: { select: { id: true, email: true } } },
       })
       : Promise.resolve([] as { startupId: string; role: string; user: UserRef }[]),
-    prisma.user.findMany({ where: { role: 'ADMIN' }, select: { id: true, email: true } }),
     prisma.user.findMany({
       where: { id: { in: [...new Set(rows.map(r => r.ownerId))] } }, select: { id: true, email: true },
     }),
@@ -89,7 +92,8 @@ export async function listLinkedProjects(userId: string, userRole?: string): Pro
   }
 
   const readersOf = (r: ProjectRow): PayandaReader[] => {
-    // assertProjectAccess: STARTUP → members; USER → owner + accepted shares; otherwise → owner; admins read all.
+    // assertProjectAccess: STARTUP → members; USER → owner + accepted shares; otherwise → owner.
+    // Site admins also read every project here, but they are not on its team, so Payanda leaves them out.
     const owner = ownerById.get(r.ownerId);
     const base: (UserRef & { access: PayandaAccess })[] = r.projectType === 'STARTUP' && r.startupId
       ? byStartup.get(r.startupId) ?? []
@@ -101,8 +105,6 @@ export async function listLinkedProjects(userId: string, userRole?: string): Pro
       ];
     const seen = new Map<string, PayandaReader>();
     for (const u of base) seen.set(u.id, { id: u.id, email: u.email.toLowerCase(), access: u.access });
-    // site admins read every project; a team membership above says more, so it wins
-    for (const u of admins) if (!seen.has(u.id)) seen.set(u.id, { id: u.id, email: u.email.toLowerCase(), access: 'site_admin' });
     return [...seen.values()].sort((a, b) => a.id.localeCompare(b.id));
   };
 
