@@ -332,3 +332,19 @@ h3 .durum { margin-left: 10px; vertical-align: middle; }
 .arac-nav { margin-top: 56px; display: flex; flex-wrap: wrap; gap: 14px; }
 .geri { font-family: var(--mono); font-size: 11px; color: var(--ink-faint); letter-spacing: 0.08em; text-transform: uppercase; display: inline-block; margin-bottom: 28px; }
 .geri:hover { color: var(--accent-bright); }
+
+/* Üç sitenin ortak mottosu */
+.motto {
+  font-family: var(--serif);
+  font-style: italic;
+  font-size: 1.15rem;
+  line-height: 1.5;
+  color: var(--accent-bright);
+  max-width: 60ch;
+  margin: 0 0 1.25rem;
+}
+.sc-motto {
+  font-family: var(--serif);
+  font-style: italic;
+  color: var(--accent-bright);
+}

@@ -4,12 +4,17 @@
 
 export const SYSTEMODEL_KAYIT = 'https://systemodel.com/login?mode=register';
 
+// Üç sitenin ortak mottosu (Muhlis, 16 Aralık 2026). Kelimeler onun yazdığı gibidir.
+export const MOTTO =
+  'Systemodel sistemin doğduğu yer, Payandalab sistemin içinden geçtiği hayat tüneli, System2Product ise bu süreci izlediğiniz ekran.';
+
 export type Durum = 'kullanımda' | 'yakında';
 
 export interface Site {
   ad: string;
   adres: string;
   rol: string;
+  motto: string;
   ozet: string;
   durum: Durum;
 }
@@ -19,6 +24,7 @@ export const siteler: Site[] = [
     ad: 'Systemodel',
     adres: 'https://systemodel.com',
     rol: 'Model',
+    motto: 'Sistemin doğduğu yer.',
     ozet:
       "Sistem modelinin sahibi. SysML v2 modelini tarayıcıda yazarsınız, diyagramı anında görürsünüz. Yapay zeka asistanınız MCP ile modeli okur ve yazar.",
     durum: 'kullanımda',
@@ -27,6 +33,7 @@ export const siteler: Site[] = [
     ad: 'Payanda',
     adres: 'https://payandalab.com',
     rol: 'Araçlar',
+    motto: 'Sistemin içinden geçtiği hayat tüneli.',
     ozet:
       'Modeldeki parçaları izleyen mühendislik araçları: plm, cad, elektronik, yazılım, doğrulama ve üretim. Model değişince araçlar kendiliğinden güncellenir.',
     durum: 'kullanımda',
@@ -35,6 +42,7 @@ export const siteler: Site[] = [
     ad: 'System2Product',
     adres: 'https://system2product.com',
     rol: 'Akış ve koşum',
+    motto: 'Bu süreci izlediğiniz ekran.',
     ozet:
       'Modelden ürüne döngüyü akış olarak gösteren arayüz. Test durumlarını seçip doğrulama ve simülasyon koşumunu buradan başlatacaksınız.',
     durum: 'yakında',

@@ -82,6 +82,9 @@ export default function LandingPage() {
           <h1 style={{ fontFamily: SERIF, fontSize: 48, fontWeight: 400, lineHeight: 1.1, margin: '0 0 20px', color: t.text }}>
             {tr('landing.title')}
           </h1>
+          <p style={{ fontFamily: SERIF, fontStyle: 'italic', fontSize: 20, lineHeight: 1.45, color: BRAND, maxWidth: 720, margin: '0 0 16px' }}>
+            {tr('landing.motto')}
+          </p>
           <p style={{ ...lede, fontSize: 17, maxWidth: 720 }}>{tr('landing.lead')}</p>
           <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap' }}>
             {token ? (
@@ -97,6 +100,7 @@ export default function LandingPage() {
           <div style={wrap}>
             <div style={eyebrow}>{tr('landing.sites_eyebrow')}</div>
             <h2 style={h2}>{tr('landing.sites_title')}</h2>
+            <p style={{ ...lede, fontFamily: SERIF, fontStyle: 'italic', color: t.text }}>{tr('landing.motto')}</p>
             <p style={lede}>{tr('landing.sites_lead')}</p>
             <div style={grid(260)}>
               {SITES.map((s) => (
@@ -108,6 +112,7 @@ export default function LandingPage() {
                     <span style={badge(s.live)}>{s.live ? tr('landing.status_live') : tr('landing.status_soon')}</span>
                   </div>
                   <strong style={{ fontFamily: SERIF, fontSize: 20, fontWeight: 400 }}>{s.name}</strong>
+                  <span style={{ fontFamily: SERIF, fontStyle: 'italic', color: BRAND, fontSize: 15 }}>{tr(`landing.site_${s.key}_motto`)}</span>
                   <span style={{ color: t.textSecondary, fontSize: 14, lineHeight: 1.55 }}>{tr(`landing.site_${s.key}_text`)}</span>
                   <span style={{ color: t.textMuted, fontSize: 12 }}>{s.url.replace('https://', '')} →</span>
                 </a>

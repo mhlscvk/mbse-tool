@@ -2,7 +2,7 @@
 import BaseLayout from '../layouts/BaseLayout.astro';
 import Nav from '../components/Nav.astro';
 import Footer from '../components/Footer.astro';
-import { siteler, adimlar, araclar, yapayZeka, SYSTEMODEL_KAYIT } from '../data/altyapi';
+import { siteler, adimlar, araclar, yapayZeka, SYSTEMODEL_KAYIT, MOTTO } from '../data/altyapi';
 ---
 
 <BaseLayout
@@ -15,6 +15,7 @@ import { siteler, adimlar, araclar, yapayZeka, SYSTEMODEL_KAYIT } from '../data/
       <section class="hero">
         <div class="hero-eyebrow">Yapay zeka destekli dijital mühendislik altyapısı</div>
         <h1>Modelden ürüne, <em>tek zincirde</em>.</h1>
+        <p class="motto">{MOTTO}</p>
         <p class="sub">
           Sistem modelinizi Systemodel'de kurarsınız. Payanda'nın araçları modeldeki parçaları, tasarım
           dosyalarını, doğrulamayı ve üretimi izler. System2Product bu döngüyü akış olarak gösterir ve
@@ -29,6 +30,7 @@ import { siteler, adimlar, araclar, yapayZeka, SYSTEMODEL_KAYIT } from '../data/
       <section class="blok">
         <div class="step-eyebrow"><span class="accent">01</span> · Üç site, tek altyapı</div>
         <h2 class="step-title">Her bilginin <em>tek bir kaynağı</em> var.</h2>
+        <p class="motto">{MOTTO}</p>
         <p class="step-lede">
           Model Systemodel'de yaşar. Payanda modeli okur, parça ve sürüm kayıtlarını tutar, revizyonu modele geri
           yazar. System2Product hiçbir bilginin kaynağı değildir: ikisini okur ve koşum isteği gönderir.
@@ -42,6 +44,7 @@ import { siteler, adimlar, araclar, yapayZeka, SYSTEMODEL_KAYIT } from '../data/
                   <span class:list={['durum', s.durum === 'yakında' && 'durum-yakinda']}>{s.durum}</span>
                 </div>
                 <h3>{s.ad}</h3>
+                <p class="sc-motto">{s.motto}</p>
                 <p>{s.ozet}</p>
                 <span class="sc-adres">{s.adres.replace('https://', '')} →</span>
               </a>
