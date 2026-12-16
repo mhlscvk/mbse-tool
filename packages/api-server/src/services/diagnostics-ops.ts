@@ -9,6 +9,10 @@
  * visible. Write-tool summaries stay Systemodel-only (fast); the write's
  * commit reports the pilot's verdict as parseStatus.
  *
+ * Payanda's part-number warnings (source "Payanda", services/payanda-checks.ts)
+ * are added everywhere, write summaries included, for projects linked to
+ * Payanda or using @PayandaItem.
+ *
  * diagram-service exposes `POST /internal/diagnostics` (loopback only, plus
  * INTERNAL_API_TOKEN when configured). Files are sent keyed by their DB id so
  * duplicate names in a project can't collide.
@@ -25,6 +29,7 @@ import {
 import { NotFound, BadRequest, ServiceUnavailable } from '../lib/errors.js';
 import { readFileWithAccessCheck, sanitizeFileName, assertContentSize } from './file-ops.js';
 import { pilotIssues, PILOT_SOURCE, type PilotCheck } from './pilot-diagnostics.js';
+import { payandaChecks, payandaChecksApply } from './payanda-checks.js';
 
 export const DIAGNOSTICS_SOURCE = 'Systemodel';
 
@@ -175,6 +180,22 @@ async function loadProjectFiles(projectId: string) {
   });
 }
 
+/**
+ * Payanda's part-number warnings for `targets`, when the project is linked to
+ * Payanda or uses @PayandaItem (services/payanda-checks.ts); never throws.
+ */
+async function payandaFor(
+  projectId: string, files: { key: string; name: string; content: string }[], targets: string[],
+): Promise<Map<string, SourcedDiagnostic[]>> {
+  try {
+    const project = await prisma.project.findUnique({ where: { id: projectId }, select: { payandaLinked: true } });
+    if (!payandaChecksApply(!!project?.payandaLinked, files.map(f => f.content))) return new Map();
+    return payandaChecks(files, targets);
+  } catch {
+    return new Map();
+  }
+}
+
 // ── Public operations ────────────────────────────────────────────────────────
 
 /** Diagnostics for a stored file (read access, same rule as read_file). */
@@ -197,11 +218,14 @@ export async function diagnoseStoredFile(
     files.push(self);
   }
   const wire = files.map(f => ({ name: f.id, content: f.content }));
-  const [result, pilot] = await Promise.all([
+  const [result, pilot, payanda] = await Promise.all([
     requestDiagnostics(wire, [fileId]),
     opts.pilot ? pilotIssues(wire) : Promise.resolve(null),
+    payandaFor(projectId, files.map(f => ({ key: f.id, name: f.name, content: f.content })), [fileId]),
   ]);
-  const raw: SourcedDiagnostic[] = [...(result.get(fileId) ?? []), ...pilotFor(pilot, fileId)];
+  const raw: SourcedDiagnostic[] = [
+    ...(result.get(fileId) ?? []), ...pilotFor(pilot, fileId), ...(payanda.get(fileId) ?? []),
+  ];
   return {
     ...formatDiagnostics(raw, fileId, fileName, limit),
     ...(pilot ? { pilot: pilotStatus(pilot, fileId) } : {}),
@@ -268,10 +292,14 @@ export async function validateContent(
   }
   wire.push({ name: targetKey, content: input.content });
 
-  const [systemodel, pilot] = await Promise.all([requestDiagnostics(wire), pilotIssues(wire)]);
+  const [systemodel, pilot, payanda] = await Promise.all([
+    requestDiagnostics(wire),
+    pilotIssues(wire),
+    payandaFor(input.projectId, wire.map(f => ({ key: f.name, name: nameByKey.get(f.name)?.name ?? targetName, content: f.content })), [targetKey]),
+  ]);
   const result = mergeSources(systemodel, pilot);
   const main = {
-    ...formatDiagnostics(result.get(targetKey) ?? [], target?.id ?? null, targetName),
+    ...formatDiagnostics([...(result.get(targetKey) ?? []), ...(payanda.get(targetKey) ?? [])], target?.id ?? null, targetName),
     pilot: pilotStatus(pilot, targetKey),
   };
 

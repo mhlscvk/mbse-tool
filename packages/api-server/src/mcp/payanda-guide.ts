@@ -29,6 +29,20 @@ package QueueCallerModel {
 \`\`\`
 
 Rules for \`@PayandaItem\`:
+- Never write a plain \`attribute partNumber\` and never invent part numbers: Payanda reads only \`@PayandaItem\`. Diagnostics with source "Payanda" flag plain partNumber attributes, a missing, malformed or duplicate part number.
 - \`partNumber\`: upper-case letters, digits and \`-\` (3–40 characters), unique across all Payanda projects. Payanda's MCP tool \`next_part_number\` gives a free one. Never change or reuse an existing part number: a new number is a new part.
 - \`revision\` and \`lifecycle\`: write \`revision = "A"; lifecycle = LifecycleState::draft;\` when you add the mark, and do not edit them afterwards. Payanda plm owns them and changes them through an engineering change order (MDE).
 - After a write, \`get_diagnostics\` shows whether the model is valid; Payanda reads a project only when all its files parse.`;
+
+/**
+ * The rule in one paragraph, appended to the descriptions of the write tools
+ * (update_file, apply_edit, create_file): some clients (Gemini web,
+ * 2026-12-16) never read the server instructions or the resources.
+ */
+export const PAYANDA_WRITE_HINT = ' Payanda (projects with payandaLinked: true in list_projects): a part def is a Payanda part only with '
+  + '`@PayandaItem { partNumber = "QC-GVD-0001"; revision = "A"; lifecycle = LifecycleState::draft; }` inside it '
+  + '(add `private import PayandaCore::*;` to the package; PayandaCore is a shared library, never create it). '
+  + 'Take each part number from Payanda\'s MCP tool next_part_number; never invent one, never write a plain '
+  + '`attribute partNumber`, and never edit revision or lifecycle afterwards (Payanda owns them). '
+  + 'A part usage is a product-tree line only when it is typed by such a part def (`part govde : Govde;`). '
+  + 'Diagnostics with source "Payanda" flag what Payanda cannot read. Full guide: resource sysml://reference/payanda.';
