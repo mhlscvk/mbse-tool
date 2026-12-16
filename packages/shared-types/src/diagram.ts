@@ -73,3 +73,24 @@ export type DiagramMessage =
     }
   | { kind: 'error'; message: string }
   | { kind: 'clear' };
+
+// ── HTTPS fallback for the diagram channel ──────────────────────────────────
+// Some networks (corporate proxies) block WebSocket upgrades. The web client
+// then sends the same parse request as one HTTPS POST to
+// `/api/diagram/render`. Sibling files are cached server-side under a
+// client-chosen `contextId`, so they travel only once per context change.
+
+export interface DiagramHttpRequest {
+  kind: 'parse';
+  uri: string;
+  content: string;
+  viewType?: ViewType;
+  showInherited?: boolean;
+  /** Identifies the sibling-file context; omit for none. */
+  contextId?: string;
+  /** Sibling files; sent with the first request for a `contextId`, or after `context-missing`. */
+  files?: { name: string; content: string }[];
+}
+
+/** A diagram message, or a request to resend the sibling files for `contextId`. */
+export type DiagramHttpResponse = DiagramMessage | { kind: 'context-missing' };
