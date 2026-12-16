@@ -3,7 +3,7 @@ import express from 'express';
 import cors from 'cors';
 import helmet from 'helmet';
 import rateLimit from 'express-rate-limit';
-import { RATE_LIMIT, OAUTH_CLEANUP_INTERVAL_MS } from './config/constants.js';
+import { RATE_LIMIT, OAUTH_CLEANUP_INTERVAL_MS, DIAGRAM_RENDER_MAX_BODY } from './config/constants.js';
 import authRoutes from './routes/auth.js';
 import userRoutes from './routes/users.js';
 import projectRoutes from './routes/projects.js';
@@ -22,6 +22,7 @@ import notificationRoutes from './routes/notifications.js';
 import healthRoutes from './routes/health.js';
 import sysmlApiRoutes from './routes/sysml-api.js';
 import payandaRoutes from './routes/payanda.js';
+import diagramRoutes from './routes/diagram.js';
 import { setProjectChangeHandler } from './services/project-change.js';
 import {
   recordProjectChange, resumePendingCommits, requeueUnavailableCommits, startPilotRecoveryWatch,
@@ -128,9 +129,15 @@ const aiChatLimiter = rateLimit({
 
 const mcpLimiter = rateLimit({ ...RATE_LIMIT.mcp, ...limiterOpts });
 
+const diagramLimiter = rateLimit({ ...RATE_LIMIT.diagram, ...limiterOpts });
+
+const DIAGRAM_RENDER_PATH = '/api/diagram/render';
+
 // Default JSON body parser (skip /mcp — the MCP SDK reads the raw body itself)
 app.use((req, res, next) => {
   if (req.path.startsWith('/mcp')) return next();
+  // The diagram fallback carries a whole file (up to 10 MB); it has its own parser below.
+  if (req.path === DIAGRAM_RENDER_PATH) return next();
   express.json({ limit: '100kb' })(req, res, next);
 });
 
@@ -185,6 +192,9 @@ app.use('/api/users', apiLimiter, userRoutes);
 app.use('/api/sysml/v2', apiLimiter, sysmlApiRoutes);
 // Payanda plm → model metadata write-back (payanda:metadata-write tokens only)
 app.use('/api/payanda/v1', apiLimiter, payandaRoutes);
+
+// Diagram HTTPS fallback (for networks that block the /diagram WebSocket)
+app.use('/api/diagram', diagramLimiter, express.json({ limit: DIAGRAM_RENDER_MAX_BODY }), diagramRoutes);
 
 // MCP endpoint — Streamable HTTP transport for AI client integrations
 // MCP clients (Claude Desktop, Cursor, etc.) are desktop apps, not browsers.

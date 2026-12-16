@@ -5,6 +5,7 @@ import http from 'http';
 import { readFileSync } from 'fs';
 import { join } from 'path';
 import { createDiagramWebSocketServer } from './websocket-server.js';
+import { ContextCache, renderHttpRequest } from './diagram-request.js';
 import { parseSysMLText } from './parser/sysml-text-parser.js';
 import { rendererStats } from './rendering/renderer-stats.js';
 import { diagnoseProject, type ProjectFileInput } from './diagnostics/project-diagnostics.js';
@@ -76,14 +77,19 @@ app.get('/internal/renderer-stats', (req, res) => {
 // MCP/AI diagnostics — called only by api-server (`services/diagnostics-ops.ts`).
 // Defense in depth: loopback callers only, never a request that came through a
 // reverse proxy, and the shared INTERNAL_API_TOKEN when it is configured.
-const DIAG_MAX_FILES = 200;
-const DIAG_MAX_BODY = '25mb';
-app.post('/internal/diagnostics', express.json({ limit: DIAG_MAX_BODY }), (req, res) => {
+function isInternalCaller(req: express.Request): boolean {
   const remote = req.socket.remoteAddress ?? '';
   const isLoopback = remote === '127.0.0.1' || remote === '::1' || remote === '::ffff:127.0.0.1';
   const proxied = req.header('x-forwarded-for') !== undefined || req.header('x-real-ip') !== undefined;
   const expected = process.env.INTERNAL_API_TOKEN;
-  if (!isLoopback || proxied || (expected && req.header('x-internal-token') !== expected)) {
+  return isLoopback && !proxied && !(expected && req.header('x-internal-token') !== expected);
+}
+
+const DIAG_MAX_FILES = 200;
+const DIAG_MAX_BODY = '25mb';
+const RENDER_MAX_BODY = '10mb'; // same as the WebSocket's maxPayload
+app.post('/internal/diagnostics', express.json({ limit: DIAG_MAX_BODY }), (req, res) => {
+  if (!isInternalCaller(req)) {
     res.status(403).json({ error: 'forbidden' });
     return;
   }
@@ -107,6 +113,19 @@ app.post('/internal/diagnostics', express.json({ limit: DIAG_MAX_BODY }), (req, 
     console.error('[Diagram] /internal/diagnostics failed:', err instanceof Error ? err.message : String(err));
     res.status(500).json({ error: 'diagnostics failed' });
   }
+});
+
+// HTTPS fallback of the `/diagram` WebSocket for networks that block
+// WebSocket upgrades. The browser posts to api-server's /api/diagram/render,
+// which forwards here (same loopback-only rule as /internal/diagnostics).
+const renderContexts = new ContextCache();
+app.post('/internal/render', express.json({ limit: RENDER_MAX_BODY }), async (req, res) => {
+  if (!isInternalCaller(req)) {
+    res.status(403).json({ error: 'forbidden' });
+    return;
+  }
+  const { status, body } = await renderHttpRequest(req.body, renderContexts);
+  res.status(status).json(body);
 });
 
 app.get('/ready', (_req, res) => {

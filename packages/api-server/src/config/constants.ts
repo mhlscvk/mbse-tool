@@ -14,6 +14,10 @@ export const PILOT_DIAGNOSTICS_TIMEOUT_MS = 20_000;   // sysml-pilot issues for 
 export const MAX_DIAGNOSTICS_PROJECT_FILES = 200;         // files resolved together per request
 export const MAX_VALIDATE_OVERRIDES = 20;                 // extra in-memory file substitutions per validate_content
 
+// ── Diagram HTTPS fallback (/api/diagram/render, when WebSocket is blocked) ──
+export const DIAGRAM_RENDER_TIMEOUT_MS = 30_000;
+export const DIAGRAM_RENDER_MAX_BODY = '10mb';             // same as the /diagram WebSocket's maxPayload
+
 // ── AI Limits ────────────────────────────────────────────────────────────────
 export const MAX_TOOL_ROUNDS = 10;
 export const MAX_FREE_TIER_TOOL_ROUNDS = 3;
@@ -32,6 +36,7 @@ export const RATE_LIMIT = {
   aiChat:   { windowMs: 60 * 1000,      max: 20 },
   mcp:      { windowMs: 60 * 1000,      max: 200 },
   bugReport: { windowMs: 60 * 60 * 1000, max: 10 },
+  diagram:  { windowMs: 60 * 1000,      max: 240 },   // per IP; the client debounces and keeps one request in flight
 } as const;
 
 // ── Project ──────────────────────────────────────────────────────────────────
