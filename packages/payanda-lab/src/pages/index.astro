@@ -2,23 +2,124 @@
 import BaseLayout from '../layouts/BaseLayout.astro';
 import Nav from '../components/Nav.astro';
 import Footer from '../components/Footer.astro';
+import Tunel from '../components/Tunel.astro';
+import { siteler, adimlar, araclar, yapayZeka, SYSTEMODEL_KAYIT, MOTTO } from '../data/altyapi';
 ---
 
 <BaseLayout
-  title="Payanda Lab — Sizin Hikayeniz Hangisi?"
-  description="Ankara'daki savunma sanayii KOBİ'lerine yönelik organizasyonel dönüşüm hizmeti. Sahadan derlenen gerçek vakalardan birini okuyun, size tanıdık geliyorsa ücretsiz bir tanışma görüşmesi ayarlayın."
+  title="Payanda Lab — Yapay zeka destekli dijital mühendislik altyapısı"
+  description="Sistem modelinden ürüne tek zincir: model Systemodel'de, araçlar Payanda'da, akış ve koşum System2Product'ta. Kayıt Systemodel'den başlar."
 >
   <Nav />
   <main>
     <div class="wrap">
       <section class="hero">
-        <div class="hero-eyebrow">Ankara · Savunma KOBİ · 3 dakika</div>
-        <h1>Bu sizin <em>hikayeniz</em> mi?</h1>
+        <div class="hero-eyebrow">Yapay zeka destekli dijital mühendislik altyapısı</div>
+        <h1>Modelden ürüne, <em>tek zincirde</em>.</h1>
+        <p class="motto">{MOTTO}</p>
         <p class="sub">
-          Sahadan derlenen gerçek vakalardan birini okuyacaksınız. Eğer size tanıdık geliyorsa, ne yapılabileceğini
-          birlikte konuşalım. Tanıdık gelmiyorsa, birkaç kısa soruyla durumunuzu anlamaya çalışırız.
+          Sistem modelinizi Systemodel'de kurarsınız. Payanda'nın araçları modeldeki parçaları, tasarım
+          dosyalarını, doğrulamayı ve üretimi izler. System2Product bu döngüyü akış olarak gösterir ve
+          koşturur. Yapay zeka asistanınız MCP ile her adımda modeli ve araçları okur, yazar.
         </p>
-        <a class="btn btn-primary" href="/vakalar"> Başlayalım <span class="arrow">→</span></a>
+        <div class="hero-actions">
+          <a class="btn btn-primary" href={SYSTEMODEL_KAYIT}>Systemodel'de başlayın <span class="arrow">→</span></a>
+          <a class="btn btn-ghost" href="#baslangic">Adımları görün</a>
+        </div>
+      </section>
+
+      <section class="blok tunel-blok">
+        <div class="step-eyebrow"><span class="accent">01</span> · Hayat tüneli</div>
+        <h2 class="step-title">Sistem tünele <em>modelden</em> girer, <em>ürün</em> olarak çıkar.</h2>
+        <Tunel />
+      </section>
+
+      <section class="blok">
+        <div class="step-eyebrow"><span class="accent">02</span> · Üç site, tek altyapı</div>
+        <h2 class="step-title">Her bilginin <em>tek bir kaynağı</em> var.</h2>
+        <p class="motto">{MOTTO}</p>
+        <p class="step-lede">
+          Model Systemodel'de yaşar. Payanda modeli okur, parça ve sürüm kayıtlarını tutar, revizyonu modele geri
+          yazar. System2Product hiçbir bilginin kaynağı değildir: ikisini okur ve koşum isteği gönderir.
+        </p>
+        <div class="site-grid">
+          {
+            siteler.map((s) => (
+              <a class="site-card" href={s.adres}>
+                <div class="sc-top">
+                  <span class="sc-rol">{s.rol}</span>
+                  <span class:list={['durum', s.durum === 'yakında' && 'durum-yakinda']}>{s.durum}</span>
+                </div>
+                <h3>{s.ad}</h3>
+                <p class="sc-motto">{s.motto}</p>
+                <p>{s.ozet}</p>
+                <span class="sc-adres">{s.adres.replace('https://', '')} →</span>
+              </a>
+            ))
+          }
+        </div>
+      </section>
+
+      <section class="blok" id="baslangic">
+        <div class="step-eyebrow"><span class="accent">03</span> · Adım adım başlangıç</div>
+        <h2 class="step-title">Kayıt <em>Systemodel'den</em> başlar.</h2>
+        <p class="step-lede">
+          Tek hesap yeter: Systemodel hesabınızla Payanda'nın bütün araçlarına girersiniz.
+        </p>
+        <ol class="adimlar">
+          {
+            adimlar.map((a) => (
+              <li class="adim">
+                <span class="adim-no">{a.no}</span>
+                <div>
+                  <h3>
+                    {a.baslik}
+                    {a.durum === 'yakında' && <span class="durum durum-yakinda">yakında</span>}
+                  </h3>
+                  <p>{a.metin}</p>
+                  <span class="adim-yer">{a.yer}</span>
+                </div>
+              </li>
+            ))
+          }
+        </ol>
+        <a class="btn btn-primary" href={SYSTEMODEL_KAYIT}>Systemodel'de hesap açın <span class="arrow">→</span></a>
+      </section>
+
+      <section class="blok">
+        <div class="step-eyebrow"><span class="accent">04</span> · Payanda araçları</div>
+        <h2 class="step-title">Modeli izleyen <em>altı araç</em>.</h2>
+        <p class="step-lede">
+          Hepsi aynı hesapla, aynı veriyle çalışır. Bir parçayı plm'de açtığınızda tasarım dosyasını, kartını,
+          yazılımını, doğrulama sonucunu ve iş emrini aynı kayıttan görürsünüz.
+        </p>
+        <div class="arac-grid">
+          {
+            araclar.map((a) => (
+              <a class="arac-card" href={`/araclar/${a.slug}`}>
+                <span class="arac-ad">{a.ad}</span>
+                <h3>{a.giris}</h3>
+                <p>{a.ozet}</p>
+                <span class="sc-adres">Ayrıntılar →</span>
+              </a>
+            ))
+          }
+        </div>
+      </section>
+
+      <section class="blok">
+        <div class="step-eyebrow"><span class="accent">05</span> · Yapay zeka ile çalışma</div>
+        <h2 class="step-title">Asistan hazırlar, <em>karar sizindir</em>.</h2>
+        <div class="yz-grid">
+          {
+            yapayZeka.map((y) => (
+              <div class="yz-card">
+                <h3>{y.baslik}</h3>
+                <p>{y.metin}</p>
+              </div>
+            ))
+          }
+        </div>
       </section>
     </div>
   </main>

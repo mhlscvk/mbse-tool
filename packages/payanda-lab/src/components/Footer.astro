@@ -1,6 +1,11 @@
 ---
+import { siteler } from '../data/altyapi';
 ---
 
 <footer class="site-footer">
-  <div class="foot-inner">Payanda Lab · Ankara · <a href="/iletisim" class="foot-link">Bize Ulaşın</a></div>
+  <div class="foot-inner">
+    Payanda Lab · Ankara ·
+    {siteler.map((s) => <><a href={s.adres} class="foot-link">{s.ad}</a> · </>)}
+    <a href="mailto:info@payandalab.com" class="foot-link">info@payandalab.com</a>
+  </div>
 </footer>
