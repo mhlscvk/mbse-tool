@@ -50,7 +50,9 @@ export function registerTools(server: McpServer, userId: string, userRole?: stri
   server.tool(
     'list_projects',
     'List the SysML projects of the authenticated user: their own projects and the projects others shared with them '
-      + '(those carry "sharedBy" and "shareRole"; VIEWER is read-only, and MCP writes only to your own projects)',
+      + '(those carry "sharedBy" and "shareRole"; VIEWER is read-only, and MCP writes only to your own projects). '
+      + '"payandaLinked": true marks a project Payanda plm reads; mark its parts with @PayandaItem '
+      + '(resource sysml://reference/payanda)',
     {},
     async () => {
       const shared = await sharedProjectsFor(userId);
@@ -64,11 +66,12 @@ export function registerTools(server: McpServer, userId: string, userRole?: stri
         orderBy: { updatedAt: 'desc' },
         include: { _count: { select: { files: true } } },
       });
-      return mcpText(JSON.stringify(projects.map((p: { id: string; name: string; description: string | null; ownerId: string; _count: { files: number }; updatedAt: Date }) => {
+      return mcpText(JSON.stringify(projects.map((p: { id: string; name: string; description: string | null; ownerId: string; payandaLinked: boolean; _count: { files: number }; updatedAt: Date }) => {
         const info = p.ownerId === userId ? undefined : shared.get(p.id);
         return {
           id: p.id, name: p.name, description: p.description,
           fileCount: p._count.files, updatedAt: p.updatedAt.toISOString(),
+          ...(p.payandaLinked ? { payandaLinked: true } : {}),
           ...(info ? { sharedBy: info.sharedBy.email, shareRole: info.role } : {}),
         };
       }), null, 2));

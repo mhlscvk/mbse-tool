@@ -277,6 +277,14 @@ OMG Systems Modeling API and Services 1.0 at `/api/sysml/v2` (`routes/sysml-api.
 - **Pilot:** jupyter-sysml-kernel 0.63.1, unmodified. `scripts/fetch-pilot.sh` downloads it (sha256-pinned) into `lib/` (gitignored). The wrapper jar `prebuilt/sysml-pilot.jar` is committed because prod has a JRE only; rebuild with `scripts/build.sh` after editing `src/`. PM2 app `sysml-pilot`: `-Xmx768m`, `max_memory_restart 1200M` (the library index needs headroom; server has 3.8 GB).
   - `/parse` with `locate: [ids]` returns `locations` (file, character range, `metadataDefinition`, feature value ranges) instead of elements: same parse and ids as a commit. Offsets are UTF-16 indices into the content as sent (`smoke.mjs` checks CRLF and non-ASCII).
 
+## Shared PayandaCore library
+
+PayandaCore (payanda-platform `ontoloji/PayandaCore.sysml`) is available to every project without a copy (decision 2026-12-16).
+- Source copy: `packages/shared-types/payanda/PayandaCore.sysml`; `scripts/generate-payanda-core.mjs` regenerates `shared-types/src/payanda-core.generated.ts` (a test checks they match). Update both when payanda-platform changes the ontology.
+- Pilot: `withPayandaCore(files)` adds it as `PayandaCore.library.sysml` (a name no user file can have) to every `/parse` (commits, diagnostics, write-back locate) when a file mentions `PayandaCore` and none declares it. Commits keep its elements (models refer to them) but not its file entry or issues; its elements are `isLibraryElement`, so Payanda skips them as packages.
+- Systemodel parser: `parser/payanda-core-library.ts` makes it a built-in package for any file that mentions it; a file or sibling that declares PayandaCore wins (the PayandaCore project keeps its own file).
+- MCP: server `instructions` and resource `sysml://reference/payanda` (`mcp/payanda-guide.ts`) tell clients to mark parts with `@PayandaItem` (part number from Payanda MCP `next_part_number`, `revision = "A"`, `lifecycle = draft`, never edited afterwards); `sysml://library/PayandaCore` serves the library; `list_projects` shows `payandaLinked`.
+
 ## Payanda metadata write-back
 
 `POST /api/payanda/v1/projects/:projectId/metadata` (`routes/payanda.ts`, `services/payanda-writeback.ts`; docs: `docs/payanda-writeback.md`). Payanda plm writes the Item revision/lifecycle it owns back into `@PayandaItem`.

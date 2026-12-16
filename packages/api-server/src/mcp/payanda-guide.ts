@@ -1,0 +1,33 @@
+/**
+ * How an AI client marks a model for Payanda (plm.payandalab.com). Sent as the
+ * MCP server's instructions and as the resource `sysml://reference/payanda`.
+ * Payanda's own write logic (revision, lifecycle, envelope, evidence) stays in
+ * Payanda: this text only tells the client what to write when it models.
+ */
+export const PAYANDA_GUIDE = `# Modeling for Payanda (plm)
+
+Payanda reads the Systemodel projects that their owner linked to Payanda (list_projects shows \`payandaLinked: true\`). In such a project:
+
+- **PayandaCore is a shared library.** Use it with \`private import PayandaCore::*;\`. Do not create a PayandaCore file: a project-local copy replaces the shared library.
+- **A part def becomes a Payanda part (Item) only with \`@PayandaItem\`.** Mark the definitions that get a part number: things that are built, bought or delivered. Leave logical, functional and abstract definitions unmarked; Payanda still reads them as system elements.
+- **Discipline:** derive a marked part def from \`MekanikParca\` (mechanical), \`ElektronikKart\` (electronic board) or \`YazilimBileseni\` (software).
+- **Product tree (E-BOM):** a part usage inside a marked part def is a BOM line when its type is also a marked part def.
+
+\`\`\`sysml
+package QueueCallerModel {
+  private import PayandaCore::*;
+  part def Govde :> MekanikParca {
+    @PayandaItem { partNumber = "QC-GVD-0001"; revision = "A"; lifecycle = LifecycleState::draft; }
+    attribute envelopeLength = 120 [mm];
+  }
+  part def Cihaz {
+    @PayandaItem { partNumber = "QC-CHZ-0001"; revision = "A"; lifecycle = LifecycleState::draft; }
+    part govde : Govde;
+  }
+}
+\`\`\`
+
+Rules for \`@PayandaItem\`:
+- \`partNumber\`: upper-case letters, digits and \`-\` (3–40 characters), unique across all Payanda projects. Payanda's MCP tool \`next_part_number\` gives a free one. Never change or reuse an existing part number: a new number is a new part.
+- \`revision\` and \`lifecycle\`: write \`revision = "A"; lifecycle = LifecycleState::draft;\` when you add the mark, and do not edit them afterwards. Payanda plm owns them and changes them through an engineering change order (MDE).
+- After a write, \`get_diagnostics\` shows whether the model is valid; Payanda reads a project only when all its files parse.`;
