@@ -2,7 +2,7 @@
 
 ## What This Project Is
 
-Systemodel is a web-based SysML v2 modeling platform. It parses SysML v2 text, generates AST, lays out diagrams, and provides AI-assisted editing via chat and MCP. It runs as a pnpm monorepo: five TypeScript packages, the Java `sysml-pilot` service, and the static sites `landing` and `payanda-lab`. Production: https://systemodel.com.
+Systemodel is a web-based SysML v2 modeling platform. It parses SysML v2 text, generates AST, lays out diagrams, and provides AI-assisted editing via chat and MCP. It runs as a pnpm monorepo: five TypeScript packages, the Java `sysml-pilot` service, and the static site `payanda-lab` (system2product.com moved to `mhlscvk/system2product` on 2026-12-16). Production: https://systemodel.com.
 
 ## Working in this repo (agents, cloud sessions)
 
@@ -402,7 +402,7 @@ PM2 manages services. Always use `pm2 start ecosystem.config.cjs` (not `pm2 rest
   - `deploy`: runs only on pushes to master, in the `production` environment.
 - **Deploy:** the job SSHes as a key restricted with `command="/usr/local/sbin/systemodel-deploy",restrict` (source: `scripts/ci/systemodel-deploy`; reinstall it by hand after editing). That wrapper validates `deploy|rollback <sha>` / `status`, takes a lock, checks the commit is on master, and runs `scripts/ci/server-deploy.sh` from origin/master.
 - **`server-deploy.sh`:**
-  - Rebuilds and reloads only what changed (install, prisma, packages, web build-and-swap that keeps old chunks for 14 days, pilot, landing, payanda-lab).
+  - Rebuilds and reloads only what changed (install, prisma, packages, web build-and-swap that keeps old chunks for 14 days, pilot, payanda-lab).
   - Then health: `/ready` plus `scripts/health-check.sh`.
   - On failure it moves back to the previous commit, rebuilds, rechecks, and the job ends red.
   - Log: `/var/log/systemodel-deploy.log`.

@@ -28,7 +28,7 @@ alanına otomatik yazılıyor.
 
 İki ikincil form (`/tesekkur`'daki e-posta bırakma, `/randevu`'daki alternatif
 saat talebi) **mailto: ile interim çözüm** — System2Product landing'in
-(`packages/landing/src/pages/iletisim.astro`) kullandığı aynı stopgap deseni:
+(`mhlscvk/system2product` deposunda `src/pages/iletisim.astro`) kullandığı aynı stopgap deseni:
 `action="mailto:info@payandalab.com" method="post" enctype="text/plain"`.
 Gerçek bir backend/Resend entegrasyonu kurulana kadar bu şekilde kalacak.
 

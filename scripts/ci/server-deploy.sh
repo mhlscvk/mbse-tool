@@ -105,9 +105,6 @@ apply() {
     bash packages/sysml-pilot/scripts/fetch-pilot.sh
     reload+=(sysml-pilot)
   fi
-  if [ $all = 1 ] || changed packages/landing; then
-    log "landing"; pnpm --filter @systemodel/landing build
-  fi
   if [ $all = 1 ] || changed packages/payanda-lab; then
     log "payanda-lab"; pnpm --filter @systemodel/payanda-lab build
   fi
