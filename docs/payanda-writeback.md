@@ -58,7 +58,7 @@ Metadata, attribute and addPart edits can be mixed in one request (one commit). 
 | 409 | `{"error": "…", "element": "…"}` | the element's text changed since `baseCommit`, the element is gone, or a file changed during the write |
 | 422 | `{"error": "…", "element"?: "…"}` | metadata, field or attribute not allowlisted, not a `@PayandaItem` part def, invalid value, the element is not such a metadata usage or lacks the field, or the edit would add an error |
 | 401 | `{"error": "…"}` | no token, or a token of another scope |
-| 403 | `{"error": "…"}` | a JWT or full MCP token (this endpoint needs its own scope), or not the caller's own personal project |
+| 403 | `{"error": "…"}` | a JWT or full MCP token (this endpoint needs its own scope), or a project that is neither linked to Payanda nor the caller's own personal project |
 | 404 | `{"error": "…"}` | unknown project |
 | 503 | `{"error": "…"}` | SysML pilot or diagnostics unavailable; nothing written |
 
@@ -76,7 +76,7 @@ Metadata, attribute and addPart edits can be mixed in one request (one commit). 
 - **Locating:** the SysML pilot parses the project's current files with the same namespace and file names as a commit parse, so the `@id`s are the commit's. `/parse` with `locate: [ids]` returns each element's file and character range and its features' value ranges (`ModelExporter.writeLocation`). Only those value ranges are replaced; comments, whitespace and line ends stay byte for byte.
 - **Conflict:** with `baseCommit`, the element is located in that commit's snapshot too; its text must be identical now. Other changes in the file are not a conflict. `baseCommit: null` uses the current files.
 - **Atomic:** all edits are validated together; a new error from the Systemodel parser or the pilot in any file refuses the whole request (existing errors and warnings do not). The files are written in one transaction that fails if any changed meanwhile, then frozen into one commit: `source = payanda-writeback`, author = the token's owner, description = `message`. The commit is parsed like any other (`x-systemodel-parse`).
-- **Access:** the token owner's own personal (USER) projects only, like MCP writes.
+- **Access** (decision 2026-12-16): any project linked to Payanda (`payandaLinked`, set by its owner with "Payanda'ya bağla"; never a system project), plus the token owner's own personal (USER) projects. Linking a project is the owner's consent that Payanda plm owns these allowlisted values in it; the commit's author is still the token's owner. MCP writes stay owner-only.
 
 ## Token
 
