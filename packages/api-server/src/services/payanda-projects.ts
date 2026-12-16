@@ -12,6 +12,7 @@ import { prisma } from '../db.js';
 import { isAdmin } from '../lib/auth-helpers.js';
 import { NotFound, Forbidden } from '../lib/errors.js';
 import { projectUuid } from '../lib/sysml-uuid.js';
+import { shareReadersFor } from './project-share-ops.js';
 
 export interface PayandaReader { id: string; email: string }
 export interface LinkedProject {
@@ -23,7 +24,7 @@ export interface LinkedProject {
 
 type ProjectRow = {
   id: string; name: string; sysmlUuid: string | null; isSystem: boolean;
-  projectType: string; ownerId: string; startupId: string | null;
+  projectType: string; ownerId: string; startupId: string | null; parentId: string | null;
 };
 
 /** Set or clear the link. Same people who may administer the project. */
@@ -53,12 +54,13 @@ export async function setPayandaLink(projectId: string, userId: string, userRole
 export async function listLinkedProjects(userId: string, userRole?: string): Promise<LinkedProject[]> {
   const rows: ProjectRow[] = await prisma.project.findMany({
     where: { payandaLinked: true },
-    select: { id: true, name: true, sysmlUuid: true, isSystem: true, projectType: true, ownerId: true, startupId: true },
+    select: { id: true, name: true, sysmlUuid: true, isSystem: true, projectType: true, ownerId: true, startupId: true, parentId: true },
   });
   if (rows.length === 0) return [];
 
   const startupIds = [...new Set(rows.map(r => r.startupId).filter((s): s is string => !!s))];
-  const [members, admins, owners] = await Promise.all([
+  const userRows = rows.filter(r => !r.isSystem && r.projectType === 'USER');
+  const [members, admins, owners, sharedReaders] = await Promise.all([
     startupIds.length
       ? prisma.startupMember.findMany({
         where: { startupId: { in: startupIds } },
@@ -69,6 +71,7 @@ export async function listLinkedProjects(userId: string, userRole?: string): Pro
     prisma.user.findMany({
       where: { id: { in: [...new Set(rows.map(r => r.ownerId))] } }, select: { id: true, email: true },
     }),
+    shareReadersFor(userRows.map(r => ({ id: r.id, parentId: r.parentId }))),
   ]);
   const ownerById = new Map(owners.map(u => [u.id, u]));
   const byStartup = new Map<string, PayandaReader[]>();
@@ -79,10 +82,11 @@ export async function listLinkedProjects(userId: string, userRole?: string): Pro
   }
 
   const readersOf = (r: ProjectRow): PayandaReader[] => {
-    // assertProjectAccess: STARTUP → members; otherwise (USER, fallback) → owner; admins read all.
+    // assertProjectAccess: STARTUP → members; USER → owner + accepted shares; otherwise → owner; admins read all.
     const base = r.projectType === 'STARTUP' && r.startupId
       ? byStartup.get(r.startupId) ?? []
-      : [ownerById.get(r.ownerId)].filter((u): u is PayandaReader => !!u);
+      : [ownerById.get(r.ownerId), ...(r.projectType === 'USER' ? sharedReaders.get(r.id) ?? [] : [])]
+        .filter((u): u is PayandaReader => !!u);
     const seen = new Map<string, PayandaReader>();
     for (const u of [...base, ...admins]) seen.set(u.id, { id: u.id, email: u.email.toLowerCase() });
     return [...seen.values()].sort((a, b) => a.id.localeCompare(b.id));

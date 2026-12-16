@@ -417,6 +417,7 @@ export default function EditorPage() {
       .then((p) => {
         setProjectName(p.name);
         if (p.isSystem && !isAdmin) setReadOnly(true);
+        if (p.shareRole === 'VIEWER') setReadOnly(true); // shared with the user to view only
         if (p.projectType === 'STARTUP') {
           setIsStartupProject(true);
           setReadOnly(true); // read-only until user checks out elements

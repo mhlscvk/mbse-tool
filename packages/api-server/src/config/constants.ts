@@ -42,6 +42,11 @@ export const RATE_LIMIT = {
 // ── Project ──────────────────────────────────────────────────────────────────
 export const MAX_PROJECT_DEPTH = 2;
 
+// ── Project sharing (services/project-share-ops.ts) ─────────────────────────
+export const MAX_SHARES_PER_PROJECT = 50;                       // pending + accepted
+export const MAX_SHARE_INVITES_PER_DAY = 30;                    // per inviter, rolling 24 h
+export const SHARE_INVITE_TTL_MS = 30 * 24 * 60 * 60 * 1000;    // pending invitation expires after 30 days
+
 // ── Bug Reports ─────────────────────────────────────────────────────────────
 export const MAX_BUG_SCREENSHOT_BYTES = 5 * 1024 * 1024;  // 5 MB
 export const MAX_BUG_REPORTS_PER_HOUR = 5;

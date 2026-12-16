@@ -7,6 +7,7 @@ import { asyncHandler, NotFound, Forbidden, BadRequest } from '../lib/errors.js'
 import { MAX_PROJECT_DEPTH } from '../config/constants.js';
 import { generateProjectDisplayId, generateFileDisplayId, projectOwnerRef } from '../lib/id-generator.js';
 import { setPayandaLink } from '../services/payanda-projects.js';
+import * as shareOps from '../services/project-share-ops.js';
 
 const router: IRouter = Router();
 
@@ -20,18 +21,28 @@ const createSchema = z.object({
 
 router.use(requireAuth);
 
-/** Check if the current user can access a project. Throws NotFound if not. */
-async function assertAccess(project: { ownerId: string; isSystem: boolean; projectType: string; startupId: string | null }, userId: string, userRole?: string) {
-  if (isAdmin(userRole)) return;
-  if (project.isSystem) return; // readable by all
+type AccessProject = { id: string; parentId: string | null; ownerId: string; isSystem: boolean; projectType: string; startupId: string | null };
+
+/**
+ * Check if the current user can access a project. Throws NotFound if not.
+ * Returns the share role when the access comes from a project share.
+ */
+async function assertAccess(project: AccessProject, userId: string, userRole?: string): Promise<shareOps.ShareRole | null> {
+  if (isAdmin(userRole)) return null;
+  if (project.isSystem) return null; // readable by all
   if (project.projectType === 'STARTUP' && project.startupId) {
     const membership = await prisma.startupMember.findUnique({
       where: { startupId_userId: { startupId: project.startupId, userId } },
     });
     if (!membership) throw NotFound('Project');
-    return;
+    return null;
   }
-  if (project.ownerId !== userId) throw NotFound('Project');
+  if (project.ownerId === userId) return null;
+  const role = project.projectType === 'USER'
+    ? await shareOps.shareRoleFor(project.id, project.parentId, userId)
+    : null;
+  if (!role) throw NotFound('Project');
+  return role;
 }
 
 /** Check if user can write to a project. Throws NotFound/Forbidden if not. */
@@ -66,16 +77,18 @@ function buildTree(projects: ProjectRow[]): ProjectTreeNode[] {
   return roots;
 }
 
-// List all projects as a tree (user's own + system + startup projects where member)
+// List all projects as a tree (user's own + system + startup projects where member + shared with the user)
 router.get('/', asyncHandler(async (req: AuthRequest, res) => {
-  const admin = isAdmin(req.userRole);
-
   // Get user's startup memberships
   const memberships = await prisma.startupMember.findMany({
     where: { userId: req.userId },
     select: { startupId: true },
   });
   const startupIds = memberships.map(m => m.startupId);
+
+  // Projects shared with the user (accepted shares and their subprojects)
+  const shared = await shareOps.sharedProjectsFor(req.userId!);
+  const sharedIds = [...shared.keys()];
 
   // Admins see the same scoped projects as regular users in the normal listing.
   // Cross-user visibility is only available via /api/admin/users/:id/projects.
@@ -84,6 +97,7 @@ router.get('/', asyncHandler(async (req: AuthRequest, res) => {
       { ownerId: req.userId, projectType: 'USER' as const },
       { isSystem: true },
       ...(startupIds.length > 0 ? [{ startupId: { in: startupIds }, projectType: 'STARTUP' as const }] : []),
+      ...(sharedIds.length > 0 ? [{ id: { in: sharedIds }, projectType: 'USER' as const }] : []),
     ],
   };
 
@@ -92,7 +106,23 @@ router.get('/', asyncHandler(async (req: AuthRequest, res) => {
     orderBy: { name: 'asc' },
     include: { _count: { select: { files: true, children: true } } },
   });
-  res.json({ data: buildTree(projects) });
+
+  // How many addresses each of the user's own projects is shared with (owner's view only)
+  const ownIds = projects.filter(p => p.ownerId === req.userId && p.projectType === 'USER').map(p => p.id);
+  const shareCounts = ownIds.length
+    ? await prisma.projectShare.groupBy({ by: ['projectId'], where: { projectId: { in: ownIds } }, _count: { _all: true } })
+    : [];
+  const countById = new Map(shareCounts.map(c => [c.projectId, c._count._all]));
+
+  const rows = projects.map((p) => {
+    const info = p.ownerId === req.userId ? undefined : shared.get(p.id);
+    if (info) {
+      return { ...p, shareRole: info.role, shareId: info.shareId ?? null, sharedBy: info.sharedBy };
+    }
+    const shareCount = countById.get(p.id);
+    return shareCount ? { ...p, shareCount } : p;
+  });
+  res.json({ data: buildTree(rows) });
 }));
 
 // Create project (optionally nested under parentId)
@@ -175,8 +205,8 @@ router.get('/:id', asyncHandler(async (req: AuthRequest, res) => {
     },
   });
   if (!project) throw NotFound('Project');
-  await assertAccess(project, req.userId!, req.userRole);
-  res.json({ data: project });
+  const shareRole = await assertAccess(project, req.userId!, req.userRole);
+  res.json({ data: shareRole ? { ...project, shareRole } : project });
 }));
 
 // Rename project (blocked for system projects unless admin)
@@ -198,6 +228,36 @@ router.patch('/:id/payanda', asyncHandler(async (req: AuthRequest, res) => {
   const body = z.object({ linked: z.boolean() }).parse(req.body);
   const updated = await setPayandaLink(req.params.id, req.userId!, req.userRole, body.linked);
   res.json({ data: updated });
+}));
+
+// ── Sharing (owner only; the invited person accepts, then the owner confirms) ────────────────────
+
+const shareRoleSchema = z.enum(['VIEWER', 'EDITOR']);
+const createShareSchema = z.object({ email: z.string().trim().email().max(254), role: shareRoleSchema.default('VIEWER') });
+
+router.get('/:id/shares', asyncHandler(async (req: AuthRequest, res) => {
+  res.json({ data: await shareOps.listShares(req.params.id, req.userId!) });
+}));
+
+router.post('/:id/shares', asyncHandler(async (req: AuthRequest, res) => {
+  const body = createShareSchema.parse(req.body);
+  const share = await shareOps.createShare(req.params.id, req.userId!, body.email, body.role);
+  res.status(201).json({ data: share });
+}));
+
+router.patch('/:id/shares/:shareId', asyncHandler(async (req: AuthRequest, res) => {
+  const body = z.object({ role: shareRoleSchema }).parse(req.body);
+  res.json({ data: await shareOps.updateShareRole(req.params.id, req.params.shareId, req.userId!, body.role) });
+}));
+
+// The invited person accepted; the owner confirms and access opens.
+router.post('/:id/shares/:shareId/confirm', asyncHandler(async (req: AuthRequest, res) => {
+  res.json({ data: await shareOps.confirmShare(req.params.id, req.params.shareId, req.userId!) });
+}));
+
+router.delete('/:id/shares/:shareId', asyncHandler(async (req: AuthRequest, res) => {
+  await shareOps.revokeShare(req.params.id, req.params.shareId, req.userId!);
+  res.status(204).send();
 }));
 
 // Download project (allowed for system projects)

@@ -7,9 +7,11 @@ vi.mock('../db.js', () => ({
     user: { findMany: vi.fn() },
   },
 }));
+vi.mock('./project-share-ops.js', () => ({ shareReadersFor: vi.fn(async () => new Map()) }));
 
 import { prisma } from '../db.js';
 import { setPayandaLink, listLinkedProjects } from './payanda-projects.js';
+import { shareReadersFor } from './project-share-ops.js';
 
 const p = prisma as any;
 const U = (id: string) => ({ id, email: `${id.toUpperCase()}@x.com` });
@@ -88,6 +90,13 @@ describe('listLinkedProjects', () => {
     const m = list.find(x => x.name === 'Mine')!;
     expect(m.readers.map(r => r.id)).toEqual(['admin', 'alice']);
     expect(list.some(x => x.name === 'Dave')).toBe(false);
+  });
+
+  it('gives a personal project also to the people it is shared with', async () => {
+    (shareReadersFor as any).mockResolvedValueOnce(new Map([['p4', [U('erin')]]]));
+    const list = await listLinkedProjects('erin', 'EDITOR');
+    expect(list.map(x => x.name).sort()).toEqual(['Dave', 'Lib']);
+    expect(list.find(x => x.name === 'Dave')!.readers.map(r => r.id)).toEqual(['admin', 'dave', 'erin']);
   });
 
   it('shows a site admin every linked project', async () => {

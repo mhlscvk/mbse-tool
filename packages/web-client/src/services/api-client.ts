@@ -33,7 +33,8 @@ async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
       signal: controller.signal,
     });
 
-    const json = await res.json();
+    // 204 No Content (deletes) has no body to parse.
+    const json = res.status === 204 ? {} : await res.json();
 
     if (!res.ok) {
       // Auto-logout on expired/invalid token (use store flag to prevent multiple redirects)
@@ -106,6 +107,39 @@ export const api = {
       request<import('@systemodel/shared-types').Project>(`/projects/${id}/payanda`, {
         method: 'PATCH', body: JSON.stringify({ linked }),
       }),
+    /** Owner: who a personal project is shared with. */
+    shares: {
+      list: (id: string) =>
+        request<import('@systemodel/shared-types').ProjectShare[]>(`/projects/${id}/shares`),
+      create: (id: string, email: string, role: import('@systemodel/shared-types').ProjectShareRole) =>
+        request<import('@systemodel/shared-types').ProjectShare>(`/projects/${id}/shares`, {
+          method: 'POST', body: JSON.stringify({ email, role }),
+        }),
+      updateRole: (id: string, shareId: string, role: import('@systemodel/shared-types').ProjectShareRole) =>
+        request<import('@systemodel/shared-types').ProjectShare>(`/projects/${id}/shares/${shareId}`, {
+          method: 'PATCH', body: JSON.stringify({ role }),
+        }),
+      confirm: (id: string, shareId: string) =>
+        request<import('@systemodel/shared-types').ProjectShare>(`/projects/${id}/shares/${shareId}/confirm`, {
+          method: 'POST', body: '{}',
+        }),
+      revoke: (id: string, shareId: string) =>
+        request<void>(`/projects/${id}/shares/${shareId}`, { method: 'DELETE' }),
+    },
+  },
+  /** Invited person: answer invitations and leave shared projects. */
+  projectShares: {
+    invitations: () =>
+      request<import('@systemodel/shared-types').ProjectShareInvitation[]>('/project-shares/invitations'),
+    awaitingConfirmation: () =>
+      request<import('@systemodel/shared-types').ProjectShareAwaiting[]>('/project-shares/awaiting-confirmation'),
+    accept: (shareId: string) =>
+      request<{ projectId: string; role: import('@systemodel/shared-types').ProjectShareRole }>(
+        `/project-shares/${shareId}/accept`, { method: 'POST', body: '{}' }),
+    decline: (shareId: string) =>
+      request<void>(`/project-shares/${shareId}/decline`, { method: 'POST', body: '{}' }),
+    leave: (shareId: string) =>
+      request<void>(`/project-shares/${shareId}`, { method: 'DELETE' }),
   },
   files: {
     list: (projectId: string) =>

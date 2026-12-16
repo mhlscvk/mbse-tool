@@ -1,6 +1,7 @@
 import * as fileOps from '../services/file-ops.js';
 import { prisma } from '../db.js';
 import { assertProjectAccess } from '../lib/auth-helpers.js';
+import { sharedProjectsFor } from '../services/project-share-ops.js';
 
 /** Canonical tool definitions — provider-agnostic JSON Schema format */
 export const AI_TOOLS = [
@@ -96,9 +97,17 @@ export async function executeToolCall(userId: string, toolName: string, args: Re
               include: { _count: { select: { files: true } } },
             })
           : [];
+        const sharedIds = [...(await sharedProjectsFor(userId)).keys()];
+        const sharedProjects = sharedIds.length > 0
+          ? await prisma.project.findMany({
+              where: { id: { in: sharedIds }, projectType: 'USER' },
+              orderBy: { updatedAt: 'desc' },
+              include: { _count: { select: { files: true } } },
+            })
+          : [];
         // Deduplicate by id
         const seen = new Set<string>();
-        const all = [...ownProjects, ...systemProjects, ...startupProjects].filter(p => {
+        const all = [...ownProjects, ...systemProjects, ...startupProjects, ...sharedProjects].filter(p => {
           if (seen.has(p.id)) return false;
           seen.add(p.id);
           return true;
@@ -121,7 +130,7 @@ export async function executeToolCall(userId: string, toolName: string, args: Re
       }
 
       case 'update_file': {
-        await fileOps.readFileWithAccessCheck(args.fileId, userId, userRole);
+        await fileOps.readFileWithWriteCheck(args.fileId, userId, userRole);
         const updated = await fileOps.updateFileContent(args.fileId, args.content as string, userId, 'ai_chat');
         return { result: `File "${updated.name}" updated (${updated.size} bytes)`, isError: false };
       }

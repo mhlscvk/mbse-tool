@@ -11,6 +11,7 @@
  */
 import { prisma } from '../db.js';
 import { assertProjectAccess } from '../lib/auth-helpers.js';
+import { sharedProjectsFor } from './project-share-ops.js';
 import { projectUuid, mainBranchUuid, UUID_RE } from '../lib/sysml-uuid.js';
 import { SYSML_PAGE_SIZE_DEFAULT, SYSML_PAGE_SIZE_MAX, SYSML_PARSE_WAIT_MS } from '../config/constants.js';
 import { ensureInitialCommit } from './sysml-commits.js';
@@ -107,11 +108,13 @@ function storeSysmlUuid(r: ProjectRow): Promise<unknown> {
 export async function listProjects(userId: string, page: Page) {
   const memberships = await prisma.startupMember.findMany({ where: { userId }, select: { startupId: true } });
   const startupIds = memberships.map(m => m.startupId);
+  const sharedIds = [...(await sharedProjectsFor(userId)).keys()];
   const rows: ProjectRow[] = await prisma.project.findMany({
     where: {
       OR: [
         { ownerId: userId },
         ...(startupIds.length ? [{ projectType: 'STARTUP' as const, startupId: { in: startupIds } }] : []),
+        ...(sharedIds.length ? [{ projectType: 'USER' as const, id: { in: sharedIds } }] : []),
       ],
     },
     select: PROJECT_SELECT,

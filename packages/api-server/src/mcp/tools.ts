@@ -4,6 +4,8 @@ import { prisma } from '../db.js';
 import * as fileOps from '../services/file-ops.js';
 import * as diagnosticsOps from '../services/diagnostics-ops.js';
 import { createUserProject } from '../services/project-ops.js';
+import { sharedProjectsFor } from '../services/project-share-ops.js';
+import { assertProjectAccess } from '../lib/auth-helpers.js';
 import * as sysmlApi from '../services/sysml-api.js';
 import { commitParseStatus } from '../services/sysml-commits.js';
 import { MCP_SYSML_API_DEFAULT_PAGE_SIZE, MCP_SYSML_API_MAX_CHARS } from '../config/constants.js';
@@ -47,18 +49,29 @@ export function registerTools(server: McpServer, userId: string, userRole?: stri
   // ─── list_projects ──────────────────────────────────────────────────────────
   server.tool(
     'list_projects',
-    'List all SysML projects owned by the authenticated user',
+    'List the SysML projects of the authenticated user: their own projects and the projects others shared with them '
+      + '(those carry "sharedBy" and "shareRole"; VIEWER is read-only, and MCP writes only to your own projects)',
     {},
     async () => {
+      const shared = await sharedProjectsFor(userId);
       const projects = await prisma.project.findMany({
-        where: { ownerId: userId },
+        where: {
+          OR: [
+            { ownerId: userId },
+            ...(shared.size ? [{ id: { in: [...shared.keys()] }, projectType: 'USER' as const }] : []),
+          ],
+        },
         orderBy: { updatedAt: 'desc' },
         include: { _count: { select: { files: true } } },
       });
-      return mcpText(JSON.stringify(projects.map((p: { id: string; name: string; description: string | null; _count: { files: number }; updatedAt: Date }) => ({
-        id: p.id, name: p.name, description: p.description,
-        fileCount: p._count.files, updatedAt: p.updatedAt.toISOString(),
-      })), null, 2));
+      return mcpText(JSON.stringify(projects.map((p: { id: string; name: string; description: string | null; ownerId: string; _count: { files: number }; updatedAt: Date }) => {
+        const info = p.ownerId === userId ? undefined : shared.get(p.id);
+        return {
+          id: p.id, name: p.name, description: p.description,
+          fileCount: p._count.files, updatedAt: p.updatedAt.toISOString(),
+          ...(info ? { sharedBy: info.sharedBy.email, shareRole: info.role } : {}),
+        };
+      }), null, 2));
     },
   );
 
@@ -68,8 +81,8 @@ export function registerTools(server: McpServer, userId: string, userRole?: stri
     'List all SysML files in a project',
     { projectId: z.string().describe('The project ID') },
     async ({ projectId }) => {
-      const project = await prisma.project.findFirst({ where: { id: projectId, ownerId: userId } });
-      if (!project) return mcpText('Error: Project not found or access denied', true);
+      const access = await assertProjectAccess(projectId, userId, userRole);
+      if (!access.allowed) return mcpText('Error: Project not found or access denied', true);
       const files = await fileOps.listFiles(projectId);
       return mcpText(JSON.stringify(files.map((f: { id: string; name: string; size: number; updatedAt: Date }) => ({
         id: f.id, name: f.name, size: f.size, updatedAt: f.updatedAt.toISOString(),
@@ -169,8 +182,8 @@ export function registerTools(server: McpServer, userId: string, userRole?: stri
       query: z.string().min(1).max(500).describe('Text to search for (case-insensitive)'),
     },
     async ({ projectId, query }) => {
-      const project = await prisma.project.findFirst({ where: { id: projectId, ownerId: userId } });
-      if (!project) return mcpText('Error: Project not found or access denied', true);
+      const access = await assertProjectAccess(projectId, userId, userRole);
+      if (!access.allowed) return mcpText('Error: Project not found or access denied', true);
 
       const matches = await fileOps.searchFiles(projectId, query);
       if (!matches.length) return mcpText(`No matches found for "${query}"`);

@@ -6,7 +6,8 @@ import { useAuthStore } from '../store/auth.js';
 import { useTheme } from '../store/theme.js';
 import { useI18nStore } from '../store/i18n.js';
 import Header from '../components/Layout/Header.js';
-import type { Project, SysMLFile, Startup, ProjectType } from '@systemodel/shared-types';
+import ShareDialog from '../components/Projects/ShareDialog.js';
+import type { Project, SysMLFile, Startup, ProjectType, ProjectShareInvitation, ProjectShareAwaiting } from '@systemodel/shared-types';
 
 // ─── Context Menu ────────────────────────────────────────────────────────────
 
@@ -69,7 +70,10 @@ export default function ProjectsPage() {
   const [error, setError] = useState('');
   const [contextMenu, setContextMenu] = useState<ContextMenuState | null>(null);
   const [collapsed, setCollapsed] = useState<Record<string, boolean>>({});
-  const [projectFilter, setProjectFilter] = useState<'all' | 'SYSTEM' | 'STARTUP' | 'USER'>('all');
+  const [projectFilter, setProjectFilter] = useState<'all' | 'SYSTEM' | 'STARTUP' | 'USER' | 'SHARED'>('all');
+  const [shareTarget, setShareTarget] = useState<Project | null>(null);
+  const [invitations, setInvitations] = useState<ProjectShareInvitation[]>([]);
+  const [awaiting, setAwaiting] = useState<ProjectShareAwaiting[]>([]);
   const [userStartups, setUserStartups] = useState<Startup[]>([]);
   const [createTarget, setCreateTarget] = useState<'personal' | string>('personal'); // 'personal' or startupId
 
@@ -85,10 +89,80 @@ export default function ProjectsPage() {
     }
   };
 
+  const refreshInvitations = () => {
+    api.projectShares.invitations().then(setInvitations).catch(() => {});
+    api.projectShares.awaitingConfirmation().then(setAwaiting).catch(() => {});
+  };
+
   useEffect(() => {
     refreshProjects().finally(() => setLoading(false));
     api.startups.list().then(setUserStartups).catch(() => {});
+    refreshInvitations();
   }, []);
+
+  /** Files of this project can be changed by the user (view-only shares and, for non-admins, system projects cannot). */
+  const canWrite = (p: Project | null) => !!p && (!p.isSystem || isAdmin) && p.shareRole !== 'VIEWER';
+
+  const acceptInvitation = async (inv: ProjectShareInvitation) => {
+    setError('');
+    try {
+      await api.projectShares.accept(inv.id);
+      // Waits for the owner's confirmation; shown as such until then.
+      setInvitations((prev) => prev.map((i) => (i.id === inv.id ? { ...i, status: 'AWAITING_OWNER' as const } : i)));
+    } catch (e) {
+      setError(e instanceof Error ? e.message : tr('share.err_accept'));
+      refreshInvitations();
+    }
+  };
+
+  const withdrawAcceptance = async (inv: ProjectShareInvitation) => {
+    if (!confirm(tr('share.confirm_withdraw', { name: inv.projectName }))) return;
+    setError('');
+    try {
+      await api.projectShares.leave(inv.id);
+      setInvitations((prev) => prev.filter((i) => i.id !== inv.id));
+    } catch (e) {
+      setError(e instanceof Error ? e.message : tr('share.err_withdraw'));
+      refreshInvitations();
+    }
+  };
+
+  const confirmAwaiting = async (a: ProjectShareAwaiting) => {
+    setError('');
+    try {
+      await api.projects.shares.confirm(a.projectId, a.id);
+      setAwaiting((prev) => prev.filter((x) => x.id !== a.id));
+      await refreshProjects();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : tr('share.err_confirm'));
+      refreshInvitations();
+    }
+  };
+
+  const rejectAwaiting = async (a: ProjectShareAwaiting) => {
+    if (!confirm(tr('share.confirm_remove', { email: a.email }))) return;
+    setError('');
+    try {
+      await api.projects.shares.revoke(a.projectId, a.id);
+      setAwaiting((prev) => prev.filter((x) => x.id !== a.id));
+      await refreshProjects();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : tr('share.err_remove'));
+      refreshInvitations();
+    }
+  };
+
+  const declineInvitation = async (inv: ProjectShareInvitation) => {
+    if (!confirm(tr('share.confirm_decline', { name: inv.projectName }))) return;
+    setError('');
+    try {
+      await api.projectShares.decline(inv.id);
+      setInvitations((prev) => prev.filter((i) => i.id !== inv.id));
+    } catch (e) {
+      setError(e instanceof Error ? e.message : tr('share.err_decline'));
+      refreshInvitations();
+    }
+  };
 
   const selectProject = async (project: Project) => {
     setSelectedProject(project);
@@ -167,7 +241,7 @@ export default function ProjectsPage() {
     e.preventDefault();
     e.stopPropagation();
     setDragOver(false);
-    if (!selectedProject) return;
+    if (!canWrite(selectedProject)) return;
     const droppedFiles = Array.from(e.dataTransfer.files).filter(
       (f) => f.name.endsWith('.sysml') || f.name.endsWith('.txt') || f.type === 'text/plain',
     );
@@ -243,6 +317,19 @@ export default function ProjectsPage() {
     }
   };
 
+  const leaveShare = async (project: Project) => {
+    if (!project.shareId) return;
+    if (!confirm(tr('share.confirm_leave', { name: project.name }))) return;
+    try {
+      await api.projectShares.leave(project.shareId);
+      await refreshProjects();
+      setSelectedProject(null);
+      setFiles([]);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : tr('share.err_leave'));
+    }
+  };
+
   const downloadProject = (project: Project) => {
     const token = useAuthStore.getState().token;
     const url = api.projects.download(project.id);
@@ -270,9 +357,23 @@ export default function ProjectsPage() {
       });
       return;
     }
+    if (project.shareRole) {
+      // Shared with the user: project-level actions stay with the owner.
+      const items: ContextMenuItem[] = [
+        { label: tr('projects.menu_download'), onClick: () => downloadProject(project) },
+      ];
+      if (project.shareId) {
+        items.push({ label: tr('share.menu_leave'), onClick: () => leaveShare(project), danger: true });
+      }
+      setContextMenu({ x: e.clientX, y: e.clientY, items });
+      return;
+    }
     const items: ContextMenuItem[] = [
       { label: tr('projects.menu_rename'), onClick: () => renameProject(project) },
     ];
+    if (project.projectType === 'USER' && !project.isSystem && project.ownerId === user?.id) {
+      items.push({ label: tr('share.menu_share'), onClick: () => setShareTarget(project) });
+    }
     if (project.depth < 2) {
       items.push({ label: tr('projects.menu_new_subproject'), onClick: () => createSubproject(project) });
     }
@@ -285,7 +386,7 @@ export default function ProjectsPage() {
       { label: tr('projects.menu_delete'), onClick: () => deleteProject(project), danger: true },
     );
     setContextMenu({ x: e.clientX, y: e.clientY, items });
-  }, [projects, selectedProject, isAdmin]);
+  }, [projects, selectedProject, isAdmin, user]);
 
   // ─── File actions ────────────────────────────────────────────────────────
 
@@ -293,13 +394,13 @@ export default function ProjectsPage() {
     const result: { id: string; label: string }[] = [];
     for (const p of nodes) {
       const label = prefix ? `${prefix} / ${p.name}` : p.name;
-      result.push({ id: p.id, label });
+      if (canWrite(p)) result.push({ id: p.id, label });
       if (p.children?.length) {
         result.push(...collectProjects(p.children, label));
       }
     }
     return result;
-  }, []);
+  }, [isAdmin]);
 
   const moveFile = async (file: SysMLFile) => {
     if (!selectedProject) return;
@@ -391,7 +492,7 @@ export default function ProjectsPage() {
   const onFileContextMenu = useCallback((e: React.MouseEvent, file: SysMLFile) => {
     e.preventDefault();
     e.stopPropagation();
-    if (selectedProject?.isSystem && !isAdmin) {
+    if (!canWrite(selectedProject)) {
       setContextMenu({
         x: e.clientX, y: e.clientY,
         items: [
@@ -457,6 +558,19 @@ export default function ProjectsPage() {
           {project.projectType === 'STARTUP' && depth === 0 && (
             <span title={tr('projects.ent_badge_title')} style={{ fontSize: 9, background: t.warning, color: '#fff', borderRadius: 3, padding: '1px 4px', flexShrink: 0, display: 'inline-flex', alignItems: 'center', gap: 2 }}>&#128274; ENT</span>
           )}
+          {project.shareRole && depth === 0 && (
+            <span
+              title={tr('share.badge_shared_title', { owner: project.sharedBy?.name || project.sharedBy?.email || '', role: project.shareRole === 'EDITOR' ? tr('share.role_editor') : tr('share.role_viewer') })}
+              style={{ fontSize: 9, border: `1px solid ${t.info}`, color: t.info, borderRadius: 3, padding: '0 4px', flexShrink: 0 }}
+            >
+              {project.shareRole === 'EDITOR' ? tr('share.badge_editor') : tr('share.badge_viewer')}
+            </span>
+          )}
+          {!project.shareRole && (project.shareCount ?? 0) > 0 && (
+            <span title={tr('share.badge_owner_title', { count: project.shareCount })} style={{ fontSize: 9, border: `1px solid ${t.textSecondary}`, color: t.textSecondary, borderRadius: 3, padding: '0 4px', flexShrink: 0 }}>
+              {tr('share.badge_owner', { count: project.shareCount })}
+            </span>
+          )}
           {project.payandaLinked && (
             <span title={tr('projects.payanda_badge_title')} style={{ fontSize: 9, border: `1px solid ${t.textSecondary}`, color: t.textSecondary, borderRadius: 3, padding: '0 4px', flexShrink: 0 }}>Payanda</span>
           )}
@@ -479,6 +593,9 @@ export default function ProjectsPage() {
     <div style={{ height: '100%', display: 'flex', flexDirection: 'column', background: t.bg }}>
       <Header />
       {contextMenu && <ContextMenu menu={contextMenu} onClose={() => setContextMenu(null)} />}
+      {shareTarget && (
+        <ShareDialog project={shareTarget} onClose={() => setShareTarget(null)} onChanged={() => { refreshProjects(); refreshInvitations(); }} />
+      )}
       <div style={{ flex: 1, display: 'flex', flexDirection: 'row', overflow: 'hidden' }}>
         {/* Projects panel */}
         <div style={{
@@ -523,9 +640,68 @@ export default function ProjectsPage() {
               </div>
             )}
           </div>
+          {invitations.length > 0 && (
+            <div style={{ padding: '8px 12px', borderBottom: `1px solid ${t.border}`, background: t.accentBg }}>
+              <div style={{ color: t.text, fontSize: 11, fontWeight: 600, marginBottom: 6 }}>{tr('share.invitations_header')}</div>
+              {invitations.map((inv) => (
+                <div key={inv.id} style={{ marginBottom: 8 }}>
+                  <div style={{ color: t.text, fontSize: 12, wordBreak: 'break-word' }}>
+                    {tr('share.invitation_text', {
+                      who: inv.invitedBy.name ? `${inv.invitedBy.name} (${inv.invitedBy.email})` : inv.invitedBy.email,
+                      name: inv.projectName,
+                      role: inv.role === 'EDITOR' ? tr('share.role_editor') : tr('share.role_viewer'),
+                    })}
+                  </div>
+                  {inv.status === 'AWAITING_OWNER' ? (
+                    <div style={{ display: 'flex', gap: 6, marginTop: 4, alignItems: 'center' }}>
+                      <span style={{ color: t.info, fontSize: 11 }}>{tr('share.waiting_for_owner')}</span>
+                      <button onClick={() => withdrawAcceptance(inv)} style={{ background: t.btnBg, color: t.text, border: `1px solid ${t.btnBorder}`, borderRadius: 4, padding: '3px 10px', cursor: 'pointer', fontSize: 11 }}>
+                        {tr('share.withdraw')}
+                      </button>
+                    </div>
+                  ) : (
+                  <div style={{ display: 'flex', gap: 6, marginTop: 4 }}>
+                    <button onClick={() => acceptInvitation(inv)} style={{ background: t.accent, color: '#fff', border: 'none', borderRadius: 4, padding: '3px 10px', cursor: 'pointer', fontSize: 11 }}>
+                      {tr('share.accept')}
+                    </button>
+                    <button onClick={() => declineInvitation(inv)} style={{ background: t.btnBg, color: t.text, border: `1px solid ${t.btnBorder}`, borderRadius: 4, padding: '3px 10px', cursor: 'pointer', fontSize: 11 }}>
+                      {tr('share.decline')}
+                    </button>
+                  </div>
+                  )}
+                </div>
+              ))}
+            </div>
+          )}
+          {awaiting.length > 0 && (
+            <div style={{ padding: '8px 12px', borderBottom: `1px solid ${t.border}`, background: t.accentBg }}>
+              <div style={{ color: t.text, fontSize: 11, fontWeight: 600, marginBottom: 6 }}>{tr('share.awaiting_header')}</div>
+              {awaiting.map((a) => (
+                <div key={a.id} style={{ marginBottom: 8 }}>
+                  <div style={{ color: t.text, fontSize: 12, wordBreak: 'break-word' }}>
+                    {tr('share.awaiting_text', {
+                      who: a.userName ? `${a.userName} (${a.email})` : a.email,
+                      name: a.projectName,
+                      role: a.role === 'EDITOR' ? tr('share.role_editor') : tr('share.role_viewer'),
+                    })}
+                  </div>
+                  <div style={{ display: 'flex', gap: 6, marginTop: 4 }}>
+                    <button onClick={() => confirmAwaiting(a)} style={{ background: t.accent, color: '#fff', border: 'none', borderRadius: 4, padding: '3px 10px', cursor: 'pointer', fontSize: 11 }}>
+                      {tr('share.confirm')}
+                    </button>
+                    <button onClick={() => rejectAwaiting(a)} style={{ background: t.btnBg, color: t.text, border: `1px solid ${t.btnBorder}`, borderRadius: 4, padding: '3px 10px', cursor: 'pointer', fontSize: 11 }}>
+                      {tr('share.reject')}
+                    </button>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
           {/* Filter pills */}
           <div style={{ display: 'flex', gap: 4, padding: '8px 12px', borderBottom: `1px solid ${t.border}`, flexWrap: 'wrap' }}>
-            {(['all', 'SYSTEM', 'STARTUP', 'USER'] as const).map(f => (
+            {(['all', 'SYSTEM', 'STARTUP', 'USER', 'SHARED'] as const)
+              .filter(f => f !== 'SHARED' || projects.some(p => p.shareRole))
+              .map(f => (
               <button
                 key={f}
                 onClick={() => setProjectFilter(f)}
@@ -536,7 +712,7 @@ export default function ProjectsPage() {
                   borderRadius: 12, padding: '2px 10px', fontSize: 11, cursor: 'pointer',
                 }}
               >
-                {f === 'all' ? tr('projects.filter_all') : f === 'SYSTEM' ? tr('projects.filter_system') : f === 'STARTUP' ? tr('projects.filter_enterprise') : tr('projects.filter_personal')}
+                {f === 'all' ? tr('projects.filter_all') : f === 'SYSTEM' ? tr('projects.filter_system') : f === 'STARTUP' ? tr('projects.filter_enterprise') : f === 'SHARED' ? tr('share.filter_shared') : tr('projects.filter_personal')}
               </button>
             ))}
           </div>
@@ -552,12 +728,15 @@ export default function ProjectsPage() {
               const visible = projects.filter(p => !isHiddenLangSystemRoot(p));
               const filtered = projectFilter === 'all'
                 ? visible
-                : visible.filter(p => p.projectType === projectFilter);
+                : projectFilter === 'SHARED'
+                  ? visible.filter(p => p.shareRole)
+                  : visible.filter(p => p.projectType === projectFilter && !(projectFilter === 'USER' && p.shareRole));
               if (projectFilter === 'all') {
                 // Group by type
                 const system = filtered.filter(p => p.projectType === 'SYSTEM');
                 const enterprise = filtered.filter(p => p.projectType === 'STARTUP');
-                const personal = filtered.filter(p => p.projectType === 'USER');
+                const personal = filtered.filter(p => p.projectType === 'USER' && !p.shareRole);
+                const sharedWithMe = filtered.filter(p => p.shareRole);
                 return (
                   <>
                     {system.length > 0 && (
@@ -580,6 +759,12 @@ export default function ProjectsPage() {
                         {personal.map(p => <ProjectTreeItem key={p.id} project={p} depth={0} />)}
                       </>
                     )}
+                    {sharedWithMe.length > 0 && (
+                      <>
+                        <div style={{ padding: '6px 12px', fontSize: 10, color: t.textMuted, textTransform: 'uppercase', letterSpacing: 0.5, background: t.bgTertiary }}>{tr('share.section_shared')}</div>
+                        {sharedWithMe.map(p => <ProjectTreeItem key={p.id} project={p} depth={0} />)}
+                      </>
+                    )}
                   </>
                 );
               }
@@ -598,6 +783,13 @@ export default function ProjectsPage() {
                   {selectedProject.name}
                   {selectedProject.projectType === 'SYSTEM' && !isAdmin && <span style={{ color: t.textSecondary, fontSize: 11, marginLeft: 8 }}>{tr('projects.read_only')}</span>}
                   {selectedProject.projectType === 'SYSTEM' && isAdmin && <span style={{ color: t.textSecondary, fontSize: 11, marginLeft: 8 }}>{tr('projects.system_tag')}</span>}
+                  {selectedProject.shareRole && (
+                    <span style={{ color: t.info, fontSize: 11, marginLeft: 8 }}>
+                      {selectedProject.shareRole === 'VIEWER'
+                        ? tr('share.panel_viewer', { owner: selectedProject.sharedBy?.name || selectedProject.sharedBy?.email || '' })
+                        : tr('share.panel_editor', { owner: selectedProject.sharedBy?.name || selectedProject.sharedBy?.email || '' })}
+                    </span>
+                  )}
                   {selectedProject.projectType === 'STARTUP' && (
                     <span style={{ color: t.warning, fontSize: 11, marginLeft: 8, display: 'inline-flex', alignItems: 'center', gap: 4 }}>
                       &#128274; {tr('projects.enterprise_members_only')}
@@ -605,7 +797,7 @@ export default function ProjectsPage() {
                   )}
                 </span>
                 </div>
-                {(!selectedProject.isSystem || isAdmin) && (
+                {canWrite(selectedProject) && (
                   <div style={{ display: 'flex', gap: 6 }}>
                     <input
                       ref={fileInputRef}

@@ -1,11 +1,14 @@
 import { prisma } from '../db.js';
 import { NotFound, Forbidden } from './errors.js';
+import { shareRoleFor, type ShareRole } from '../services/project-share-ops.js';
 
 export interface ProjectAccess {
   allowed: boolean;
   isSystem: boolean;
   isAdmin: boolean;
   startupRole?: string | null;
+  /** Access through an accepted project share (VIEWER is read-only). */
+  shareRole?: ShareRole | null;
 }
 
 export function isAdmin(role?: string): boolean {
@@ -39,6 +42,11 @@ export async function assertProjectAccess(
     if (admin) {
       return { allowed: true, isSystem: false, isAdmin: true };
     }
+    // Shared with the user (accepted share of this project or an ancestor)
+    const shareRole = await shareRoleFor(project.id, project.parentId, userId);
+    if (shareRole) {
+      return { allowed: true, isSystem: false, isAdmin: false, shareRole };
+    }
     return { allowed: false, isSystem: false, isAdmin: admin };
   }
 
@@ -67,6 +75,7 @@ export async function assertProjectAccess(
 export function assertWriteAccess(access: ProjectAccess): void {
   if (!access.allowed) throw NotFound('Project');
   if (access.isSystem && !access.isAdmin) throw Forbidden();
+  if (access.shareRole === 'VIEWER') throw Forbidden('This project is shared with you read-only');
   // Startup users with STARTUP_USER role can still write files (but not admin operations)
   // Element-level locking is handled separately
 }

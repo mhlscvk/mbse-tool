@@ -42,10 +42,60 @@ export interface Project {
   isSystem?: boolean;
   /** Linked to Payanda: shown there to the people who can read it here. */
   payandaLinked?: boolean;
+  /** Set when the project reaches the user through a share (not their own). */
+  shareRole?: ProjectShareRole | null;
+  /** The accepted share that reaches this project, on the shared root only (used to leave it). */
+  shareId?: string | null;
+  /** Owner of a project shared with the user. */
+  sharedBy?: { name: string | null; email: string };
+  /** Owner's view: how many addresses the project is shared with. */
+  shareCount?: number;
   createdAt: string;
   updatedAt: string;
   children?: Project[];
   _count?: { files: number; children: number };
+}
+
+export type ProjectShareRole = 'VIEWER' | 'EDITOR';
+
+/** Owner's view of one share of a personal project. */
+export interface ProjectShare {
+  id: string;
+  email: string;
+  role: ProjectShareRole;
+  /** PENDING: invited. AWAITING_OWNER: the person accepted, the owner confirms. ACCEPTED: open. */
+  status: ProjectShareStatus;
+  /** A pending invitation past its time limit; it can no longer be accepted. */
+  expired: boolean;
+  createdAt: string;
+  acceptedAt: string | null;
+  confirmedAt: string | null;
+  /** Name of the account that accepted (shown from AWAITING_OWNER on). */
+  userName: string | null;
+}
+
+export type ProjectShareStatus = 'PENDING' | 'AWAITING_OWNER' | 'ACCEPTED';
+
+/** Owner's view of a share the invited person accepted, waiting for the owner's confirmation. */
+export interface ProjectShareAwaiting {
+  id: string;
+  projectId: string;
+  projectName: string;
+  email: string;
+  userName: string | null;
+  role: ProjectShareRole;
+  acceptedAt: string | null;
+}
+
+/** Recipient's view of an invitation waiting for their answer. */
+export interface ProjectShareInvitation {
+  id: string;
+  role: ProjectShareRole;
+  /** PENDING: waits for the caller. AWAITING_OWNER: the caller accepted, the owner confirms. */
+  status: 'PENDING' | 'AWAITING_OWNER';
+  createdAt: string;
+  projectName: string;
+  invitedBy: { name: string | null; email: string };
 }
 
 export interface SysMLFile {
