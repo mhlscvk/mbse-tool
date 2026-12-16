@@ -63,7 +63,7 @@ describe('listLinkedProjects', () => {
   beforeEach(() => {
     p.project.findMany.mockResolvedValue([{ ...own, payandaLinked: true }, team, sys, other]);
     p.startupMember.findMany.mockResolvedValue([
-      { startupId: 's1', user: U('bob') }, { startupId: 's1', user: U('carol') },
+      { startupId: 's1', role: 'STARTUP_USER', user: U('bob') }, { startupId: 's1', role: 'STARTUP_ADMIN', user: U('carol') },
     ]);
     p.user.findMany.mockImplementation(async ({ where }: any) =>
       where.role ? [U('admin')] : where.id.in.map(U));
@@ -102,5 +102,17 @@ describe('listLinkedProjects', () => {
   it('shows a site admin every linked project', async () => {
     const list = await listLinkedProjects('admin', 'ADMIN');
     expect(list).toHaveLength(4);
+  });
+
+  it('says how each reader reaches the project', async () => {
+    (shareReadersFor as any).mockResolvedValueOnce(new Map([
+      ['p1', [{ ...U('erin'), role: 'EDITOR' }, { ...U('fred'), role: 'VIEWER' }, { ...U('admin'), role: 'VIEWER' }]],
+    ]));
+    const list = await listLinkedProjects('admin', 'ADMIN');
+    const access = (name: string) => Object.fromEntries(list.find(x => x.name === name)!.readers.map(r => [r.id, r.access]));
+    // a share outranks site admin: the admin is on this team as a viewer
+    expect(access('Mine')).toEqual({ admin: 'viewer', alice: 'owner', erin: 'editor', fred: 'viewer' });
+    expect(access('Team')).toEqual({ admin: 'site_admin', bob: 'startup_user', carol: 'startup_admin' });
+    expect(access('Dave')).toEqual({ admin: 'site_admin', dave: 'owner' });
   });
 });

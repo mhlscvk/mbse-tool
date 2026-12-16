@@ -2,7 +2,7 @@
 
 ## What This Project Is
 
-Systemodel is a web-based SysML v2 modeling platform. It parses SysML v2 text, generates AST, lays out diagrams, and provides AI-assisted editing via chat and MCP. It runs as a pnpm monorepo: five TypeScript packages, the Java `sysml-pilot` service, and the static sites `landing` and `payanda-lab`. Production: https://systemodel.com.
+Systemodel is a web-based SysML v2 modeling platform. It parses SysML v2 text, generates AST, lays out diagrams, and provides AI-assisted editing via chat and MCP. It runs as a pnpm monorepo: five TypeScript packages, the Java `sysml-pilot` service, and the static site `payanda-lab` (system2product.com moved to `mhlscvk/system2product` on 2026-12-16). Production: https://systemodel.com.
 
 ## Working in this repo (agents, cloud sessions)
 
@@ -168,7 +168,7 @@ Run `prisma migrate deploy` when deploying.
 - The owner invites an e-mail address with a level: `VIEWER` (Görüntüleyebilir) or `EDITOR` (Düzenleyebilir). Two confirmations: a share starts `PENDING`; the person signed in with that **verified** address accepts it (`AWAITING_OWNER`, Projects page "Davetler", also mailed); the owner sees which account accepted and confirms it (`ACCEPTED`, "Onayını bekleyen paylaşımlar" or the Share dialog; decision 2026-12-16). Only `ACCEPTED` grants access. A mistyped address grants nothing. Invitations expire after 30 days (`SHARE_INVITE_TTL_MS`); responses never reveal whether the address has an account.
 - A share covers the project and its subprojects; the strongest share on the path wins (`shareRoleFor`). `assertProjectAccess` returns `shareRole`; `assertWriteAccess` refuses `VIEWER`.
 - `EDITOR` can create/edit/rename/delete/move files (web, AI chat). Only the owner renames, deletes, shares, links to Payanda or adds subprojects. The recipient can leave the share.
-- MCP: `list_projects`, `list_files`, `search_files`, `read_file` and resources include shared projects; MCP writes stay owner-only (policy below). The SysML v2 API lists shared projects, and Payanda readers of a personal project are the owner plus accepted shares.
+- MCP: `list_projects`, `list_files`, `search_files`, `read_file` and resources include shared projects; MCP writes stay owner-only (policy below). The SysML v2 API lists shared projects, and Payanda readers of a personal project are the owner plus accepted shares. `GET /api/payanda/v1/projects` gives each reader an `access` (`owner`, `editor`, `viewer`, `startup_admin`, `startup_user`, `site_admin`; a team membership outranks `site_admin`); Payanda derives the default project role from it (decision 2026-12-16).
 - Limits: 50 shares per project, 30 invitations per inviter per day.
 
 ### Startup Roles
@@ -402,7 +402,7 @@ PM2 manages services. Always use `pm2 start ecosystem.config.cjs` (not `pm2 rest
   - `deploy`: runs only on pushes to master, in the `production` environment.
 - **Deploy:** the job SSHes as a key restricted with `command="/usr/local/sbin/systemodel-deploy",restrict` (source: `scripts/ci/systemodel-deploy`; reinstall it by hand after editing). That wrapper validates `deploy|rollback <sha>` / `status`, takes a lock, checks the commit is on master, and runs `scripts/ci/server-deploy.sh` from origin/master.
 - **`server-deploy.sh`:**
-  - Rebuilds and reloads only what changed (install, prisma, packages, web build-and-swap that keeps old chunks for 14 days, pilot, landing, payanda-lab).
+  - Rebuilds and reloads only what changed (install, prisma, packages, web build-and-swap that keeps old chunks for 14 days, pilot, payanda-lab).
   - Then health: `/ready` plus `scripts/health-check.sh`.
   - On failure it moves back to the previous commit, rebuilds, rechecks, and the job ends red.
   - Log: `/var/log/systemodel-deploy.log`.

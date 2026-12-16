@@ -69,7 +69,6 @@ jobs:
           pnpm --filter @systemodel/diagram-service build
           pnpm --filter @systemodel/lsp-server build
           pnpm --filter @systemodel/web-client build
-          pnpm --filter @systemodel/landing build
           pnpm --filter @systemodel/payanda-lab build
 
       - name: Check deploy scripts

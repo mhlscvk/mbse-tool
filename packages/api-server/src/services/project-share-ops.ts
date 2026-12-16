@@ -108,19 +108,26 @@ export async function sharedProjectsFor(userId: string): Promise<Map<string, Sha
 }
 
 /** Users with an accepted share of each project (directly or through an ancestor). */
-export async function shareReadersFor(projects: { id: string; parentId: string | null }[]): Promise<Map<string, { id: string; email: string }[]>> {
-  const out = new Map<string, { id: string; email: string }[]>();
+export async function shareReadersFor(projects: { id: string; parentId: string | null }[]): Promise<Map<string, { id: string; email: string; role: 'VIEWER' | 'EDITOR' }[]>> {
+  const out = new Map<string, { id: string; email: string; role: 'VIEWER' | 'EDITOR' }[]>();
   if (projects.length === 0) return out;
   const chains = new Map<string, string[]>();
   for (const p of projects) chains.set(p.id, await projectAndAncestorIds(p.id, p.parentId));
   const allIds = [...new Set([...chains.values()].flat())];
   const shares = await prisma.projectShare.findMany({
     where: { projectId: { in: allIds }, status: 'ACCEPTED', userId: { not: null } },
-    select: { projectId: true, user: { select: { id: true, email: true } } },
+    select: { projectId: true, role: true, user: { select: { id: true, email: true } } },
   });
   for (const [projectId, chain] of chains) {
-    const users = shares.filter(s => chain.includes(s.projectId) && s.user).map(s => s.user!);
-    out.set(projectId, users);
+    // the strongest share on the path wins (same rule as shareRoleFor)
+    const byUser = new Map<string, { id: string; email: string; role: 'VIEWER' | 'EDITOR' }>();
+    for (const s of shares) {
+      if (!chain.includes(s.projectId) || !s.user) continue;
+      const role = s.role === 'EDITOR' ? 'EDITOR' : 'VIEWER';
+      const prev = byUser.get(s.user.id);
+      if (!prev || (prev.role === 'VIEWER' && role === 'EDITOR')) byUser.set(s.user.id, { ...s.user, role });
+    }
+    out.set(projectId, [...byUser.values()]);
   }
   return out;
 }
