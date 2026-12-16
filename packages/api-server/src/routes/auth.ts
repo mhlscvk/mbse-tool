@@ -9,6 +9,7 @@ import { requireAuth, type AuthRequest } from '../middleware/auth.js';
 import { prisma } from '../db.js';
 import { asyncHandler, BadRequest } from '../lib/errors.js';
 import { email as emailSchema, password as passwordSchema } from '../config/schemas.js';
+import { isResetEligible, resetEmailContent } from '../services/password-reset.js';
 import { BCRYPT_ROUNDS, VERIFY_TOKEN_TTL_MS, RESET_TOKEN_TTL_MS, BLOCKED_EMAIL_DOMAINS, MIN_EMAIL_DOMAIN_LENGTH } from '../config/constants.js';
 
 const router: IRouter = Router();
@@ -301,7 +302,7 @@ router.put('/password', requireAuth, asyncHandler(async (req: AuthRequest, res) 
   if (!user) { res.status(404).json({ error: 'Not Found', message: 'User not found' }); return; }
 
   if (!user.passwordHash) {
-    res.status(400).json({ error: 'Bad Request', message: 'Account uses Google sign-in. No password to change.' });
+    res.status(400).json({ error: 'Bad Request', message: 'Account uses Google sign-in and has no password yet. Use "Forgot password" on the sign-in page to set one.' });
     return;
   }
 
@@ -327,7 +328,8 @@ router.post('/forgot-password', asyncHandler(async (req, res) => {
   const genericMsg = 'If an account with that email exists, a password reset link has been sent.';
 
   const user = await prisma.user.findUnique({ where: { email } });
-  if (!user || !user.emailVerified || !user.passwordHash) {
+  // Google-only accounts (no passwordHash) are eligible too: the link sets their first password.
+  if (!isResetEligible(user)) {
     await bcrypt.hash('dummy', BCRYPT_ROUNDS);
     res.json({ data: { message: genericMsg } });
     return;
@@ -349,23 +351,12 @@ router.post('/forgot-password', asyncHandler(async (req, res) => {
     console.log(`[AUTH] Dev mode — password reset link for ${user.email}:\n  ${resetUrl}`);
   } else {
     const transporter = getMailTransporter();
+    const { subject, html } = resetEmailContent(!!user.passwordHash, resetUrl);
     transporter.sendMail({
       from: process.env.SMTP_FROM ?? '"Systemodel" <noreply@systemodel.com>',
       to: user.email,
-      subject: 'Reset your Systemodel password',
-      html: `
-        <div style="font-family: sans-serif; max-width: 480px; margin: 0 auto; padding: 32px;">
-          <h2 style="color: #569cd6;">Password Reset</h2>
-          <p>Click the button below to reset your password:</p>
-          <a href="${resetUrl}" style="display: inline-block; background: #0e639c; color: #fff; padding: 12px 24px; border-radius: 4px; text-decoration: none; font-weight: bold;">
-            Reset Password
-          </a>
-          <p style="color: #888; font-size: 13px; margin-top: 24px;">
-            Or copy this link: <br/>${resetUrl}
-          </p>
-          <p style="color: #888; font-size: 12px;">This link expires in 1 hour. If you didn't request this, ignore this email.</p>
-        </div>
-      `,
+      subject,
+      html,
     }).catch((err) => {
       console.error('[AUTH] Failed to send reset email:', err.message);
     });
