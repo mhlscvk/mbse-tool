@@ -10,7 +10,7 @@ Payanda reads the Systemodel projects that their owner linked to Payanda (list_p
 
 - **PayandaCore is a shared library.** Use it with \`private import PayandaCore::*;\`. Do not create a PayandaCore file: a project-local copy replaces the shared library.
 - **A part def becomes a Payanda part (Item) only with \`@PayandaItem\`.** Mark the definitions that get a part number: things that are built, bought or delivered. Leave logical, functional and abstract definitions unmarked; Payanda still reads them as system elements.
-- **Discipline:** derive a marked part def from \`MekanikParca\` (mechanical), \`ElektronikKart\` (electronic board) or \`YazilimBileseni\` (software).
+- **Discipline (mechanical, electronic, software):** Payanda takes it only from specialization, so write it on the part def: \`:> MekanikParca\` for a mechanical part (housing, cover, bracket; also a purely mechanical assembly), \`:> ElektronikKart\` for an electronic board (the PCB assembly that gets a KiCad project), \`:> YazilimBileseni\` for a software component (firmware; mark it with \`@PayandaItem\` too and allocate it to its processor: \`allocate firmware to board.mcu;\`). Leave unspecialized: components placed on a board (MCU, display, button, LED; Payanda shows them as board components), the top-level product and any assembly that spans disciplines. There is no discipline attribute.
 - **Product tree (E-BOM):** a part usage inside a marked part def is a BOM line when its type is also a marked part def.
 
 \`\`\`sysml
@@ -21,9 +21,22 @@ package QueueCallerModel {
     @PayandaItem { partNumber = "QC-GVD-0001"; revision = "A"; lifecycle = LifecycleState::draft; }
     attribute envelopeLength = 120 [mm];
   }
+  part def Mcu {
+    @PayandaItem { partNumber = "QC-MCU-0001"; revision = "A"; lifecycle = LifecycleState::draft; }
+  }
+  part def AnaKart :> ElektronikKart {
+    @PayandaItem { partNumber = "QC-KRT-0001"; revision = "A"; lifecycle = LifecycleState::draft; }
+    part mcu : Mcu;
+  }
+  part def Yazilim :> YazilimBileseni {
+    @PayandaItem { partNumber = "QC-YZL-0001"; revision = "A"; lifecycle = LifecycleState::draft; }
+  }
   part def Cihaz {
     @PayandaItem { partNumber = "QC-CHZ-0001"; revision = "A"; lifecycle = LifecycleState::draft; }
     part govde : Govde;
+    part kart : AnaKart;
+    part yazilim : Yazilim;
+    allocate yazilim to kart.mcu;
   }
 }
 \`\`\`
@@ -45,4 +58,7 @@ export const PAYANDA_WRITE_HINT = ' Payanda (projects with payandaLinked: true i
   + 'Take each part number from Payanda\'s MCP tool next_part_number; never invent one, never write a plain '
   + '`attribute partNumber`, and never edit revision or lifecycle afterwards (Payanda owns them). '
   + 'A part usage is a product-tree line only when it is typed by such a part def (`part govde : Govde;`). '
+  + 'Discipline comes only from specialization: `:> MekanikParca` (mechanical part), `:> ElektronikKart` '
+  + '(electronic board), `:> YazilimBileseni` (software, allocated to its processor); components on a board, '
+  + 'the top-level product and mixed assemblies stay unspecialized. '
   + 'Diagnostics with source "Payanda" flag what Payanda cannot read. Full guide: resource sysml://reference/payanda.';

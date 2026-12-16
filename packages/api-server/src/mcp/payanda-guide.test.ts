@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { PAYANDA_CORE_SYSML } from '@systemodel/shared-types';
-import { PAYANDA_GUIDE } from './payanda-guide.js';
+import { PAYANDA_GUIDE, PAYANDA_WRITE_HINT } from './payanda-guide.js';
 import { PAYANDA_METADATA_ALLOWLIST } from '../config/constants.js';
 
 describe('Payanda guide for MCP clients', () => {
@@ -9,6 +9,13 @@ describe('Payanda guide for MCP clients', () => {
       expect(PAYANDA_GUIDE).toContain(name);
       expect(PAYANDA_CORE_SYSML).toMatch(new RegExp(`def ${name}\\b`));
     }
+  });
+
+  it('tells write tools that discipline comes from specialization', () => {
+    for (const name of ['MekanikParca', 'ElektronikKart', 'YazilimBileseni']) {
+      expect(PAYANDA_WRITE_HINT).toContain(`:> ${name}`);
+    }
+    expect(PAYANDA_GUIDE).toMatch(/There is no discipline attribute/);
   });
 
   it('leaves revision and lifecycle to Payanda (they are on the write-back allowlist)', () => {
