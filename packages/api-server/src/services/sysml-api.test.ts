@@ -11,6 +11,7 @@ vi.mock('../db.js', () => ({
   },
 }));
 vi.mock('../lib/auth-helpers.js', () => ({ assertProjectAccess: vi.fn() }));
+vi.mock('./project-share-ops.js', () => ({ sharedProjectsFor: vi.fn(async () => new Map()) }));
 vi.mock('./sysml-commits.js', () => ({ ensureInitialCommit: vi.fn() }));
 vi.mock('./sysml-library.js', () => ({
   getLibraryElement: vi.fn(),

@@ -4,6 +4,7 @@ vi.mock('../db.js', () => ({
   prisma: {
     project: { findUnique: vi.fn() },
     startupMember: { findUnique: vi.fn() },
+    projectShare: { findMany: vi.fn(async () => []) },
   },
 }));
 
@@ -102,6 +103,24 @@ describe('assertProjectAccess', () => {
     expect(result.allowed).toBe(true);
   });
 
+  it('allows a non-owner with an accepted share and reports the share role', async () => {
+    mock.project.findUnique.mockResolvedValue({ id: 'p1', parentId: null, isSystem: false, projectType: 'USER', ownerId: 'other' });
+    mock.projectShare.findMany.mockResolvedValueOnce([{ role: 'VIEWER' }]);
+    const result = await assertProjectAccess('p1', 'user1');
+    expect(result).toMatchObject({ allowed: true, isAdmin: false, shareRole: 'VIEWER' });
+    expect(mock.projectShare.findMany.mock.calls[0][0].where).toEqual({ projectId: { in: ['p1'] }, userId: 'user1', status: 'ACCEPTED' });
+  });
+
+  it('gives access to a subproject through a share of its parent', async () => {
+    mock.project.findUnique
+      .mockResolvedValueOnce({ id: 'child', parentId: 'root', isSystem: false, projectType: 'USER', ownerId: 'other' })
+      .mockResolvedValueOnce({ parentId: null });
+    mock.projectShare.findMany.mockResolvedValueOnce([{ role: 'EDITOR' }]);
+    const result = await assertProjectAccess('child', 'user1');
+    expect(result).toMatchObject({ allowed: true, shareRole: 'EDITOR' });
+    expect(mock.projectShare.findMany.mock.calls[0][0].where.projectId).toEqual({ in: ['child', 'root'] });
+  });
+
   it('denies non-owner for unknown project types', async () => {
     mock.project.findUnique.mockResolvedValue({ id: 'p1', isSystem: false, projectType: 'UNKNOWN', ownerId: 'other' });
     const result = await assertProjectAccess('p1', 'user1');
@@ -124,6 +143,16 @@ describe('assertWriteAccess', () => {
 
   it('does not throw for allowed non-system access', () => {
     const access: ProjectAccess = { allowed: true, isSystem: false, isAdmin: false };
+    expect(() => assertWriteAccess(access)).not.toThrow();
+  });
+
+  it('throws Forbidden for a project shared read-only', () => {
+    const access: ProjectAccess = { allowed: true, isSystem: false, isAdmin: false, shareRole: 'VIEWER' };
+    expect(() => assertWriteAccess(access)).toThrow('read-only');
+  });
+
+  it('lets an editor of a shared project write', () => {
+    const access: ProjectAccess = { allowed: true, isSystem: false, isAdmin: false, shareRole: 'EDITOR' };
     expect(() => assertWriteAccess(access)).not.toThrow();
   });
 

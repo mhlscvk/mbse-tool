@@ -42,10 +42,42 @@ export interface Project {
   isSystem?: boolean;
   /** Linked to Payanda: shown there to the people who can read it here. */
   payandaLinked?: boolean;
+  /** Set when the project reaches the user through a share (not their own). */
+  shareRole?: ProjectShareRole | null;
+  /** The accepted share that reaches this project, on the shared root only (used to leave it). */
+  shareId?: string | null;
+  /** Owner of a project shared with the user. */
+  sharedBy?: { name: string | null; email: string };
+  /** Owner's view: how many addresses the project is shared with. */
+  shareCount?: number;
   createdAt: string;
   updatedAt: string;
   children?: Project[];
   _count?: { files: number; children: number };
+}
+
+export type ProjectShareRole = 'VIEWER' | 'EDITOR';
+
+/** Owner's view of one share of a personal project. */
+export interface ProjectShare {
+  id: string;
+  email: string;
+  role: ProjectShareRole;
+  status: 'PENDING' | 'ACCEPTED';
+  /** A pending invitation past its time limit; it can no longer be accepted. */
+  expired: boolean;
+  createdAt: string;
+  acceptedAt: string | null;
+  userName: string | null;
+}
+
+/** Recipient's view of an invitation waiting for their answer. */
+export interface ProjectShareInvitation {
+  id: string;
+  role: ProjectShareRole;
+  createdAt: string;
+  projectName: string;
+  invitedBy: { name: string | null; email: string };
 }
 
 export interface SysMLFile {

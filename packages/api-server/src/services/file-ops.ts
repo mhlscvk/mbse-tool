@@ -149,6 +149,21 @@ export async function readFileWithAccessCheck(fileId: string, userId: string, us
   return file;
 }
 
+/** Like readFileWithAccessCheck, but the user must also be allowed to write the file. */
+export async function readFileWithWriteCheck(fileId: string, userId: string, userRole?: string) {
+  const file = await prisma.sysMLFile.findUnique({
+    where: { id: fileId },
+    include: { project: true },
+  });
+  if (!file) throw NotFound('File');
+
+  const { assertProjectAccess, assertWriteAccess } = await import('../lib/auth-helpers.js');
+  const access = await assertProjectAccess(file.projectId, userId, userRole);
+  if (!access.allowed) throw NotFound('File');
+  assertWriteAccess(access);
+  return file;
+}
+
 /** @deprecated Use readFileWithAccessCheck — this only checks project ownership, not startup membership */
 export async function readFileWithOwnerCheck(fileId: string, userId: string) {
   return readFileWithAccessCheck(fileId, userId);
@@ -299,6 +314,7 @@ export async function applyEdit(
   const access = await assertProjectAccess(check.projectId, userId, userRole);
   if (!access.allowed) return { error: 'Error: File not found or access denied', commitId: null };
   if (access.isSystem && !access.isAdmin) return { error: 'Error: System files are read-only', commitId: null };
+  if (access.shareRole === 'VIEWER') return { error: 'Error: This project is shared with you read-only', commitId: null };
 
   const result = await prisma.$transaction(async (tx) => {
     const file = await tx.sysMLFile.findUnique({

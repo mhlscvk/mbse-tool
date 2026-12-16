@@ -36,6 +36,8 @@ model User {
   auditLogs       AuditLog[]
   oauthAuthRequests OAuthAuthRequest[]
   oauthTokens     OAuthToken[]
+  sentProjectShares     ProjectShare[] @relation("ProjectShareInviter")
+  receivedProjectShares ProjectShare[] @relation("ProjectShareRecipient")
 
   @@map("users")
 }
@@ -108,11 +110,37 @@ model Project {
   /// SysML v2 API identity rule version (idScheme); fixed once set
   sysmlIdScheme Int?
   sysmlCommits  SysmlCommit[]
+  shares        ProjectShare[]
 
   @@index([ownerId])
   @@index([parentId])
   @@index([startupId])
   @@map("projects")
+}
+
+/// A personal (USER) project shared by its owner with one e-mail address.
+/// PENDING until the person who signs in with that verified address accepts it;
+/// only an ACCEPTED share (userId set) gives access, to the project and its subprojects
+/// (services/project-share-ops.ts).
+model ProjectShare {
+  id          String             @id @default(cuid())
+  project     Project            @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  projectId   String
+  email       String             // invited address, lowercased
+  role        ProjectShareRole   @default(VIEWER)
+  status      ProjectShareStatus @default(PENDING)
+  invitedBy   User               @relation("ProjectShareInviter", fields: [invitedById], references: [id], onDelete: Cascade)
+  invitedById String
+  user        User?              @relation("ProjectShareRecipient", fields: [userId], references: [id], onDelete: Cascade)
+  userId      String?            // set when accepted
+  createdAt   DateTime           @default(now())
+  acceptedAt  DateTime?
+
+  @@unique([projectId, email])
+  @@index([email])
+  @@index([userId])
+  @@index([invitedById, createdAt])
+  @@map("project_shares")
 }
 
 model SysMLFile {
@@ -287,6 +315,16 @@ enum StartupRole {
   SITE_ADMIN
   STARTUP_ADMIN
   STARTUP_USER
+}
+
+enum ProjectShareRole {
+  VIEWER
+  EDITOR
+}
+
+enum ProjectShareStatus {
+  PENDING
+  ACCEPTED
 }
 
 enum LockOperation {

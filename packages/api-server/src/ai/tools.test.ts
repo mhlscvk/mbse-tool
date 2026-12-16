@@ -33,6 +33,13 @@ vi.mock('../mcp/events.js', () => ({
 // Mock assertProjectAccess
 vi.mock('../lib/auth-helpers.js', () => ({
   assertProjectAccess: vi.fn(),
+  assertWriteAccess: vi.fn((access: { shareRole?: string }) => {
+    if (access.shareRole === 'VIEWER') throw new Error('This project is shared with you read-only');
+  }),
+}));
+
+vi.mock('../services/project-share-ops.js', () => ({
+  sharedProjectsFor: vi.fn(async () => new Map()),
 }));
 
 import { prisma } from '../db.js';
@@ -226,6 +233,16 @@ describe('executeToolCall — access control and source', () => {
     );
   });
 
+  it('update_file refuses a project shared read-only', async () => {
+    mockPrisma.sysMLFile.findUnique.mockResolvedValue({
+      id: 'f1', name: 'test.sysml', projectId: 'p1', project: {},
+    });
+    mockAccess.mockResolvedValue({ allowed: true, isSystem: false, isAdmin: false, shareRole: 'VIEWER' });
+    const result = await executeToolCall('user1', 'update_file', { fileId: 'f1', content: 'new' });
+    expect(result.isError).toBe(true);
+    expect(result.result).toContain('read-only');
+    expect(mockPrisma.sysMLFile.update).not.toHaveBeenCalled();
+  });
 
   it('list_files allows startup member access', async () => {
     mockAccess.mockResolvedValue({ allowed: true, isSystem: false, isAdmin: false, startupRole: 'STARTUP_USER' });

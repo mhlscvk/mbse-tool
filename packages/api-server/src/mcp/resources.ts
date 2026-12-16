@@ -1,5 +1,6 @@
 import { McpServer, ResourceTemplate } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { prisma } from '../db.js';
+import { assertProjectAccess } from '../lib/auth-helpers.js';
 
 /** SysML v2 syntax quick reference — injected as a static resource */
 const SYSML_REFERENCE = `# SysML v2 Syntax Reference
@@ -105,7 +106,7 @@ package MyPackage {
 /**
  * Register MCP resources — static reference docs and dynamic file access.
  */
-export function registerResources(server: McpServer, userId: string): void {
+export function registerResources(server: McpServer, userId: string, userRole?: string): void {
 
   // ─── Static SysML v2 syntax reference ───────────────────────────────────────
   server.resource(
@@ -132,9 +133,9 @@ export function registerResources(server: McpServer, userId: string): void {
       const fid = Array.isArray(fileId) ? fileId[0] : fileId;
       const file = await prisma.sysMLFile.findUnique({
         where: { id: fid },
-        include: { project: { select: { ownerId: true } } },
       });
-      if (!file || file.project.ownerId !== userId) {
+      // Same read rule as read_file: owner, shared, startup member, system, admin
+      if (!file || !(await assertProjectAccess(file.projectId, userId, userRole)).allowed) {
         return { contents: [{ uri: uri.href, mimeType: 'text/plain', text: 'Error: File not found or access denied' }] };
       }
 
@@ -161,10 +162,8 @@ export function registerResources(server: McpServer, userId: string): void {
     },
     async (uri, { projectId }) => {
       const pid = Array.isArray(projectId) ? projectId[0] : projectId;
-      const project = await prisma.project.findFirst({
-        where: { id: pid, ownerId: userId },
-      });
-      if (!project) {
+      const access = await assertProjectAccess(pid, userId, userRole);
+      if (!access.allowed) {
         return { contents: [{ uri: uri.href, mimeType: 'text/plain', text: 'Error: Project not found or access denied' }] };
       }
 

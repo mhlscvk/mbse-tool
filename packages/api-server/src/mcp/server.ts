@@ -25,7 +25,7 @@ export function createMcpServer(userId: string, userRole?: string): McpServer {
   });
 
   registerTools(server, userId, userRole);
-  registerResources(server, userId);
+  registerResources(server, userId, userRole);
   registerPrompts(server);
 
   // ─── Real-time resource notifications ─────────────────────────────────────

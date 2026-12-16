@@ -152,6 +152,7 @@ PostgreSQL via Prisma ORM. Schema at `packages/api-server/prisma/schema.prisma`.
 - `20261206130000_restore_project_updated_at_2` — data only: same repair for two projects bumped on 2026-12-06 07:07:55, just before that fix was deployed
 - `20261206140000_add_mcp_token_scope` — additive: `mcp_tokens.scope` (null = full access; `sysml-api:read` = SysML v2 API only)
 - `20261206180000_add_oauth_client_kind` — additive: `oauth_clients.kind` (`mcp` default, `signin`) and `secretHash`
+- `20261216120000_add_project_shares` — additive: `project_shares` (personal project sharing by e-mail invitation)
 
 Run `prisma migrate deploy` when deploying.
 
@@ -160,7 +161,15 @@ Run `prisma migrate deploy` when deploying.
 ### Three Project Types
 - **SYSTEM**: Read-only for all users, writable by admins only (e.g. Examples)
 - **STARTUP** (Enterprise): Isolated per startup, accessible only to startup members
-- **USER**: Personal projects, accessible only to the owner
+- **USER**: Personal projects, accessible to the owner and to the people they share it with (below)
+
+### Personal project sharing
+`services/project-share-ops.ts`, `routes/project-shares.ts`, share routes in `routes/projects.ts` (`/:id/shares`); web: right-click a personal project → Share… (`components/Projects/ShareDialog.tsx`).
+- The owner invites an e-mail address with a level: `VIEWER` (Görüntüleyebilir) or `EDITOR` (Düzenleyebilir). A share starts `PENDING` and opens nothing until the person signed in with that **verified** address accepts it (Projects page "Davetler", also mailed). A mistyped address grants nothing. Invitations expire after 30 days (`SHARE_INVITE_TTL_MS`); responses never reveal whether the address has an account.
+- A share covers the project and its subprojects; the strongest share on the path wins (`shareRoleFor`). `assertProjectAccess` returns `shareRole`; `assertWriteAccess` refuses `VIEWER`.
+- `EDITOR` can create/edit/rename/delete/move files (web, AI chat). Only the owner renames, deletes, shares, links to Payanda or adds subprojects. The recipient can leave the share.
+- MCP: `list_projects`, `list_files`, `search_files`, `read_file` and resources include shared projects; MCP writes stay owner-only (policy below). The SysML v2 API lists shared projects, and Payanda readers of a personal project are the owner plus accepted shares.
+- Limits: 50 shares per project, 30 invitations per inviter per day.
 
 ### Startup Roles
 - **SITE_ADMIN**: Full access to all startups and projects (maps to User.role=ADMIN)
@@ -212,6 +221,7 @@ MCP and AI chat tools are least-privilege (decision 2026-12-04, `claude_md_files
 - **create_file exception: MCP only.** Allowed only into a personal (USER) project the caller owns, never over an existing file name (409), `.sysml` name, same 10 MB size limit as update_file. `ai_chat` create stays blocked.
 - **create_project (MCP)**: top-level USER project only, no parent, display ID via the shared `projectOwnerRef()`.
 - **delete_file**: blocked for both `mcp` and `ai_chat`.
+- **MCP reads follow web access**: projects shared with the caller (accepted shares) are listed and readable via MCP.
 - **MCP writes are owner-scoped**: `update_file`, `apply_edit` and `create_file` from MCP require `ownerId = caller AND projectType = USER AND !isSystem` (`assertOwnedPersonalProject`/`assertOwnedPersonalFile`). This includes admins, so admin-owned SYSTEM projects and STARTUP projects are not writable via MCP. `read_file`, `get_diagnostics` and `validate_content` keep role-based read access. The web UI is unchanged.
 - **Defense-in-depth**: `file-ops.ts` enforces it too: `CREATE_BLOCKED_SOURCES = {ai_chat}`, `DELETE_BLOCKED_SOURCES = {mcp, ai_chat}`, and `createFile(…, 'mcp')` re-checks ownership and duplicate names.
 - **API keys**: AES-256-GCM encrypted at rest, decrypted only in-memory during API call, never logged or sent to clients
