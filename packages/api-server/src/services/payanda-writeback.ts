@@ -475,18 +475,26 @@ async function withLock<T>(projectId: string, fn: () => Promise<T>): Promise<T> 
   }
 }
 
-async function resolveOwnedProject(apiId: string, userId: string): Promise<string> {
-  let row: { id: string } | null = null;
+/**
+ * The project the write-back may change: a project linked to Payanda (its owner, a startup
+ * admin or a site admin linked it, and that link is the consent for Payanda to write the
+ * fields it owns; system projects excluded), or the token owner's own personal project.
+ * Decision 2026-12-16: plm releases parts of every linked project, not only the token owner's.
+ */
+async function resolveWritableProject(apiId: string, userId: string): Promise<string> {
+  let row: { id: string; payandaLinked: boolean; isSystem: boolean } | null = null;
+  const select = { id: true, payandaLinked: true, isSystem: true };
   if (UUID_RE.test(apiId)) {
-    row = await prisma.project.findUnique({ where: { sysmlUuid: apiId.toLowerCase() }, select: { id: true } });
+    row = await prisma.project.findUnique({ where: { sysmlUuid: apiId.toLowerCase() }, select });
   } else if (/^[a-z0-9]{20,40}$/i.test(apiId)) {
-    row = await prisma.project.findUnique({ where: { id: apiId }, select: { id: true } });
+    row = await prisma.project.findUnique({ where: { id: apiId }, select });
   }
   if (!row) throw new WritebackError(404, 'Project not found');
+  if (row.payandaLinked && !row.isSystem) return row.id;
   try {
     await assertOwnedPersonalProject(row.id, userId);
   } catch {
-    throw new WritebackError(403, 'Write-back is allowed only in your own personal projects');
+    throw new WritebackError(403, 'Write-back is allowed only in projects linked to Payanda or in your own personal projects');
   }
   return row.id;
 }
@@ -504,7 +512,7 @@ async function baseFiles(projectId: string, commitId: string): Promise<WireFile[
 
 export async function writeMetadata(apiProjectId: string, body: unknown, userId: string): Promise<WritebackResult> {
   const req = checkRequest(body);
-  const projectId = await resolveOwnedProject(apiProjectId, userId);
+  const projectId = await resolveWritableProject(apiProjectId, userId);
 
   return withLock(projectId, async () => {
     const stored = await prisma.sysMLFile.findMany({

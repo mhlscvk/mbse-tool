@@ -328,6 +328,18 @@ describe('payanda write-back: validation and access', () => {
     await expectError(writeMetadata(PROJECT, request([edit('PYD-SPD-0001', { revision: 'A' })]), 'u2'), 403);
   });
 
+  it('a project linked to Payanda is writable without owning it (decision 2026-12-16)', async () => {
+    p.project.findUnique.mockResolvedValue({ id: 'proj1', payandaLinked: true, isSystem: false });
+    await writeMetadata(PROJECT, request([edit('PYD-SPD-0001', { revision: 'B' })]), 'u2');
+    expect(assertOwnedPersonalProject).not.toHaveBeenCalled();
+  });
+
+  it('a linked system project still needs ownership (403)', async () => {
+    p.project.findUnique.mockResolvedValue({ id: 'proj1', payandaLinked: true, isSystem: true });
+    (assertOwnedPersonalProject as any).mockRejectedValueOnce(new Error('Forbidden'));
+    await expectError(writeMetadata(PROJECT, request([edit('PYD-SPD-0001', { revision: 'A' })]), 'u2'), 403);
+  });
+
   it('pilot down → 503, nothing written', async () => {
     fetchMock.mockRejectedValue(new TypeError('fetch failed'));
     await expectError(writeMetadata(PROJECT, request([edit('PYD-SPD-0001', { revision: 'A' })]), 'u1'), 503);
