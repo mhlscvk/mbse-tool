@@ -1,6 +1,8 @@
 import type { SysMLModel, SysMLNode, SysMLConnection, SysMLNodeKind, DiagramDiagnostic } from '@systemodel/shared-types';
 import { ISQ_SUBPACKAGES, ISQ_OWN, SI_UNITS, QUANTITIES_DEFS } from './stdlib-quantities.generated.js';
 import { checkSatisfySubjectShadowing } from './satisfy-subject-check.js';
+import { declaresPayandaCore } from '@systemodel/shared-types';
+import { payandaCorePackages } from './payanda-core-library.js';
 
 // ─── Helpers ───────────────────────────────────────────────────────────────
 
@@ -512,7 +514,13 @@ export function parseSysMLText(uri: string, source: string, options: ParseOption
   const isStdlibFile = /\bstandard\s+library\s+package\b/.test(clean);
 
   // Package lookup: standard library first, then sibling-file packages.
-  const externalPackages = options.externalPackages ?? {};
+  // PayandaCore is built in unless this file or a sibling declares it (payanda-core-library.ts).
+  const externalPackages: Record<string, Record<string, StdlibEntry>> = { ...(options.externalPackages ?? {}) };
+  if (!Object.prototype.hasOwnProperty.call(externalPackages, 'PayandaCore') && !declaresPayandaCore(source)
+    && /\bPayandaCore\b/.test(source)) {
+    const core = payandaCorePackages();
+    if (core.PayandaCore) externalPackages.PayandaCore = core.PayandaCore;
+  }
   function lookupPackage(pkgName: string): Record<string, StdlibEntry> | undefined {
     if (Object.prototype.hasOwnProperty.call(STDLIB_PACKAGES, pkgName)) return STDLIB_PACKAGES[pkgName];
     if (Object.prototype.hasOwnProperty.call(externalPackages, pkgName)) return externalPackages[pkgName];

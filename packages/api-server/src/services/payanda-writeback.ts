@@ -20,6 +20,7 @@
  */
 import { prisma } from '../db.js';
 import { mcpEvents } from '../mcp/events.js';
+import { withPayandaCore } from '@systemodel/shared-types';
 import {
   PAYANDA_ADD_PART, PAYANDA_ATTRIBUTE_ALLOWLIST, PAYANDA_METADATA_ALLOWLIST, PAYANDA_WRITEBACK_MAX_EDITS, PAYANDA_WRITEBACK_MAX_MESSAGE,
   PAYANDA_WRITEBACK_LOCATE_TIMEOUT_MS,
@@ -207,7 +208,7 @@ export async function locateElements(projectId: string, files: WireFile[], ids: 
     res = await fetch(`${pilotUrl()}/parse`, {
       method: 'POST',
       headers,
-      body: JSON.stringify({ namespace: projectUuid(projectId), files, locate: ids }),
+      body: JSON.stringify({ namespace: projectUuid(projectId), files: withPayandaCore(files), locate: ids }),
       signal: AbortSignal.timeout(PAYANDA_WRITEBACK_LOCATE_TIMEOUT_MS),
     });
   } catch {

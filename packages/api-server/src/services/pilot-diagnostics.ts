@@ -9,6 +9,7 @@
  * `{ status: 'unavailable' }` and still returns Systemodel's diagnostics.
  */
 import type { DiagramDiagnostic } from '@systemodel/shared-types';
+import { withPayandaCore } from '@systemodel/shared-types';
 import { PILOT_DIAGNOSTICS_TIMEOUT_MS } from '../config/constants.js';
 import { pilotUrl, type PilotIssue } from './sysml-commits.js';
 
@@ -49,7 +50,7 @@ export async function pilotIssues(files: WireFile[]): Promise<PilotCheck> {
     res = await fetch(`${pilotUrl()}/parse`, {
       method: 'POST',
       headers,
-      body: JSON.stringify({ namespace: NAMESPACE, issuesOnly: true, files }),
+      body: JSON.stringify({ namespace: NAMESPACE, issuesOnly: true, files: withPayandaCore(files) }),
       signal: AbortSignal.timeout(PILOT_DIAGNOSTICS_TIMEOUT_MS),
     });
   } catch (err) {

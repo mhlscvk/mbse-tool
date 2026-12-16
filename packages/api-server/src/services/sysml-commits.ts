@@ -14,6 +14,7 @@
  */
 import { createHash, randomUUID } from 'crypto';
 import { prisma } from '../db.js';
+import { withPayandaCore, PAYANDA_CORE_FILE_NAME } from '@systemodel/shared-types';
 import {
   SYSML_COMMIT_DEBOUNCE_MS,
   SYSML_PILOT_TIMEOUT_MS,
@@ -242,7 +243,8 @@ export async function callPilot(namespace: string, files: { name: string; conten
     res = await fetch(`${pilotUrl()}/parse`, {
       method: 'POST',
       headers,
-      body: JSON.stringify({ namespace, files }),
+      // A project that uses PayandaCore without its own copy gets the shared library as one more file.
+      body: JSON.stringify({ namespace, files: withPayandaCore(files) }),
       signal: AbortSignal.timeout(SYSML_PILOT_TIMEOUT_MS),
     });
   } catch (err) {
@@ -252,11 +254,17 @@ export async function callPilot(namespace: string, files: { name: string; conten
   }
   if (res.status === 503) throw new PilotUnavailable('SysML pilot is loading');
   if (!res.ok) throw new Error(`SysML pilot returned HTTP ${res.status}`);
+  let result: PilotResult;
   try {
-    return await res.json() as PilotResult;
+    result = await res.json() as PilotResult;
   } catch {
     throw new Error('SysML pilot returned an incomplete response');
   }
+  // The shared library is not one of the project's files: its elements stay (models refer
+  // to them), its file entry and issues do not.
+  if (Array.isArray(result.files)) result.files = result.files.filter(f => f?.name !== PAYANDA_CORE_FILE_NAME);
+  if (Array.isArray(result.issues)) result.issues = result.issues.filter(i => i?.file !== PAYANDA_CORE_FILE_NAME);
+  return result;
 }
 
 function idsOf(value: unknown): string[] {

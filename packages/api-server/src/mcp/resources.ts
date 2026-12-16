@@ -1,6 +1,8 @@
 import { McpServer, ResourceTemplate } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { prisma } from '../db.js';
 import { assertProjectAccess } from '../lib/auth-helpers.js';
+import { PAYANDA_CORE_SYSML } from '@systemodel/shared-types';
+import { PAYANDA_GUIDE } from './payanda-guide.js';
 
 /** SysML v2 syntax quick reference — injected as a static resource */
 const SYSML_REFERENCE = `# SysML v2 Syntax Reference
@@ -120,6 +122,20 @@ export function registerResources(server: McpServer, userId: string, userRole?: 
         text: SYSML_REFERENCE,
       }],
     }),
+  );
+
+  // ─── Payanda: how to mark parts, and the shared PayandaCore library ────────
+  server.resource(
+    'payanda-guide',
+    'sysml://reference/payanda',
+    { description: 'Modeling for Payanda plm: @PayandaItem, part numbers, the shared PayandaCore library' },
+    async () => ({ contents: [{ uri: 'sysml://reference/payanda', mimeType: 'text/markdown', text: PAYANDA_GUIDE }] }),
+  );
+  server.resource(
+    'payanda-core',
+    'sysml://library/PayandaCore',
+    { description: 'PayandaCore SysML v2 library (shared by every project; import it, do not copy it)' },
+    async () => ({ contents: [{ uri: 'sysml://library/PayandaCore', mimeType: 'text/plain', text: PAYANDA_CORE_SYSML }] }),
   );
 
   // ─── Dynamic file resource (subscribable) ──────────────────────────────────

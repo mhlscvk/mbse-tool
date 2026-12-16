@@ -59,7 +59,8 @@ describe('diagnoseProject', () => {
   });
 
   it('without the sibling file the same import is unresolved (single-file editor behavior)', () => {
-    const { diagnostics } = parseSysMLText('o.sysml', ORNEK);
+    // (PayandaCore itself is a built-in library, payanda-core.test.ts; any other package name shows the rule.)
+    const { diagnostics } = parseSysMLText('o.sysml', ORNEK.replaceAll('PayandaCore', 'OtherCore'));
     expect(diagnostics.map(d => d.message).join('\n')).toMatch(/not a recognized standard library package/);
     expect(diagnostics.map(d => d.message).join('\n')).toMatch(/Unknown type: 'PowerSupplyUnit'/);
   });
@@ -94,7 +95,7 @@ describe('diagnoseProject', () => {
 
   it('a file does not resolve against its own package via the external table', () => {
     // Only siblings feed the table; a lone file keeps its single-file diagnostics.
-    const [r] = diagnoseProject([{ name: 'o.sysml', content: ORNEK }]);
+    const [r] = diagnoseProject([{ name: 'o.sysml', content: ORNEK.replaceAll('PayandaCore', 'OtherCore') }]);
     expect(messages(r).join('\n')).toMatch(/not a recognized standard library package/);
   });
 
