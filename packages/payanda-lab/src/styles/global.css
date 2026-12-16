@@ -279,3 +279,56 @@ footer.site-footer { border-top: 1px solid var(--line); padding: 32px 0; positio
 .foot-link { color: var(--ink-faint); transition: color 0.2s ease; }
 .foot-link:hover { color: var(--accent-bright); }
 @media (max-width: 700px) { .foot-inner { padding: 0 20px; } }
+
+/* DİJİTAL MÜHENDİSLİK ALTYAPISI TANITIMI */
+.hero-actions { display: flex; flex-wrap: wrap; gap: 14px; }
+.blok { margin-top: 110px; scroll-margin-top: 90px; }
+.blok h2.step-title { font-size: clamp(26px, 4vw, 38px); }
+.durum {
+  font-family: var(--mono); font-size: 10px; letter-spacing: 0.1em; text-transform: uppercase;
+  color: var(--green); border: 1px solid var(--green); padding: 2px 8px; white-space: nowrap;
+}
+.durum-yakinda { color: var(--accent-bright); border-color: var(--accent-dim); }
+h3 .durum { margin-left: 10px; vertical-align: middle; }
+
+.site-grid, .arac-grid, .yz-grid { display: grid; gap: 14px; }
+.site-grid { grid-template-columns: repeat(3, 1fr); }
+.arac-grid { grid-template-columns: repeat(2, 1fr); }
+.yz-grid { grid-template-columns: repeat(3, 1fr); }
+@media (max-width: 800px) { .site-grid, .arac-grid, .yz-grid { grid-template-columns: 1fr; } }
+
+.site-card, .arac-card, .yz-card {
+  border: 1px solid var(--line); background: var(--bg-alt); padding: 24px;
+  display: flex; flex-direction: column; gap: 10px; transition: all 0.25s ease;
+}
+.site-card:hover, .arac-card:hover { border-color: var(--accent-dim); background: var(--bg-elevated); }
+.sc-top { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+.sc-rol, .arac-ad {
+  font-family: var(--mono); font-size: 11px; color: var(--accent-bright);
+  letter-spacing: 0.1em; text-transform: uppercase;
+}
+.site-card h3, .arac-card h3, .yz-card h3 { font-family: var(--serif); font-size: 20px; font-weight: 500; letter-spacing: -0.01em; }
+.site-card p, .arac-card p, .yz-card p { font-size: 14px; color: var(--ink-dim); line-height: 1.6; flex: 1; }
+.sc-adres { font-family: var(--mono); font-size: 11px; color: var(--ink-faint); letter-spacing: 0.06em; }
+.site-card:hover .sc-adres, .arac-card:hover .sc-adres { color: var(--accent-bright); }
+
+.adimlar { counter-reset: none; margin-bottom: 40px; }
+.adim { display: flex; gap: 22px; padding: 24px 0; border-bottom: 1px dashed var(--line); }
+.adim:first-child { border-top: 1px dashed var(--line); }
+.adim-no { font-family: var(--mono); font-size: 13px; color: var(--accent-bright); padding-top: 4px; min-width: 24px; }
+.adim h3 { font-family: var(--serif); font-size: 20px; font-weight: 500; margin-bottom: 8px; }
+.adim p { font-size: 15px; color: var(--ink-dim); line-height: 1.65; max-width: 680px; }
+.adim-yer { display: inline-block; margin-top: 10px; font-family: var(--mono); font-size: 11px; color: var(--ink-faint); letter-spacing: 0.06em; }
+
+.arac-detay h1 { font-family: var(--serif); font-weight: 400; font-size: clamp(30px, 5vw, 46px); line-height: 1.1; letter-spacing: -0.02em; margin-bottom: 16px; }
+.arac-detay .lede { font-size: 17px; color: var(--ink-dim); line-height: 1.6; max-width: 640px; margin-bottom: 36px; }
+.arac-detay h2 { font-family: var(--serif); font-size: 21px; font-weight: 500; margin: 40px 0 14px; }
+.arac-detay ul li {
+  padding: 10px 0; border-bottom: 1px dashed var(--line); color: var(--ink-dim);
+  font-size: 15px; line-height: 1.55; display: flex; gap: 10px;
+}
+.arac-detay ul li::before { content: '—'; color: var(--accent-bright); flex-shrink: 0; }
+.arac-detay p.model-ile { color: var(--ink-dim); font-size: 15px; line-height: 1.7; max-width: 680px; }
+.arac-nav { margin-top: 56px; display: flex; flex-wrap: wrap; gap: 14px; }
+.geri { font-family: var(--mono); font-size: 11px; color: var(--ink-faint); letter-spacing: 0.08em; text-transform: uppercase; display: inline-block; margin-bottom: 28px; }
+.geri:hover { color: var(--accent-bright); }

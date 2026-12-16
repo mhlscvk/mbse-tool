@@ -1,0 +1,36 @@
+---
+import BaseLayout from '../../layouts/BaseLayout.astro';
+import Nav from '../../components/Nav.astro';
+import Footer from '../../components/Footer.astro';
+import { araclar, SYSTEMODEL_KAYIT, type Arac } from '../../data/altyapi';
+
+export function getStaticPaths() {
+  return araclar.map((arac) => ({ params: { slug: arac.slug }, props: { arac } }));
+}
+
+const { arac } = Astro.props as { arac: Arac };
+---
+
+<BaseLayout title={`Payanda ${arac.ad} — ${arac.giris}`} description={arac.ozet}>
+  <Nav active="araclar" />
+  <main>
+    <div class="wrap arac-detay">
+      <a class="geri" href="/araclar">← Bütün araçlar</a>
+      <div class="step-eyebrow"><span class="accent">{arac.ad}</span> · {arac.adres.replace('https://', '')}</div>
+      <h1>{arac.giris}</h1>
+      <p class="lede">{arac.ozet}</p>
+
+      <h2>Ne yapar</h2>
+      <ul>{arac.neYapar.map((m) => <li>{m}</li>)}</ul>
+
+      <h2>Modelle ilişkisi</h2>
+      <p class="model-ile">{arac.modelIle}</p>
+
+      <div class="arac-nav">
+        <a class="btn btn-primary" href={arac.adres}>{arac.ad} uygulamasını açın <span class="arrow">→</span></a>
+        <a class="btn btn-ghost" href={SYSTEMODEL_KAYIT}>Hesabınız yoksa kayıt olun</a>
+      </div>
+    </div>
+  </main>
+  <Footer />
+</BaseLayout>

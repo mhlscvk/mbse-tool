@@ -35,6 +35,10 @@ export default function LoginPage() {
   useEffect(() => {
     const verified = searchParams.get('verified');
     const reset = searchParams.get('reset');
+    // Tanıtım sayfasındaki "Ücretsiz hesap aç" düğmesi ?mode=register ile gelir
+    if (searchParams.get('mode') === 'register' && !verified && !reset) {
+      setMode('register');
+    }
     if (verified === 'success') {
       setInfo(tr('auth.verify.success'));
       setMode('login');

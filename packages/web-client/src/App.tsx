@@ -11,6 +11,7 @@ import EditorPage from './pages/EditorPage.js';
 import TrainingPage from './pages/TrainingPage.js';
 import SettingsPage from './pages/SettingsPage.js';
 import OAuthConsentPage from './pages/OAuthConsentPage.js';
+import LandingPage from './pages/LandingPage.js';
 
 function ProtectedRoute({ children }: { children: React.ReactNode }) {
   const token = useAuthStore((s) => s.token);
@@ -40,6 +41,8 @@ export default function App() {
     <ErrorBoundary>
       <BrowserRouter>
         <Routes>
+          {/* Tanıtım sayfası: herkese açık; girişli kullanıcıya "Projelerim" düğmesi gösterir */}
+          <Route path="/" element={<LandingPage />} />
           <Route path="/login" element={<LoginPage />} />
           <Route path="/projects" element={<ProtectedRoute><ProjectsPage /></ProtectedRoute>} />
           <Route path="/projects/:projectId/files/:fileId" element={<ProtectedRoute><EditorPage /></ProtectedRoute>} />

@@ -1,6 +1,8 @@
 ---
+import { SYSTEMODEL_KAYIT } from '../data/altyapi';
+
 interface Props {
-  active?: 'hakkimizda' | 'randevu';
+  active?: 'araclar' | 'baslangic';
 }
 const { active } = Astro.props;
 ---
@@ -9,12 +11,12 @@ const { active } = Astro.props;
   <div class="nav-inner">
     <a class="brand" href="/">Payanda<span class="lab"> Lab</span></a>
     <div class="nav-right">
-      <a class="nav-text-btn" href="/hakkimizda" aria-current={active === 'hakkimizda' ? 'page' : undefined}
-        >Hakkımızda</a
+      <a class="nav-text-btn" href="/#baslangic" aria-current={active === 'baslangic' ? 'page' : undefined}
+        >Başlangıç</a
       >
-      <a class="nav-cta-btn" href="/randevu" aria-current={active === 'randevu' ? 'page' : undefined}
-        >Randevu Al</a
-      >
+      <a class="nav-text-btn" href="/araclar" aria-current={active === 'araclar' ? 'page' : undefined}>Araçlar</a>
+      <a class="nav-text-btn" href="https://plm.payandalab.com">Giriş</a>
+      <a class="nav-cta-btn" href={SYSTEMODEL_KAYIT}>Kayıt ol</a>
     </div>
   </div>
 </nav>
