@@ -95,6 +95,21 @@ export const SYSML_PAGE_SIZE_MAX = 1000;
 export const MCP_SYSML_API_DEFAULT_PAGE_SIZE = 25;
 /** MCP sysml_api_get: larger responses are refused with a hint to use a smaller page[size]. */
 export const MCP_SYSML_API_MAX_CHARS = 1_000_000;
+
+/**
+ * MCP Streamable HTTP sessions (routes/mcp.ts). Some clients (Gemini web) open a new
+ * session often and keep using an older one, so the per-user cap evicts the least
+ * recently used idle session, never one serving a request.
+ */
+export const MCP_MAX_SESSIONS_PER_USER = 20;
+export const MCP_MAX_TOTAL_SESSIONS = 500;
+/** An idle session is closed after this long without a request. */
+export const MCP_SESSION_IDLE_TTL_MS = 2 * 60 * 60 * 1000;
+/** Hard cap on a session's age (closed only while idle). */
+export const MCP_SESSION_MAX_AGE_MS = 24 * 60 * 60 * 1000;
+export const MCP_SESSION_SWEEP_INTERVAL_MS = 5 * 60 * 1000;
+/** POST /mcp body limit: update_file takes up to 10 MB of content, JSON-escaped. */
+export const MCP_MAX_BODY = '25mb';
 /** Identity rule version written to projects and commits (see packages/sysml-pilot StableIds). */
 export const SYSML_ID_SCHEME = 1;
 /** Standard library lookups (GET elements/{id} for library ids): pilot timeout and cache size. */
