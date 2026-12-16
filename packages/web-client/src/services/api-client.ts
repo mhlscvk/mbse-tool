@@ -119,6 +119,10 @@ export const api = {
         request<import('@systemodel/shared-types').ProjectShare>(`/projects/${id}/shares/${shareId}`, {
           method: 'PATCH', body: JSON.stringify({ role }),
         }),
+      confirm: (id: string, shareId: string) =>
+        request<import('@systemodel/shared-types').ProjectShare>(`/projects/${id}/shares/${shareId}/confirm`, {
+          method: 'POST', body: '{}',
+        }),
       revoke: (id: string, shareId: string) =>
         request<void>(`/projects/${id}/shares/${shareId}`, { method: 'DELETE' }),
     },
@@ -127,6 +131,8 @@ export const api = {
   projectShares: {
     invitations: () =>
       request<import('@systemodel/shared-types').ProjectShareInvitation[]>('/project-shares/invitations'),
+    awaitingConfirmation: () =>
+      request<import('@systemodel/shared-types').ProjectShareAwaiting[]>('/project-shares/awaiting-confirmation'),
     accept: (shareId: string) =>
       request<{ projectId: string; role: import('@systemodel/shared-types').ProjectShareRole }>(
         `/project-shares/${shareId}/accept`, { method: 'POST', body: '{}' }),

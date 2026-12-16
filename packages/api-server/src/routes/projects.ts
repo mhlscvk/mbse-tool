@@ -230,7 +230,7 @@ router.patch('/:id/payanda', asyncHandler(async (req: AuthRequest, res) => {
   res.json({ data: updated });
 }));
 
-// ── Sharing (owner only; the invited person must accept) ────────────────────
+// ── Sharing (owner only; the invited person accepts, then the owner confirms) ────────────────────
 
 const shareRoleSchema = z.enum(['VIEWER', 'EDITOR']);
 const createShareSchema = z.object({ email: z.string().trim().email().max(254), role: shareRoleSchema.default('VIEWER') });
@@ -248,6 +248,11 @@ router.post('/:id/shares', asyncHandler(async (req: AuthRequest, res) => {
 router.patch('/:id/shares/:shareId', asyncHandler(async (req: AuthRequest, res) => {
   const body = z.object({ role: shareRoleSchema }).parse(req.body);
   res.json({ data: await shareOps.updateShareRole(req.params.id, req.params.shareId, req.userId!, body.role) });
+}));
+
+// The invited person accepted; the owner confirms and access opens.
+router.post('/:id/shares/:shareId/confirm', asyncHandler(async (req: AuthRequest, res) => {
+  res.json({ data: await shareOps.confirmShare(req.params.id, req.params.shareId, req.userId!) });
 }));
 
 router.delete('/:id/shares/:shareId', asyncHandler(async (req: AuthRequest, res) => {

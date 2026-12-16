@@ -4,7 +4,7 @@ vi.mock('../db.js', () => ({
   prisma: {
     project: { findUnique: vi.fn(), findMany: vi.fn() },
     projectShare: {
-      findMany: vi.fn(), findUnique: vi.fn(), findFirst: vi.fn(), count: vi.fn(),
+      findMany: vi.fn(), findUnique: vi.fn(), findUniqueOrThrow: vi.fn(), findFirst: vi.fn(), count: vi.fn(),
       create: vi.fn(), update: vi.fn(), updateMany: vi.fn(), delete: vi.fn(), deleteMany: vi.fn(),
     },
     user: { findUnique: vi.fn() },
@@ -98,14 +98,15 @@ describe('createShare', () => {
 describe('accepting an invitation', () => {
   const pending = { id: 's1', projectId: 'p1', email: 'bob@x.com', role: 'VIEWER', status: 'PENDING', createdAt: now() };
 
-  it('accepts an invitation to the caller\'s verified address', async () => {
+  it('accepting leaves the share waiting for the owner, not open', async () => {
     p.user.findUnique.mockResolvedValue({ email: 'Bob@x.com', emailVerified: true });
     p.projectShare.findUnique.mockResolvedValue(pending);
     p.projectShare.updateMany.mockResolvedValue({ count: 1 });
-    expect(await ops.acceptInvitation('s1', 'bob')).toEqual({ projectId: 'p1', role: 'VIEWER' });
+    expect(await ops.acceptInvitation('s1', 'bob')).toEqual({ projectId: 'p1', role: 'VIEWER', status: 'AWAITING_OWNER' });
     const arg = p.projectShare.updateMany.mock.calls[0][0];
     expect(arg.where).toEqual({ id: 's1', status: 'PENDING' });
-    expect(arg.data).toMatchObject({ status: 'ACCEPTED', userId: 'bob' });
+    expect(arg.data).toMatchObject({ status: 'AWAITING_OWNER', userId: 'bob' });
+    expect(arg.data.status).not.toBe('ACCEPTED');
   });
 
   it('does not let another account accept it', async () => {
@@ -147,6 +148,27 @@ describe('accepting an invitation', () => {
     expect(p.projectShare.deleteMany).toHaveBeenCalledWith({ where: { id: 's1', status: 'PENDING' } });
   });
 
+  it('lists pending invitations and the ones waiting for the owner', async () => {
+    p.user.findUnique.mockResolvedValue({ email: 'bob@x.com', emailVerified: true });
+    p.projectShare.findMany.mockResolvedValue([
+      { id: 's2', role: 'EDITOR', status: 'AWAITING_OWNER', createdAt: now(), project: { name: 'Perde' }, invitedBy: { name: 'Alice', email: 'alice@x.com' } },
+    ]);
+    const list = await ops.listMyInvitations('bob');
+    expect(p.projectShare.findMany.mock.calls[0][0].where.OR).toEqual([
+      expect.objectContaining({ email: 'bob@x.com', status: 'PENDING' }),
+      { userId: 'bob', status: 'AWAITING_OWNER' },
+    ]);
+    expect(list[0]).toMatchObject({ id: 's2', status: 'AWAITING_OWNER', projectName: 'Perde' });
+  });
+
+  it('lets the recipient withdraw an acceptance waiting for the owner, not a pending invitation', async () => {
+    p.projectShare.findUnique.mockResolvedValue({ ...pending, status: 'AWAITING_OWNER', userId: 'bob' });
+    await ops.leaveShare('s1', 'bob');
+    expect(p.projectShare.delete).toHaveBeenCalledWith({ where: { id: 's1' } });
+    p.projectShare.findUnique.mockResolvedValue({ ...pending, userId: null });
+    await expect(ops.leaveShare('s1', 'bob')).rejects.toThrow('not found');
+  });
+
   it('lets only the recipient leave an accepted share', async () => {
     p.projectShare.findUnique.mockResolvedValue({ ...pending, status: 'ACCEPTED', userId: 'bob' });
     await expect(ops.leaveShare('s1', 'mallory')).rejects.toThrow('not found');
@@ -170,6 +192,51 @@ describe('sharedProjectsFor', () => {
     expect(map.get('root')).toMatchObject({ role: 'VIEWER', shareId: 's1', sharedBy: { email: 'alice@x.com' } });
     expect(map.get('grandchild')).toMatchObject({ role: 'VIEWER', sharedBy: { name: 'Alice' } });
     expect(map.get('grandchild')!.shareId).toBeUndefined();
+  });
+});
+
+describe('owner confirmation', () => {
+  beforeEach(() => { p.project.findUnique.mockResolvedValue(mine); });
+
+  it('opens the share when the owner confirms an accepted invitation', async () => {
+    p.projectShare.findFirst.mockResolvedValue({ id: 's1', status: 'AWAITING_OWNER', user: { email: 'bob@x.com' } });
+    p.projectShare.updateMany.mockResolvedValue({ count: 1 });
+    p.projectShare.findUniqueOrThrow.mockResolvedValue({
+      id: 's1', email: 'bob@x.com', role: 'VIEWER', status: 'ACCEPTED', createdAt: now(), acceptedAt: now(), confirmedAt: now(), user: { name: 'Bob' },
+    });
+    const share = await ops.confirmShare('p1', 's1', 'alice');
+    const arg = p.projectShare.updateMany.mock.calls[0][0];
+    expect(arg.where).toEqual({ id: 's1', status: 'AWAITING_OWNER' });
+    expect(arg.data).toMatchObject({ status: 'ACCEPTED' });
+    expect(share).toMatchObject({ status: 'ACCEPTED', userName: 'Bob' });
+    await Promise.resolve();
+    expect(sendMail).toHaveBeenCalledWith('bob@x.com', expect.any(String), expect.stringContaining('Perde'));
+  });
+
+  it('cannot confirm an invitation nobody has accepted yet', async () => {
+    p.projectShare.findFirst.mockResolvedValue({ id: 's1', status: 'PENDING', user: null });
+    await expect(ops.confirmShare('p1', 's1', 'alice')).rejects.toThrow('not waiting');
+    expect(p.projectShare.updateMany).not.toHaveBeenCalled();
+  });
+
+  it('cannot confirm after the person withdrew', async () => {
+    p.projectShare.findFirst.mockResolvedValue({ id: 's1', status: 'AWAITING_OWNER', user: { email: 'bob@x.com' } });
+    p.projectShare.updateMany.mockResolvedValue({ count: 0 });
+    await expect(ops.confirmShare('p1', 's1', 'alice')).rejects.toThrow('not waiting');
+  });
+
+  it('only the owner confirms', async () => {
+    p.project.findUnique.mockResolvedValue({ ...mine, ownerId: 'dave' });
+    await expect(ops.confirmShare('p1', 's1', 'alice')).rejects.toThrow('not found');
+  });
+
+  it('shows the owner which account accepted, before confirming', async () => {
+    p.projectShare.findMany.mockResolvedValue([
+      { id: 's1', projectId: 'p1', email: 'bob@x.com', role: 'EDITOR', status: 'AWAITING_OWNER', acceptedAt: now(), project: { name: 'Perde' }, user: { name: 'Bob' } },
+    ]);
+    const list = await ops.listAwaitingMyConfirmation('alice');
+    expect(p.projectShare.findMany.mock.calls[0][0].where).toMatchObject({ status: 'AWAITING_OWNER', project: { ownerId: 'alice' } });
+    expect(list[0]).toMatchObject({ projectName: 'Perde', email: 'bob@x.com', userName: 'Bob', role: 'EDITOR' });
   });
 });
 

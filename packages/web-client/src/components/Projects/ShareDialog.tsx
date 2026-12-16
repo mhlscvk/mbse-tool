@@ -6,9 +6,10 @@ import type { Project, ProjectShare, ProjectShareRole } from '@systemodel/shared
 
 /**
  * Owner's share dialog for a personal project: invite by e-mail with an access
- * level, see who has accepted, change a level, remove a share. An invitation
- * opens the project only after the invited person accepts it from their own
- * verified account, so a mistyped address shares nothing.
+ * level, see who has accepted, confirm them, change a level, remove a share.
+ * An invitation opens the project only after the invited person accepts it
+ * from their own verified account and the owner then confirms that account,
+ * so a mistyped address shares nothing.
  */
 export default function ShareDialog({ project, onClose, onChanged }: {
   project: Project;
@@ -73,6 +74,17 @@ export default function ShareDialog({ project, onClose, onChanged }: {
     }
   };
 
+  const confirmShare = async (share: ProjectShare) => {
+    setError('');
+    try {
+      const updated = await api.projects.shares.confirm(project.id, share.id);
+      setShares((prev) => prev.map((s) => (s.id === share.id ? updated : s)));
+      onChanged();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : tr('share.err_confirm'));
+    }
+  };
+
   const revoke = async (share: ProjectShare) => {
     if (!confirm(tr('share.confirm_remove', { email: share.email }))) return;
     setError('');
@@ -87,10 +99,11 @@ export default function ShareDialog({ project, onClose, onChanged }: {
 
   const statusLabel = (s: ProjectShare) =>
     s.status === 'ACCEPTED' ? tr('share.status_accepted')
-      : s.expired ? tr('share.status_expired')
-        : tr('share.status_pending');
+      : s.status === 'AWAITING_OWNER' ? tr('share.status_awaiting_owner')
+        : s.expired ? tr('share.status_expired')
+          : tr('share.status_pending');
   const statusColor = (s: ProjectShare) =>
-    s.status === 'ACCEPTED' ? t.success : s.expired ? t.error : t.warning;
+    s.status === 'ACCEPTED' ? t.success : s.status === 'AWAITING_OWNER' ? t.info : s.expired ? t.error : t.warning;
 
   const input: React.CSSProperties = {
     background: t.bgInput, border: `1px solid ${t.border}`, borderRadius: 4,
@@ -160,6 +173,14 @@ export default function ShareDialog({ project, onClose, onChanged }: {
                 </div>
                 <div style={{ color: statusColor(s), fontSize: 11 }}>{statusLabel(s)}</div>
               </div>
+              {s.status === 'AWAITING_OWNER' && (
+                <button
+                  onClick={() => confirmShare(s)}
+                  style={{ background: t.accent, color: '#fff', border: 'none', borderRadius: 4, padding: '3px 8px', fontSize: 11, cursor: 'pointer' }}
+                >
+                  {tr('share.confirm')}
+                </button>
+              )}
               <select
                 value={s.role}
                 onChange={(e) => changeRole(s, e.target.value as ProjectShareRole)}

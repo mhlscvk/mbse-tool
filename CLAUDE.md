@@ -152,7 +152,7 @@ PostgreSQL via Prisma ORM. Schema at `packages/api-server/prisma/schema.prisma`.
 - `20261206130000_restore_project_updated_at_2` — data only: same repair for two projects bumped on 2026-12-06 07:07:55, just before that fix was deployed
 - `20261206140000_add_mcp_token_scope` — additive: `mcp_tokens.scope` (null = full access; `sysml-api:read` = SysML v2 API only)
 - `20261206180000_add_oauth_client_kind` — additive: `oauth_clients.kind` (`mcp` default, `signin`) and `secretHash`
-- `20261216120000_add_project_shares` — additive: `project_shares` (personal project sharing by e-mail invitation)
+- `20261216120000_add_project_shares` — additive: `project_shares` (personal project sharing: invitation, acceptance, owner confirmation)
 
 Run `prisma migrate deploy` when deploying.
 
@@ -165,7 +165,7 @@ Run `prisma migrate deploy` when deploying.
 
 ### Personal project sharing
 `services/project-share-ops.ts`, `routes/project-shares.ts`, share routes in `routes/projects.ts` (`/:id/shares`); web: right-click a personal project → Share… (`components/Projects/ShareDialog.tsx`).
-- The owner invites an e-mail address with a level: `VIEWER` (Görüntüleyebilir) or `EDITOR` (Düzenleyebilir). A share starts `PENDING` and opens nothing until the person signed in with that **verified** address accepts it (Projects page "Davetler", also mailed). A mistyped address grants nothing. Invitations expire after 30 days (`SHARE_INVITE_TTL_MS`); responses never reveal whether the address has an account.
+- The owner invites an e-mail address with a level: `VIEWER` (Görüntüleyebilir) or `EDITOR` (Düzenleyebilir). Two confirmations: a share starts `PENDING`; the person signed in with that **verified** address accepts it (`AWAITING_OWNER`, Projects page "Davetler", also mailed); the owner sees which account accepted and confirms it (`ACCEPTED`, "Onayını bekleyen paylaşımlar" or the Share dialog; decision 2026-12-16). Only `ACCEPTED` grants access. A mistyped address grants nothing. Invitations expire after 30 days (`SHARE_INVITE_TTL_MS`); responses never reveal whether the address has an account.
 - A share covers the project and its subprojects; the strongest share on the path wins (`shareRoleFor`). `assertProjectAccess` returns `shareRole`; `assertWriteAccess` refuses `VIEWER`.
 - `EDITOR` can create/edit/rename/delete/move files (web, AI chat). Only the owner renames, deletes, shares, links to Payanda or adds subprojects. The recipient can leave the share.
 - MCP: `list_projects`, `list_files`, `search_files`, `read_file` and resources include shared projects; MCP writes stay owner-only (policy below). The SysML v2 API lists shared projects, and Payanda readers of a personal project are the owner plus accepted shares.

@@ -7,7 +7,7 @@ import { useTheme } from '../store/theme.js';
 import { useI18nStore } from '../store/i18n.js';
 import Header from '../components/Layout/Header.js';
 import ShareDialog from '../components/Projects/ShareDialog.js';
-import type { Project, SysMLFile, Startup, ProjectType, ProjectShareInvitation } from '@systemodel/shared-types';
+import type { Project, SysMLFile, Startup, ProjectType, ProjectShareInvitation, ProjectShareAwaiting } from '@systemodel/shared-types';
 
 // ─── Context Menu ────────────────────────────────────────────────────────────
 
@@ -73,6 +73,7 @@ export default function ProjectsPage() {
   const [projectFilter, setProjectFilter] = useState<'all' | 'SYSTEM' | 'STARTUP' | 'USER' | 'SHARED'>('all');
   const [shareTarget, setShareTarget] = useState<Project | null>(null);
   const [invitations, setInvitations] = useState<ProjectShareInvitation[]>([]);
+  const [awaiting, setAwaiting] = useState<ProjectShareAwaiting[]>([]);
   const [userStartups, setUserStartups] = useState<Startup[]>([]);
   const [createTarget, setCreateTarget] = useState<'personal' | string>('personal'); // 'personal' or startupId
 
@@ -90,6 +91,7 @@ export default function ProjectsPage() {
 
   const refreshInvitations = () => {
     api.projectShares.invitations().then(setInvitations).catch(() => {});
+    api.projectShares.awaitingConfirmation().then(setAwaiting).catch(() => {});
   };
 
   useEffect(() => {
@@ -105,10 +107,47 @@ export default function ProjectsPage() {
     setError('');
     try {
       await api.projectShares.accept(inv.id);
-      setInvitations((prev) => prev.filter((i) => i.id !== inv.id));
-      await refreshProjects();
+      // Waits for the owner's confirmation; shown as such until then.
+      setInvitations((prev) => prev.map((i) => (i.id === inv.id ? { ...i, status: 'AWAITING_OWNER' as const } : i)));
     } catch (e) {
       setError(e instanceof Error ? e.message : tr('share.err_accept'));
+      refreshInvitations();
+    }
+  };
+
+  const withdrawAcceptance = async (inv: ProjectShareInvitation) => {
+    if (!confirm(tr('share.confirm_withdraw', { name: inv.projectName }))) return;
+    setError('');
+    try {
+      await api.projectShares.leave(inv.id);
+      setInvitations((prev) => prev.filter((i) => i.id !== inv.id));
+    } catch (e) {
+      setError(e instanceof Error ? e.message : tr('share.err_withdraw'));
+      refreshInvitations();
+    }
+  };
+
+  const confirmAwaiting = async (a: ProjectShareAwaiting) => {
+    setError('');
+    try {
+      await api.projects.shares.confirm(a.projectId, a.id);
+      setAwaiting((prev) => prev.filter((x) => x.id !== a.id));
+      await refreshProjects();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : tr('share.err_confirm'));
+      refreshInvitations();
+    }
+  };
+
+  const rejectAwaiting = async (a: ProjectShareAwaiting) => {
+    if (!confirm(tr('share.confirm_remove', { email: a.email }))) return;
+    setError('');
+    try {
+      await api.projects.shares.revoke(a.projectId, a.id);
+      setAwaiting((prev) => prev.filter((x) => x.id !== a.id));
+      await refreshProjects();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : tr('share.err_remove'));
       refreshInvitations();
     }
   };
@@ -555,7 +594,7 @@ export default function ProjectsPage() {
       <Header />
       {contextMenu && <ContextMenu menu={contextMenu} onClose={() => setContextMenu(null)} />}
       {shareTarget && (
-        <ShareDialog project={shareTarget} onClose={() => setShareTarget(null)} onChanged={refreshProjects} />
+        <ShareDialog project={shareTarget} onClose={() => setShareTarget(null)} onChanged={() => { refreshProjects(); refreshInvitations(); }} />
       )}
       <div style={{ flex: 1, display: 'flex', flexDirection: 'row', overflow: 'hidden' }}>
         {/* Projects panel */}
@@ -613,12 +652,45 @@ export default function ProjectsPage() {
                       role: inv.role === 'EDITOR' ? tr('share.role_editor') : tr('share.role_viewer'),
                     })}
                   </div>
+                  {inv.status === 'AWAITING_OWNER' ? (
+                    <div style={{ display: 'flex', gap: 6, marginTop: 4, alignItems: 'center' }}>
+                      <span style={{ color: t.info, fontSize: 11 }}>{tr('share.waiting_for_owner')}</span>
+                      <button onClick={() => withdrawAcceptance(inv)} style={{ background: t.btnBg, color: t.text, border: `1px solid ${t.btnBorder}`, borderRadius: 4, padding: '3px 10px', cursor: 'pointer', fontSize: 11 }}>
+                        {tr('share.withdraw')}
+                      </button>
+                    </div>
+                  ) : (
                   <div style={{ display: 'flex', gap: 6, marginTop: 4 }}>
                     <button onClick={() => acceptInvitation(inv)} style={{ background: t.accent, color: '#fff', border: 'none', borderRadius: 4, padding: '3px 10px', cursor: 'pointer', fontSize: 11 }}>
                       {tr('share.accept')}
                     </button>
                     <button onClick={() => declineInvitation(inv)} style={{ background: t.btnBg, color: t.text, border: `1px solid ${t.btnBorder}`, borderRadius: 4, padding: '3px 10px', cursor: 'pointer', fontSize: 11 }}>
                       {tr('share.decline')}
+                    </button>
+                  </div>
+                  )}
+                </div>
+              ))}
+            </div>
+          )}
+          {awaiting.length > 0 && (
+            <div style={{ padding: '8px 12px', borderBottom: `1px solid ${t.border}`, background: t.accentBg }}>
+              <div style={{ color: t.text, fontSize: 11, fontWeight: 600, marginBottom: 6 }}>{tr('share.awaiting_header')}</div>
+              {awaiting.map((a) => (
+                <div key={a.id} style={{ marginBottom: 8 }}>
+                  <div style={{ color: t.text, fontSize: 12, wordBreak: 'break-word' }}>
+                    {tr('share.awaiting_text', {
+                      who: a.userName ? `${a.userName} (${a.email})` : a.email,
+                      name: a.projectName,
+                      role: a.role === 'EDITOR' ? tr('share.role_editor') : tr('share.role_viewer'),
+                    })}
+                  </div>
+                  <div style={{ display: 'flex', gap: 6, marginTop: 4 }}>
+                    <button onClick={() => confirmAwaiting(a)} style={{ background: t.accent, color: '#fff', border: 'none', borderRadius: 4, padding: '3px 10px', cursor: 'pointer', fontSize: 11 }}>
+                      {tr('share.confirm')}
+                    </button>
+                    <button onClick={() => rejectAwaiting(a)} style={{ background: t.btnBg, color: t.text, border: `1px solid ${t.btnBorder}`, borderRadius: 4, padding: '3px 10px', cursor: 'pointer', fontSize: 11 }}>
+                      {tr('share.reject')}
                     </button>
                   </div>
                 </div>

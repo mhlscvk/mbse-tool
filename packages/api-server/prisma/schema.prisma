@@ -132,14 +132,16 @@ model ProjectShare {
   invitedBy   User               @relation("ProjectShareInviter", fields: [invitedById], references: [id], onDelete: Cascade)
   invitedById String
   user        User?              @relation("ProjectShareRecipient", fields: [userId], references: [id], onDelete: Cascade)
-  userId      String?            // set when accepted
+  userId      String?            // set when the invited person accepts
   createdAt   DateTime           @default(now())
-  acceptedAt  DateTime?
+  acceptedAt  DateTime?          // invited person accepted
+  confirmedAt DateTime?          // owner confirmed; access opens
 
   @@unique([projectId, email])
   @@index([email])
   @@index([userId])
   @@index([invitedById, createdAt])
+  @@index([invitedById, status])
   @@map("project_shares")
 }
 
@@ -323,8 +325,9 @@ enum ProjectShareRole {
 }
 
 enum ProjectShareStatus {
-  PENDING
-  ACCEPTED
+  PENDING          // invited, waiting for the invited person
+  AWAITING_OWNER   // invited person accepted, waiting for the owner's confirmation
+  ACCEPTED         // owner confirmed: access is open
 }
 
 enum LockOperation {

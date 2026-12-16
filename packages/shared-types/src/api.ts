@@ -63,18 +63,36 @@ export interface ProjectShare {
   id: string;
   email: string;
   role: ProjectShareRole;
-  status: 'PENDING' | 'ACCEPTED';
+  /** PENDING: invited. AWAITING_OWNER: the person accepted, the owner confirms. ACCEPTED: open. */
+  status: ProjectShareStatus;
   /** A pending invitation past its time limit; it can no longer be accepted. */
   expired: boolean;
   createdAt: string;
   acceptedAt: string | null;
+  confirmedAt: string | null;
+  /** Name of the account that accepted (shown from AWAITING_OWNER on). */
   userName: string | null;
+}
+
+export type ProjectShareStatus = 'PENDING' | 'AWAITING_OWNER' | 'ACCEPTED';
+
+/** Owner's view of a share the invited person accepted, waiting for the owner's confirmation. */
+export interface ProjectShareAwaiting {
+  id: string;
+  projectId: string;
+  projectName: string;
+  email: string;
+  userName: string | null;
+  role: ProjectShareRole;
+  acceptedAt: string | null;
 }
 
 /** Recipient's view of an invitation waiting for their answer. */
 export interface ProjectShareInvitation {
   id: string;
   role: ProjectShareRole;
+  /** PENDING: waits for the caller. AWAITING_OWNER: the caller accepted, the owner confirms. */
+  status: 'PENDING' | 'AWAITING_OWNER';
   createdAt: string;
   projectName: string;
   invitedBy: { name: string | null; email: string };

@@ -8,8 +8,9 @@ vi.mock('react-i18next', () => ({
 const list = vi.fn();
 const create = vi.fn();
 const revoke = vi.fn();
+const confirmFn = vi.fn();
 vi.mock('../../services/api-client.js', () => ({
-  api: { projects: { shares: { list: (...a: unknown[]) => list(...a), create: (...a: unknown[]) => create(...a), updateRole: vi.fn(), revoke: (...a: unknown[]) => revoke(...a) } } },
+  api: { projects: { shares: { list: (...a: unknown[]) => list(...a), create: (...a: unknown[]) => create(...a), updateRole: vi.fn(), confirm: (...a: unknown[]) => confirmFn(...a), revoke: (...a: unknown[]) => revoke(...a) } } },
 }));
 
 import ShareDialog from './ShareDialog';
@@ -17,7 +18,7 @@ import ShareDialog from './ShareDialog';
 const project = { id: 'p1', name: 'Perde' } as Project;
 const share = (over: Partial<ProjectShare>): ProjectShare => ({
   id: 's1', email: 'bob@x.com', role: 'VIEWER', status: 'PENDING', expired: false,
-  createdAt: '2026-12-16T00:00:00Z', acceptedAt: null, userName: null, ...over,
+  createdAt: '2026-12-16T00:00:00Z', acceptedAt: null, confirmedAt: null, userName: null, ...over,
 });
 
 afterEach(cleanup);
@@ -51,6 +52,27 @@ describe('ShareDialog', () => {
     await waitFor(() => expect(create).toHaveBeenCalledWith('p1', 'Bob@X.com', 'EDITOR'));
     expect(await screen.findByText('share.invite_sent:bob@x.com')).toBeTruthy();
     expect(onChanged).toHaveBeenCalled();
+  });
+
+  it('lets the owner confirm an account that accepted', async () => {
+    list.mockResolvedValue([share({ status: 'AWAITING_OWNER', userName: 'Bob' })]);
+    confirmFn.mockResolvedValue(share({ status: 'ACCEPTED', userName: 'Bob' }));
+    const onChanged = vi.fn();
+    render(<ShareDialog project={project} onClose={() => {}} onChanged={onChanged} />);
+    expect(await screen.findByText('Bob · bob@x.com')).toBeTruthy();
+    expect(screen.getByText('share.status_awaiting_owner')).toBeTruthy();
+    fireEvent.click(screen.getByText('share.confirm'));
+    await waitFor(() => expect(confirmFn).toHaveBeenCalledWith('p1', 's1'));
+    expect(await screen.findByText('share.status_accepted')).toBeTruthy();
+    expect(screen.queryByText('share.confirm')).toBeNull();
+    expect(onChanged).toHaveBeenCalled();
+  });
+
+  it('offers no confirm button before the person accepts', async () => {
+    list.mockResolvedValue([share({})]);
+    render(<ShareDialog project={project} onClose={() => {}} onChanged={() => {}} />);
+    await screen.findByText('bob@x.com');
+    expect(screen.queryByText('share.confirm')).toBeNull();
   });
 
   it('removes a share after confirmation', async () => {
