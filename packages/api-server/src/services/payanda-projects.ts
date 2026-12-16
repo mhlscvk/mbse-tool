@@ -6,7 +6,11 @@
  * people who can read it here: the access rule stays in Systemodel and
  * Payanda mirrors it. The mirror reads GET /api/payanda/v1/projects with a
  * `sysml-api:read` token: every linked project the token's holder can read,
- * with the users who can read it (same rule as assertProjectAccess).
+ * with the users who can read it (same rule as assertProjectAccess) and how
+ * each one reaches it (`access`). Payanda derives a person's default project
+ * role from `access`: owner → configuration manager, editor / startup_user →
+ * engineer, viewer → reader; startup_admin → configuration manager;
+ * site_admin (reads every project, not on the team) → no role.
  */
 import { prisma } from '../db.js';
 import { isAdmin } from '../lib/auth-helpers.js';
@@ -14,7 +18,9 @@ import { NotFound, Forbidden } from '../lib/errors.js';
 import { projectUuid } from '../lib/sysml-uuid.js';
 import { shareReadersFor } from './project-share-ops.js';
 
-export interface PayandaReader { id: string; email: string }
+export type PayandaAccess = 'owner' | 'editor' | 'viewer' | 'startup_admin' | 'startup_user' | 'site_admin';
+export interface PayandaReader { id: string; email: string; access: PayandaAccess }
+type UserRef = { id: string; email: string };
 export interface LinkedProject {
   id: string;            // SysML v2 API project @id
   name: string;
@@ -64,9 +70,9 @@ export async function listLinkedProjects(userId: string, userRole?: string): Pro
     startupIds.length
       ? prisma.startupMember.findMany({
         where: { startupId: { in: startupIds } },
-        select: { startupId: true, user: { select: { id: true, email: true } } },
+        select: { startupId: true, role: true, user: { select: { id: true, email: true } } },
       })
-      : Promise.resolve([] as { startupId: string; user: PayandaReader }[]),
+      : Promise.resolve([] as { startupId: string; role: string; user: UserRef }[]),
     prisma.user.findMany({ where: { role: 'ADMIN' }, select: { id: true, email: true } }),
     prisma.user.findMany({
       where: { id: { in: [...new Set(rows.map(r => r.ownerId))] } }, select: { id: true, email: true },
@@ -74,21 +80,29 @@ export async function listLinkedProjects(userId: string, userRole?: string): Pro
     shareReadersFor(userRows.map(r => ({ id: r.id, parentId: r.parentId }))),
   ]);
   const ownerById = new Map(owners.map(u => [u.id, u]));
-  const byStartup = new Map<string, PayandaReader[]>();
+  const byStartup = new Map<string, (UserRef & { access: PayandaAccess })[]>();
   for (const m of members) {
     const list = byStartup.get(m.startupId) ?? [];
-    list.push(m.user);
+    const access: PayandaAccess = m.role === 'STARTUP_ADMIN' || m.role === 'SITE_ADMIN' ? 'startup_admin' : 'startup_user';
+    list.push({ ...m.user, access });
     byStartup.set(m.startupId, list);
   }
 
   const readersOf = (r: ProjectRow): PayandaReader[] => {
     // assertProjectAccess: STARTUP → members; USER → owner + accepted shares; otherwise → owner; admins read all.
-    const base = r.projectType === 'STARTUP' && r.startupId
+    const owner = ownerById.get(r.ownerId);
+    const base: (UserRef & { access: PayandaAccess })[] = r.projectType === 'STARTUP' && r.startupId
       ? byStartup.get(r.startupId) ?? []
-      : [ownerById.get(r.ownerId), ...(r.projectType === 'USER' ? sharedReaders.get(r.id) ?? [] : [])]
-        .filter((u): u is PayandaReader => !!u);
+      : [
+        ...(owner ? [{ ...owner, access: 'owner' as const }] : []),
+        ...(r.projectType === 'USER' ? sharedReaders.get(r.id) ?? [] : [])
+          .filter(u => u.id !== r.ownerId)
+          .map(u => ({ id: u.id, email: u.email, access: (u.role === 'EDITOR' ? 'editor' : 'viewer') as PayandaAccess })),
+      ];
     const seen = new Map<string, PayandaReader>();
-    for (const u of [...base, ...admins]) seen.set(u.id, { id: u.id, email: u.email.toLowerCase() });
+    for (const u of base) seen.set(u.id, { id: u.id, email: u.email.toLowerCase(), access: u.access });
+    // site admins read every project; a team membership above says more, so it wins
+    for (const u of admins) if (!seen.has(u.id)) seen.set(u.id, { id: u.id, email: u.email.toLowerCase(), access: 'site_admin' });
     return [...seen.values()].sort((a, b) => a.id.localeCompare(b.id));
   };
 
