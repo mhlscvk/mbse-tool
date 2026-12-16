@@ -8,6 +8,7 @@ import { sharedProjectsFor } from '../services/project-share-ops.js';
 import { assertProjectAccess } from '../lib/auth-helpers.js';
 import * as sysmlApi from '../services/sysml-api.js';
 import { commitParseStatus } from '../services/sysml-commits.js';
+import { PAYANDA_WRITE_HINT } from './payanda-guide.js';
 import { MCP_SYSML_API_DEFAULT_PAGE_SIZE, MCP_SYSML_API_MAX_CHARS } from '../config/constants.js';
 
 /** Helper to build MCP text content response */
@@ -116,7 +117,7 @@ export function registerTools(server: McpServer, userId: string, userRole?: stri
   server.tool(
     'update_file',
     'Replace the entire content of a SysML file. The response includes the SysML v2 API commitId of this write '
-      + '(GET /api/sysml/v2/projects/{projectId}/commits/{commitId}).',
+      + '(GET /api/sysml/v2/projects/{projectId}/commits/{commitId}).' + PAYANDA_WRITE_HINT,
     {
       fileId: z.string().describe('The file ID'),
       content: z.string().describe('New SysML content (replaces entire file)'),
@@ -138,7 +139,7 @@ export function registerTools(server: McpServer, userId: string, userRole?: stri
   // ─── apply_edit ─────────────────────────────────────────────────────────────
   server.tool(
     'apply_edit',
-    'Apply a precise text edit to a SysML file using 1-based line/column positions',
+    'Apply a precise text edit to a SysML file using 1-based line/column positions.' + PAYANDA_WRITE_HINT,
     {
       fileId: z.string().describe('The file ID'),
       startLine: z.number().int().positive().describe('1-based start line'),
@@ -206,7 +207,9 @@ export function registerTools(server: McpServer, userId: string, userRole?: stri
       + '(source "SysML Pilot"; stricter, e.g. imports need explicit visibility). "summary" counts both; "pilot" '
       + 'gives the counts of the pilot, or status "unavailable" with a reason (then only Systemodel diagnostics are listed). '
       + 'All files of the project are resolved together, so imports of packages declared in sibling files work. '
-      + 'Positions are 1-based (same as apply_edit). At most 200 diagnostics; "truncated" is true beyond that.',
+      + 'Positions are 1-based (same as apply_edit). At most 200 diagnostics; "truncated" is true beyond that. '
+      + 'In a project linked to Payanda (or using @PayandaItem), warnings with source "Payanda" flag part numbers Payanda '
+      + 'cannot read: a plain partNumber attribute, @PayandaItem without partNumber, a malformed or duplicate part number.',
     { fileId: z.string().describe('The file ID') },
     async ({ fileId }) => {
       try {
@@ -297,7 +300,7 @@ export function registerTools(server: McpServer, userId: string, userRole?: stri
     'create_file',
     'Create a new SysML file in one of your own personal projects. The name must end with ".sysml"; '
       + 'creating a file whose name already exists in the project is an error (nothing is overwritten). '
-      + 'Returns the new file plus a diagnostics summary.',
+      + 'Returns the new file plus a diagnostics summary.' + PAYANDA_WRITE_HINT,
     {
       projectId: z.string().describe('The project ID (must be your own personal project)'),
       name: z.string().min(1).max(255).regex(/\.sysml$/i, 'File name must end with .sysml').describe('File name ending in .sysml'),

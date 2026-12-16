@@ -3,6 +3,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 vi.mock('../db.js', () => ({
   prisma: {
     sysMLFile: { findMany: vi.fn(), findUnique: vi.fn() },
+    project: { findUnique: vi.fn() },
   },
 }));
 
@@ -68,6 +69,7 @@ beforeEach(() => {
   mockPilot.mockResolvedValue({ status: 'unavailable', message: 'SysML pilot unavailable' });
   delete process.env.INTERNAL_API_TOKEN;
   delete process.env.DIAGRAM_SERVICE_URL;
+  mock.project.findUnique.mockResolvedValue({ payandaLinked: false });
 });
 
 afterEach(() => vi.unstubAllGlobals());
@@ -203,6 +205,25 @@ describe('writeDiagnosticsSummary', () => {
     mock.sysMLFile.findMany.mockResolvedValue([{ id: 'f1', name: 'A.sysml', content: '' }]);
     fetchMock.mockRejectedValue(new TypeError('down'));
     await expect(writeDiagnosticsSummary('f1', 'A.sysml', 'p1')).resolves.toEqual({ diagnosticsError: 'Diagnostics service unavailable' });
+  });
+
+  const plain = 'part def Pcb { attribute partNumber : String = "PYD-PCB-0002"; }';
+
+  it('adds Payanda warnings in a project linked to Payanda', async () => {
+    mock.project.findUnique.mockResolvedValue({ payandaLinked: true });
+    mock.sysMLFile.findMany.mockResolvedValue([{ id: 'f1', name: 'A.sysml', content: plain }]);
+    serviceReturns({});
+    const r = await writeDiagnosticsSummary('f1', 'A.sysml', 'p1') as any;
+    expect(r.summary.warnings).toBe(1);
+    expect(r.diagnostics[0]).toMatchObject({ source: 'Payanda', severity: 'warning', line: 1 });
+    expect(r.diagnostics[0].message).toMatch(/@PayandaItem/);
+  });
+
+  it('adds no Payanda warnings in an unlinked project without @PayandaItem', async () => {
+    mock.sysMLFile.findMany.mockResolvedValue([{ id: 'f1', name: 'A.sysml', content: plain }]);
+    serviceReturns({});
+    const r = await writeDiagnosticsSummary('f1', 'A.sysml', 'p1') as any;
+    expect(r.summary.warnings).toBe(0);
   });
 });
 
@@ -346,6 +367,21 @@ describe('validateContent', () => {
     const big = 'x'.repeat(10 * 1024 * 1024 + 1);
     await expect(validateContent({ projectId: 'p1', fileName: 'a.sysml', content: big }, 'u1')).rejects.toThrow('exceeds');
     expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it('adds Payanda warnings for the checked content, duplicates against the saved siblings', async () => {
+    mock.project.findUnique.mockResolvedValue({ payandaLinked: true });
+    mock.sysMLFile.findMany.mockResolvedValue([
+      { id: 'a', name: 'A.sysml', content: 'part def X { @PayandaItem { partNumber = "QC-BUT-0001"; } }' },
+    ]);
+    serviceReturns({});
+    const r = await validateContent({
+      projectId: 'p1', fileName: 'B.sysml', content: 'part def Y { @PayandaItem { partNumber = "QC-BUT-0001"; } }',
+    }, 'u1');
+    expect(r.diagnostics).toHaveLength(1);
+    expect(r.diagnostics[0]).toMatchObject({ source: 'Payanda', severity: 'warning' });
+    expect(r.diagnostics[0].message).toMatch(/used 2 times .*A\.sysml line 1/);
+    expect(r.otherFiles).toEqual([]);
   });
 
   it('never writes', async () => {
