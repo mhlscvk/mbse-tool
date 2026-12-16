@@ -16,6 +16,7 @@ Payanda reads the Systemodel projects that their owner linked to Payanda (list_p
 \`\`\`sysml
 package QueueCallerModel {
   private import PayandaCore::*;
+  private import SI::*;
   part def Govde :> MekanikParca {
     @PayandaItem { partNumber = "QC-GVD-0001"; revision = "A"; lifecycle = LifecycleState::draft; }
     attribute envelopeLength = 120 [mm];
