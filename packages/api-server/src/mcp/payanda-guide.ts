@@ -45,7 +45,19 @@ Rules for \`@PayandaItem\`:
 - Never write a plain \`attribute partNumber\` and never invent part numbers: Payanda reads only \`@PayandaItem\`. Diagnostics with source "Payanda" flag plain partNumber attributes, a missing, malformed or duplicate part number.
 - \`partNumber\`: upper-case letters, digits and \`-\` (3–40 characters), unique across all Payanda projects. Payanda's MCP tool \`next_part_number\` gives a free one. Never change or reuse an existing part number: a new number is a new part.
 - \`revision\` and \`lifecycle\`: write \`revision = "A"; lifecycle = LifecycleState::draft;\` when you add the mark, and do not edit them afterwards. Payanda plm owns them and changes them through an engineering change order (MDE).
-- After a write, \`get_diagnostics\` shows whether the model is valid; Payanda reads a project only when all its files parse.`;
+- After a write, \`get_diagnostics\` shows whether the model is valid; Payanda reads a project only when all its files parse.
+
+## Decomposition (system → subsystem → component)
+
+Split a system the way it will be verified: every part def in the product tree is a sub-product that can be built and verified on its own.
+- **Levels:** system of systems → system → subsystem → component, nested and repeatable (a system of systems is made of independently operating systems). Optionally tag a part def with its level: \`@Kademe { tur = KademeTuru::altSistem; }\` (\`sistemlerSistemi\`, \`sistem\`, \`altSistem\`, \`bilesen\`). Without a tag Payanda infers the level from depth.
+- **Subsystems are functional:** group children by the function they deliver together, not by discipline; a subsystem may hold mechanical, electronic and software parts.
+- **Manageable splits:** aim for 7 ± 2 children per part def. Payanda warns above 9 and notes 1–2 (fold a single child into its parent or split further). Keep siblings of similar complexity (similar number of components below them).
+- **Mechanisms:** a moving mechanical part or assembly specializes \`Mekanizma\` (\`part def Mafsal :> Mekanizma\`); its discipline is mechanical.
+- **Interfaces:** connect children through ports (\`port\`, \`connect a.p to b.q;\` or \`interface\`); Payanda draws an N2 matrix of the children of each part def from these connections.
+- **Behavior at every level:** give each level its own behavior (\`exhibit state\`, \`perform action\`); Payanda shows whether each level has one.
+- **Verification at every level:** write a verification case whose subject is the part def, for components, subsystems and the system. A level is ready for integration when all its children are verified. Record the method on the evidence: \`@Evidence { … method = DogrulamaYontemi::test; }\` (\`muayene\` inspection, \`analiz\` analysis, \`gosterim\` demonstration, \`test\`).
+- These are recommendations: Payanda reports them (plm "Ayrıştırma", MCP \`get_decomposition\`) as warnings and never blocks a write.`;
 
 /**
  * The rule in one paragraph, appended to the descriptions of the write tools
@@ -61,4 +73,6 @@ export const PAYANDA_WRITE_HINT = ' Payanda (projects with payandaLinked: true i
   + 'Discipline comes only from specialization: `:> MekanikParca` (mechanical part), `:> ElektronikKart` '
   + '(electronic board), `:> YazilimBileseni` (software, allocated to its processor); components on a board, '
   + 'the top-level product and mixed assemblies stay unspecialized. '
+  + 'Decompose as verifiable sub-products (system → subsystem → component, 7 ± 2 children each, optional '
+  + '`@Kademe { tur = KademeTuru::altSistem; }`, moving mechanics `:> Mekanizma`), with behavior and a verification case at every level. '
   + 'Diagnostics with source "Payanda" flag what Payanda cannot read. Full guide: resource sysml://reference/payanda.';

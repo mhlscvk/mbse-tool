@@ -1,6 +1,8 @@
 /*
  * PayandaCore — Payanda Dijital Mühendislik Platformu çekirdek ontolojisi
- * Sürüm: 1.1.0-taslak (2026-12-11): disiplin tanımları (bölüm 8)
+ * Sürüm: 1.2.0-taslak (2026-12-17): ayrıştırma kademesi (bölüm 9), mekanizma (bölüm 8),
+ *         kanıtta doğrulama yöntemi (bölüm 6)
+ * Önceki: 1.1.0-taslak (2026-12-11): disiplin tanımları (bölüm 8)
  *
  * Bu kütüphane, "Çekirdek Ontoloji ve Baseline Modeli" dokümanındaki
  * nesne tiplerinin SysML v2 tarafındaki karşılıklarını tanımlar.
@@ -48,6 +50,28 @@ library package PayandaCore {
         enum passed;
         enum failed;
         enum inconclusive;
+    }
+
+    enum def DogrulamaYontemi {
+        doc /*
+             * Kanıtın doğrulama yöntemi (INCOSE SEH 5. baskı §2.3.5.9): muayene
+             * (inspection), analiz (analysis), gösterim (demonstration), test.
+             */
+        enum muayene;
+        enum analiz;
+        enum gosterim;
+        enum test;
+    }
+
+    enum def KademeTuru {
+        doc /*
+             * Ayrıştırma kademesi (Payanda kararı 1A, 2026-12-17). Sistemler sistemi
+             * yalnızca bağımsız işletilen kurucu sistemlerden oluşur (karar 9A).
+             */
+        enum sistemlerSistemi;
+        enum sistem;
+        enum altSistem;
+        enum bilesen;
     }
 
     enum def ArtifactDomain {
@@ -177,6 +201,7 @@ library package PayandaCore {
         attribute producedBy : String;        // uygulama: sim, test ...
         attribute runRef : String;            // kanıtı üreten koşunun thread kimliği
         attribute producedAt : String;        // ISO 8601 tarih-saat
+        attribute method : DogrulamaYontemi[0..1];   // 1.2: muayene, analiz, gösterim, test
     }
 
     /* ---------------------------------------------------------------
@@ -229,5 +254,32 @@ library package PayandaCore {
              * Yazılım bileşeni (YKB/CSCI): kaynağı Git deposudur. Kütlesi ve
              * zarfı yoktur; montaja girmez, bir işlemciye tahsis edilir.
              */
+    }
+
+    abstract part def Mekanizma :> MekanikParca {
+        doc /*
+             * Hareketli mekanik montaj (redüktör, menteşe, kızak, döner tabla...).
+             * Disiplini mekaniktir; Payanda onu ayrıca "mekanizma" diye gösterir ve
+             * davranışının (durum, aksiyon) modelde olmasını bekler.
+             */
+    }
+
+    /* ---------------------------------------------------------------
+     * 9. Ayrıştırma kademesi (sahip: sistem; Payanda yalnızca okur)
+     *
+     * Bir parça tanımının ayrıştırmadaki kademesini işaretler:
+     *   part def Surucu { @Kademe { tur = KademeTuru::altSistem; } ... }
+     * Kural: bir parçanın kademesi üstününkinden düşüktür; tek istisna
+     * sistemler sistemi içinde sistemler sistemidir. İşaretsiz parçanın
+     * kademesini Payanda ağaçtaki yerinden tahmin eder. Alt sistemler
+     * işlevseldir, disiplin bileşen kademesinde belirir (karar 5A).
+     * Payanda'nın ayrıştırma raporu (MCP `get_decomposition`) kademeleri,
+     * dal sayısını (7±2), karmaşıklık dengesini ve doğrulanabilirliği gösterir.
+     * ------------------------------------------------------------- */
+
+    metadata def Kademe :> PayandaElement {
+        doc /* Ayrıştırma kademesi: sistemler sistemi, sistem, alt sistem ya da bileşen. */
+        :> annotatedElement : SysML::PartDefinition;
+        attribute tur : KademeTuru;
     }
 }
