@@ -58,7 +58,27 @@ Split a system the way it will be verified: every part def in the product tree i
 - **Interfaces:** connect children through ports (\`port\`, \`connect a.p to b.q;\` or \`interface\`); Payanda draws an N2 matrix of the children of each part def from these connections.
 - **Behavior at every level:** give each level its own behavior (\`exhibit state\`, \`perform action\`); Payanda shows whether each level has one.
 - **Verification at every level:** write a verification case whose subject is the part def, for components, subsystems and the system. A level is ready for integration when all its children are verified. Record the method on the evidence: \`@Evidence { … method = DogrulamaYontemi::test; }\` (\`muayene\` inspection, \`analiz\` analysis, \`gosterim\` demonstration, \`test\`).
-- These are recommendations: Payanda reports them (plm "Ayrıştırma", MCP \`get_decomposition\`) as warnings and never blocks a write.`;
+- These are recommendations: Payanda reports them (plm "Ayrıştırma", MCP \`get_decomposition\`) as warnings and never blocks a write.
+
+## Architecture levels (functional → logical → physical)
+
+A system matures through three levels, and Payanda follows the trace between them:
+- **Functional** — what the system does: requirements and functions (\`perform action f : F;\` in the system part def, \`action def F;\`), states and modes.
+- **Logical** — the technology-independent solution: part defs that carry no part number and are tagged \`@ArchitectureLevel { level = ArchitectureLevelKind::logical; }\`.
+- **Physical** — the real parts: part defs with \`@PayandaItem\` (built, bought or delivered; untagged ones count as physical). \`ArchitectureLevelKind::functional\` exists too, for a part def that only carries functions.
+- **Levels are linked by allocation, never by renaming.** Allocate each function to a logical element, each logical element to the physical part that realizes it (\`allocate <logical usage path> to <physical usage path>;\`, many to many). Moving to the next level adds new elements and allocations; the earlier level stays. Use \`allocate_function\` for functions.
+- **A part number is born only at the physical level** (the make / buy / reuse decision). Never put \`@PayandaItem\` on a logical element.
+- Layout: one model, one package per level. A small project may skip the logical level and allocate functions straight to physical parts; Payanda notes it.
+- Payanda shows the trace and its gaps (plm "Mimari seviyeler", MCP \`get_architecture_levels\`) as warnings and never blocks a write.
+
+## Process: always ask what is next
+
+Payanda steers the work; you do the next step, not the whole plan.
+1. Call Payanda's MCP tool \`get_next_steps\` (project id from \`get_status\` → projects) before you write and after every write. Do only the first step it returns. Do not plan several steps ahead and do not batch them.
+2. After the write run \`get_diagnostics\`, then \`get_next_steps\` again. Each step names the tools to use (\`tools\`), why it is needed and how.
+3. If a step has \`ask_user\`, ask the user that question first and wait. Never guess what the system does, which part realizes which element or what a part is.
+4. Steps marked \`human_only\` (approving or applying an MDE, deciding a suspect link) belong to the user in plm: say what is left for them, do not claim to do it.
+5. Process rules are warnings and next steps, not locks. Only hard rules refuse a write: syntax errors, an invalid or not issued part number, a changed part number, revision or lifecycle, a board component used outside its board.`;
 
 /**
  * The rule in one paragraph, appended to the descriptions of the write tools
@@ -78,4 +98,6 @@ export const PAYANDA_WRITE_HINT = ' Payanda (projects with payandaLinked: true i
   + '`@Kademe { tur = KademeTuru::altSistem; }`, moving mechanics `:> Mekanizma`), with behavior and a verification case at every level. '
   + 'Diagnostics with source "Payanda" flag what Payanda cannot read; in a linked project they are errors and a write that adds one is refused. '
   + 'A board component (MCU, display, button) stays only in its board: refer to it as kart.mcu elsewhere. '
+  + 'Levels (functional, logical, physical) are linked by allocation, never by renaming; a part number exists only at the physical level. '
+  + 'Before and after every write call Payanda\'s get_next_steps and do only its first step; ask the user when a step has ask_user instead of guessing. Process steps are warnings, never locks. '
   + 'The tools add_part and mark_payanda_item write the mark and take the number from Payanda for you. Full guide: resource sysml://reference/payanda.';

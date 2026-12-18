@@ -1,8 +1,9 @@
 /*
  * PayandaCore — Payanda Dijital Mühendislik Platformu çekirdek ontolojisi
- * Sürüm: 1.2.0-taslak (2026-12-17): ayrıştırma kademesi (bölüm 9), mekanizma (bölüm 8),
+ * Sürüm: 1.3.0-taslak (2026-12-18): mimari seviyeler (bölüm 3): ArchitectureLevelKind'e `functional`
+ * Önceki: 1.2.0-taslak (2026-12-17): ayrıştırma kademesi (bölüm 9), mekanizma (bölüm 8),
  *         kanıtta doğrulama yöntemi (bölüm 6)
- * Önceki: 1.1.0-taslak (2026-12-11): disiplin tanımları (bölüm 8)
+ *         1.1.0-taslak (2026-12-11): disiplin tanımları (bölüm 8)
  *
  * Bu kütüphane, "Çekirdek Ontoloji ve Baseline Modeli" dokümanındaki
  * nesne tiplerinin SysML v2 tarafındaki karşılıklarını tanımlar.
@@ -35,6 +36,7 @@ library package PayandaCore {
     }
 
     enum def ArchitectureLevelKind {
+        enum functional;
         enum logical;
         enum physical;
     }
@@ -115,7 +117,7 @@ library package PayandaCore {
      * ------------------------------------------------------------- */
 
     metadata def ArchitectureLevel :> PayandaElement {
-        doc /* Bir part def/part'ın mantıksal mı fiziksel mi olduğunu belirtir. */
+        doc /* Bir part def/part'ın fonksiyonel, mantıksal ya da fiziksel olduğunu belirtir. Etiket yoksa @PayandaItem olan fiziksel sayılır; parça numarası yalnızca fizikselde doğar. */
         :> annotatedElement : SysML::PartDefinition;
         :> annotatedElement : SysML::PartUsage;
         attribute level : ArchitectureLevelKind;
