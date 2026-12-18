@@ -18,21 +18,21 @@ package QueueCallerModel {
   private import PayandaCore::*;
   private import SI::*;
   part def Govde :> MekanikParca {
-    @PayandaItem { partNumber = "QC-GVD-0001"; revision = "A"; lifecycle = LifecycleState::draft; }
+    @PayandaItem { partNumber = "PYD-482913"; revision = "A"; lifecycle = LifecycleState::draft; }
     attribute envelopeLength = 120 [mm];
   }
   part def Mcu {
-    @PayandaItem { partNumber = "QC-MCU-0001"; revision = "A"; lifecycle = LifecycleState::draft; }
+    @PayandaItem { partNumber = "PYD-731004"; revision = "A"; lifecycle = LifecycleState::draft; }
   }
   part def AnaKart :> ElektronikKart {
-    @PayandaItem { partNumber = "QC-KRT-0001"; revision = "A"; lifecycle = LifecycleState::draft; }
+    @PayandaItem { partNumber = "PYD-265817"; revision = "A"; lifecycle = LifecycleState::draft; }
     part mcu : Mcu;
   }
   part def Yazilim :> YazilimBileseni {
-    @PayandaItem { partNumber = "QC-YZL-0001"; revision = "A"; lifecycle = LifecycleState::draft; }
+    @PayandaItem { partNumber = "PYD-918362"; revision = "A"; lifecycle = LifecycleState::draft; }
   }
   part def Cihaz {
-    @PayandaItem { partNumber = "QC-CHZ-0001"; revision = "A"; lifecycle = LifecycleState::draft; }
+    @PayandaItem { partNumber = "PYD-540729"; revision = "A"; lifecycle = LifecycleState::draft; }
     part govde : Govde;
     part kart : AnaKart;
     part yazilim : Yazilim;
@@ -43,7 +43,7 @@ package QueueCallerModel {
 
 Rules for \`@PayandaItem\`:
 - Never write a plain \`attribute partNumber\` and never invent part numbers: Payanda reads only \`@PayandaItem\`. Diagnostics with source "Payanda" flag plain partNumber attributes, a missing, malformed or duplicate part number.
-- \`partNumber\`: upper-case letters, digits and \`-\` (3–40 characters), unique across all Payanda projects. Payanda's MCP tool \`next_part_number\` gives a free one. Never change or reuse an existing part number: a new number is a new part.
+- \`partNumber\`: upper-case letters, digits and \`-\` (3–40 characters), unique across all Payanda projects. Part numbers are non-significant: they carry no product name, abbreviation or discipline. Call Payanda's MCP tool \`next_part_number\` once for each new part; it gives \`PYD\` and six random digits (e.g. \`PYD-482913\`). Never change or reuse an existing part number, even an older one that has letters in it (\`PYD-QUE-0001\`): a new number is a new part, and a part keeps its number when it moves to another place in the product tree.
 - \`revision\` and \`lifecycle\`: write \`revision = "A"; lifecycle = LifecycleState::draft;\` when you add the mark, and do not edit them afterwards. Payanda plm owns them and changes them through an engineering change order (MDE).
 - After a write, \`get_diagnostics\` shows whether the model is valid; Payanda reads a project only when all its files parse.
 
@@ -65,10 +65,10 @@ Split a system the way it will be verified: every part def in the product tree i
  * 2026-12-16) never read the server instructions or the resources.
  */
 export const PAYANDA_WRITE_HINT = ' Payanda (projects with payandaLinked: true in list_projects): a part def is a Payanda part only with '
-  + '`@PayandaItem { partNumber = "QC-GVD-0001"; revision = "A"; lifecycle = LifecycleState::draft; }` inside it '
+  + '`@PayandaItem { partNumber = "PYD-482913"; revision = "A"; lifecycle = LifecycleState::draft; }` inside it '
   + '(add `private import PayandaCore::*;` to the package; PayandaCore is a shared library, never create it). '
-  + 'Take each part number from Payanda\'s MCP tool next_part_number; never invent one, never write a plain '
-  + '`attribute partNumber`, and never edit revision or lifecycle afterwards (Payanda owns them). '
+  + 'Take each part number from Payanda\'s MCP tool next_part_number (non-significant: PYD + six random digits, one call per new part); never invent one, never write a plain '
+  + '`attribute partNumber`, never change an existing part number (it stays when the part moves in the tree), and never edit revision or lifecycle afterwards (Payanda owns them). '
   + 'A part usage is a product-tree line only when it is typed by such a part def (`part govde : Govde;`). '
   + 'Discipline comes only from specialization: `:> MekanikParca` (mechanical part), `:> ElektronikKart` '
   + '(electronic board), `:> YazilimBileseni` (software, allocated to its processor); components on a board, '
