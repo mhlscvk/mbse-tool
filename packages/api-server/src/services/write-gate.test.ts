@@ -11,7 +11,7 @@ vi.mock('./pilot-diagnostics.js', () => ({ PILOT_SOURCE: 'SysML Pilot', pilotIss
 
 import { prisma } from '../db.js';
 import { pilotIssues } from './pilot-diagnostics.js';
-import { checkWrite, gateNote, gateRefusal, NEW_FILE_KEY } from './write-gate.js';
+import { checkWrite, checkWrites, gateNote, gateRefusal, NEW_FILE_KEY } from './write-gate.js';
 
 const mock = prisma as any;
 const mockPilot = pilotIssues as ReturnType<typeof vi.fn>;
@@ -127,6 +127,19 @@ describe('checkWrite', () => {
     const g = await checkWrite('p1', { fileId: 'f1', fileName: 'Device.sysml', content: 'renamed' });
     expect(g.introducedCount).toBe(2);
     expect(g.introduced.map(d => d.fileName)).toEqual(['Device.sysml', 'Other.sysml']);
+  });
+
+  it('checkWrites: two changed files are checked together, the first one leading', async () => {
+    serviceErrors((name, content) => (content.startsWith('bad') ? [err(1, `E ${name}`)] : []));
+    const g = await checkWrites('p1', [
+      { fileId: 'f2', fileName: 'Other.sysml', content: 'bad 2' },
+      { fileId: 'f1', fileName: 'Device.sysml', content: 'bad 1' },
+    ]);
+    const sent = JSON.parse(fetchMock.mock.calls[0][1].body).files;
+    expect(sent.map((f: any) => f.content).sort()).toEqual(['bad 1', 'bad 2']);
+    expect(g.introduced.map(d => d.fileName)).toEqual(['Other.sysml', 'Device.sysml']);
+    const ok = await checkWrites('p1', [{ fileId: 'f1', fileName: 'Device.sysml', content: 'fine' }, { fileId: 'f2', fileName: 'Other.sysml', content: 'fine too' }]);
+    expect(ok.ok).toBe(true);
   });
 
   it('edit refusals say positions are after the edit', async () => {

@@ -46,6 +46,7 @@ Rules for \`@PayandaItem\`:
 - \`partNumber\`: upper-case letters, digits and \`-\` (3–40 characters), unique across all Payanda projects. Part numbers are non-significant: they carry no product name, abbreviation or discipline. Call Payanda's MCP tool \`next_part_number\` once for each new part; it gives \`PYD\` and six random digits (e.g. \`PYD-482913\`). Never change or reuse an existing part number, even an older one that has letters in it (\`PYD-QUE-0001\`): a new number is a new part, and a part keeps its number when it moves to another place in the product tree.
 - \`revision\` and \`lifecycle\`: write \`revision = "A"; lifecycle = LifecycleState::draft;\` when you add the mark, and do not edit them afterwards. Payanda plm owns them and changes them through an engineering change order (MDE).
 - After a write, \`get_diagnostics\` shows whether the model is valid; Payanda reads a project only when all its files parse.
+- **Structural tools do this for you:** \`add_part\` (a part usage, optionally with a new part def marked with \`@PayandaItem\`), \`mark_payanda_item\` (mark an existing part def), \`move_part\` (move a part in the product tree; it keeps its number) and \`allocate_function\` (\`perform action\` + \`allocate\`). They take the part number from Payanda in your name, add the import and change only the lines needed. Prefer them to editing text for these changes.
 
 ## Decomposition (system → subsystem → component)
 
@@ -76,4 +77,5 @@ export const PAYANDA_WRITE_HINT = ' Payanda (projects with payandaLinked: true i
   + 'Decompose as verifiable sub-products (system → subsystem → component, 7 ± 2 children each, optional '
   + '`@Kademe { tur = KademeTuru::altSistem; }`, moving mechanics `:> Mekanizma`), with behavior and a verification case at every level. '
   + 'Diagnostics with source "Payanda" flag what Payanda cannot read; in a linked project they are errors and a write that adds one is refused. '
-  + 'A board component (MCU, display, button) stays only in its board: refer to it as kart.mcu elsewhere. Full guide: resource sysml://reference/payanda.';
+  + 'A board component (MCU, display, button) stays only in its board: refer to it as kart.mcu elsewhere. '
+  + 'The tools add_part and mark_payanda_item write the mark and take the number from Payanda for you. Full guide: resource sysml://reference/payanda.';

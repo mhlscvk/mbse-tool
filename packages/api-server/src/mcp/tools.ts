@@ -4,6 +4,7 @@ import { prisma } from '../db.js';
 import * as fileOps from '../services/file-ops.js';
 import * as diagnosticsOps from '../services/diagnostics-ops.js';
 import { checkWrite, gateNote, gateRefusal } from '../services/write-gate.js';
+import * as structural from '../services/structural-ops.js';
 import { createUserProject } from '../services/project-ops.js';
 import { sharedProjectsFor } from '../services/project-share-ops.js';
 import { assertProjectAccess } from '../lib/auth-helpers.js';
@@ -47,6 +48,21 @@ const WRITE_GATE_NOTE = ' Before saving, the change is checked with the Systemod
   + 'would add an error to the model is refused and nothing is saved; the response lists the new errors with a "hint" '
   + 'and "fixes" (range + newText for apply_edit) where the fix is known. Errors the project already had do not block. '
   + 'Use validate_content to check content without saving.';
+
+/** Appended to the descriptions of update_file, apply_edit and create_file. */
+const STRUCTURAL_HINT = ' For structural changes prefer the structural tools, which change only the lines needed and take part '
+  + 'numbers from Payanda themselves: add_part (a part usage, optionally with a new part def), move_part, allocate_function, mark_payanda_item.';
+
+/** Appended to the structural tools' descriptions. */
+const STRUCTURAL_NOTE = ' Elements are found by name; a qualified name (Pkg::Name) picks one when a name is used twice. '
+  + 'The tool never guesses: a missing or ambiguous name is refused with the candidates. Only your own personal projects. '
+  + 'The change goes through the same check as update_file (Systemodel parser, SysML Pilot, Payanda rules in a linked project): '
+  + 'a change that would add an error is refused and nothing is saved. A change to several files is saved as one commit; '
+  + 'the response gives its commitId.';
+
+const disciplineSchema = z.enum(['mechanical', 'electronic', 'software', 'none'])
+  .describe('mechanical → :> MekanikParca, electronic → :> ElektronikKart (a board), software → :> YazilimBileseni, none: '
+    + 'no discipline (components on a board, the top-level product, mixed assemblies)');
 
 /**
  * Register all MCP tools on the given server.
@@ -124,7 +140,7 @@ export function registerTools(server: McpServer, userId: string, userRole?: stri
   server.tool(
     'update_file',
     'Replace the entire content of a SysML file. The response includes the SysML v2 API commitId of this write '
-      + '(GET /api/sysml/v2/projects/{projectId}/commits/{commitId}).' + WRITE_GATE_NOTE + PAYANDA_WRITE_HINT,
+      + '(GET /api/sysml/v2/projects/{projectId}/commits/{commitId}).' + WRITE_GATE_NOTE + PAYANDA_WRITE_HINT + STRUCTURAL_HINT,
     {
       fileId: z.string().describe('The file ID'),
       content: z.string().describe('New SysML content (replaces entire file)'),
@@ -149,7 +165,7 @@ export function registerTools(server: McpServer, userId: string, userRole?: stri
   // ─── apply_edit ─────────────────────────────────────────────────────────────
   server.tool(
     'apply_edit',
-    'Apply a precise text edit to a SysML file using 1-based line/column positions.' + WRITE_GATE_NOTE + PAYANDA_WRITE_HINT,
+    'Apply a precise text edit to a SysML file using 1-based line/column positions.' + WRITE_GATE_NOTE + PAYANDA_WRITE_HINT + STRUCTURAL_HINT,
     {
       fileId: z.string().describe('The file ID'),
       startLine: z.number().int().positive().describe('1-based start line'),
@@ -320,7 +336,7 @@ export function registerTools(server: McpServer, userId: string, userRole?: stri
     'create_file',
     'Create a new SysML file in one of your own personal projects. The name must end with ".sysml"; '
       + 'creating a file whose name already exists in the project is an error (nothing is overwritten). '
-      + 'Returns the new file plus a diagnostics summary.' + WRITE_GATE_NOTE + PAYANDA_WRITE_HINT,
+      + 'Returns the new file plus a diagnostics summary.' + WRITE_GATE_NOTE + PAYANDA_WRITE_HINT + STRUCTURAL_HINT,
     {
       projectId: z.string().describe('The project ID (must be your own personal project)'),
       name: z.string().min(1).max(255).regex(/\.sysml$/i, 'File name must end with .sysml').describe('File name ending in .sysml'),
@@ -338,6 +354,125 @@ export function registerTools(server: McpServer, userId: string, userRole?: stri
           id: file.id, displayId: file.displayId, name: file.name, size: file.size, check: gateNote(gate), ...block,
           ...(file.commitId ? { commitId: file.commitId, parseStatus: await commitParseStatus(file.commitId) } : {}),
         });
+      } catch (err) {
+        return mcpText(`Error: ${errorMessage(err)}`, true);
+      }
+    },
+  );
+  /** Runs a structural plan (gate + save) and formats the response. */
+  const runStructural = async (projectId: string, plan: structural.Plan, note: string) => {
+    const out = await structural.runPlan(projectId, userId, plan, note);
+    const reserved = plan.partNumber
+      ? `\n\nPart number ${plan.partNumber} is reserved in your name; pass it again as partNumber if you retry.`
+      : '';
+    if (!out.saved) return mcpText(`${plan.summary.join(' ')}\n\n${gateRefusal(out.gate)}${reserved}`, true);
+    const primary = out.files.find(f => f.id === plan.primaryFileId) ?? out.files[0];
+    return mcpText(`Saved. ${plan.summary.join(' ')} ${gateNote(out.gate)}`
+      + `\nFiles changed: ${out.files.map(f => f.name).join(', ')}.`
+      + await diagnosticsBlock(primary.id, primary.name, projectId)
+      + await commitBlock(out.commitId));
+  };
+
+  // ─── add_part ───────────────────────────────────────────────────────────────
+  server.tool(
+    'add_part',
+    'Add a part usage to a part def: writes `part <usage>[<multiplicity>] : <Type>;` in <parent> (after its other part usages). '
+      + 'Give type for an existing part def, or newType to create the part def too, right after the parent: '
+      + 'with the discipline as specialization and, unless payandaItem is false, @PayandaItem with a part number that this tool '
+      + 'reserves in Payanda in your name (revision "A", draft); `private import PayandaCore::*;` is added when the package lacks it. '
+      + 'Use it for every new part instead of calling next_part_number and editing text.' + STRUCTURAL_NOTE,
+    {
+      projectId: z.string().describe('The project ID'),
+      parent: z.string().min(1).max(500).describe('Part def that gets the usage, e.g. "ControlUnit" or "QueueCallerSystem::ControlUnit"'),
+      usage: z.string().min(1).max(200).describe('Name of the new part usage, e.g. "display"'),
+      multiplicity: z.union([z.string().max(20), z.number().int().positive()]).optional().describe('Optional, e.g. 4 or "0..*"'),
+      type: z.string().min(1).max(500).optional().describe('Existing part def to type the usage with'),
+      newType: z.object({
+        name: z.string().min(1).max(200).describe('Name of the new part def, e.g. "DisplayModule"'),
+        discipline: disciplineSchema.optional(),
+        payandaItem: z.boolean().optional().describe('Mark it with @PayandaItem (default true)'),
+        partNumber: z.string().max(40).optional().describe('Only when retrying with a number Payanda already gave you'),
+      }).optional().describe('Create this part def and type the usage with it'),
+    },
+    async ({ projectId, parent, usage, multiplicity, type, newType }) => {
+      try {
+        await fileOps.assertOwnedPersonalProject(projectId, userId);
+        const plan = await structural.planAddPart(projectId, userId, { parent, usage, multiplicity, type, newType });
+        return await runStructural(projectId, plan, `add_part ${usage} to ${parent}`);
+      } catch (err) {
+        return mcpText(`Error: ${errorMessage(err)}`, true);
+      }
+    },
+  );
+
+  // ─── move_part ──────────────────────────────────────────────────────────────
+  server.tool(
+    'move_part',
+    'Move a part usage (its whole statement, body included) from one part def to another, also across files. '
+      + 'The part keeps its part number; only its place in the product tree changes. Its type is rewritten as a qualified '
+      + 'name when the new place needs it. Refused when other statements of the old parent refer to the usage '
+      + '(allocate, connect …): move or rewrite those first.' + STRUCTURAL_NOTE,
+    {
+      projectId: z.string().describe('The project ID'),
+      from: z.string().min(1).max(500).describe('Part def that holds the usage now'),
+      usage: z.string().min(1).max(200).describe('Name of the part usage to move'),
+      to: z.string().min(1).max(500).describe('Part def that gets it'),
+    },
+    async ({ projectId, from, usage, to }) => {
+      try {
+        await fileOps.assertOwnedPersonalProject(projectId, userId);
+        const plan = await structural.planMovePart(projectId, { from, usage, to });
+        return await runStructural(projectId, plan, `move_part ${usage} from ${from} to ${to}`);
+      } catch (err) {
+        return mcpText(`Error: ${errorMessage(err)}`, true);
+      }
+    },
+  );
+
+  // ─── allocate_function ──────────────────────────────────────────────────────
+  server.tool(
+    'allocate_function',
+    'Allocate a function (an action def) to a part: in the context part def writes `perform action <usage> : <Function>;` '
+      + '(reused when the context already performs that function) and `allocate <usage> to <path>;`. The path goes from '
+      + 'the context through part usages, e.g. controlUnit.electronics.mcu; each step is checked, and a wrong step is refused '
+      + 'with the usages that exist. An allocation that already exists is reported and nothing is written.' + STRUCTURAL_NOTE,
+    {
+      projectId: z.string().describe('The project ID'),
+      context: z.string().min(1).max(500).describe('Part def that holds the allocation, usually the product or a subsystem'),
+      function: z.string().min(1).max(500).describe('The action def to allocate, e.g. "DisplayRenderFunction"'),
+      to: z.string().min(1).max(500).describe('Path of part usages from the context, e.g. "controlUnit.electronics.displayDriver"'),
+      usage: z.string().min(1).max(200).optional().describe('Name of the perform usage (default: the function name in lowerCamelCase)'),
+    },
+    async ({ projectId, context, function: fn, to, usage }) => {
+      try {
+        await fileOps.assertOwnedPersonalProject(projectId, userId);
+        const plan = await structural.planAllocateFunction(projectId, { context, function: fn, to, usage });
+        if ('already' in plan) return mcpText(plan.already);
+        return await runStructural(projectId, plan, `allocate_function ${fn} to ${to}`);
+      } catch (err) {
+        return mcpText(`Error: ${errorMessage(err)}`, true);
+      }
+    },
+  );
+
+  // ─── mark_payanda_item ──────────────────────────────────────────────────────
+  server.tool(
+    'mark_payanda_item',
+    'Make an existing part def a Payanda part: adds `@PayandaItem { partNumber = …; revision = "A"; lifecycle = '
+      + 'LifecycleState::draft; }` with a part number this tool reserves in Payanda in your name, the discipline as '
+      + 'specialization when given, and `private import PayandaCore::*;` when the package lacks it. Refused for a part def '
+      + 'that is already marked (a part keeps its number).' + STRUCTURAL_NOTE,
+    {
+      projectId: z.string().describe('The project ID'),
+      partDef: z.string().min(1).max(500).describe('The part def to mark'),
+      discipline: disciplineSchema.optional(),
+      partNumber: z.string().max(40).optional().describe('Only when retrying with a number Payanda already gave you'),
+    },
+    async ({ projectId, partDef, discipline, partNumber }) => {
+      try {
+        await fileOps.assertOwnedPersonalProject(projectId, userId);
+        const plan = await structural.planMarkPayandaItem(projectId, userId, { partDef, discipline, partNumber });
+        return await runStructural(projectId, plan, `mark_payanda_item ${partDef}`);
       } catch (err) {
         return mcpText(`Error: ${errorMessage(err)}`, true);
       }

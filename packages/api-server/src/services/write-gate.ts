@@ -124,22 +124,35 @@ async function payandaGate(
   return { next, base, numbers };
 }
 
+export interface WriteChange { fileId: string | null; fileName: string; content: string }
+
 /**
  * Would replacing (fileId) or adding (fileId null) `content` as `fileName`
  * add errors to the project? Saves nothing.
  */
-export async function checkWrite(
-  projectId: string,
-  change: { fileId: string | null; fileName: string; content: string },
-): Promise<GateResult> {
+export async function checkWrite(projectId: string, change: WriteChange): Promise<GateResult> {
+  return checkWrites(projectId, [change]);
+}
+
+/**
+ * Same check for a change that touches several files at once (the structural
+ * MCP tools, e.g. move_part between two files): all changes are applied
+ * together and compared with the project as saved. At most one new file.
+ */
+export async function checkWrites(projectId: string, changes: readonly WriteChange[]): Promise<GateResult> {
   const stored = await loadProjectFiles(projectId);
-  const key = change.fileId ?? NEW_FILE_KEY;
   const names = new Map<string, string>(stored.map(f => [f.id, f.name]));
-  names.set(key, change.fileName);
+  const changed = new Map<string, string>();
+  for (const c of changes) {
+    const key = c.fileId ?? NEW_FILE_KEY;
+    names.set(key, c.fileName);
+    changed.set(key, c.content);
+  }
+  const key = changes[0]?.fileId ?? NEW_FILE_KEY;
 
   const before: WireFile[] = stored.map(f => ({ name: f.id, content: f.content }));
-  const after: WireFile[] = before.filter(f => f.name !== key);
-  after.push({ name: key, content: change.content });
+  const after: WireFile[] = before.filter(f => !changed.has(f.name));
+  for (const [k, content] of changed) after.push({ name: k, content });
   const contentOf = new Map(after.map(f => [f.name, f.content]));
 
   let next: Awaited<ReturnType<typeof errorsOf>>;
@@ -217,8 +230,9 @@ export async function checkWrite(
     }
   }
 
-  // The changed file first, then siblings broken by the change.
-  const order = [...introducedByFile.keys()].sort((a, b) => (a === key ? -1 : b === key ? 1 : 0));
+  // The changed files first (the first change leading), then siblings broken by the change.
+  const rank = (f: string) => (f === key ? 0 : changed.has(f) ? 1 : 2);
+  const order = [...introducedByFile.keys()].sort((a, b) => rank(a) - rank(b));
   const introduced: GateError[] = [];
   for (const file of order) {
     const formatted = formatDiagnostics(introducedByFile.get(file)!, file === NEW_FILE_KEY ? null : file, names.get(file) ?? file);

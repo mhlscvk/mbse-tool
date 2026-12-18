@@ -62,3 +62,40 @@ export async function checkPartNumbers(projectId: string, numbers: readonly stri
     return { status: 'unavailable', message: 'Payanda gave an unreadable answer' };
   }
 }
+
+export type NumberIssue =
+  | { status: 'ok'; partNumber: string }
+  | { status: 'unavailable'; message: string };
+
+const ISSUED = /^[A-Z0-9-]{3,40}$/;
+
+/**
+ * Reserves a new part number in Payanda in the user's name (the structural
+ * MCP tools add_part and mark_payanda_item, decision 2026-12-18): Payanda's
+ * loopback endpoint `POST /internal/part-numbers/issue` does what its MCP tool
+ * next_part_number does (payanda-platform part_numbers.issue, via = mcp), so
+ * the write gate later finds the number issued. Never throws.
+ */
+export async function issuePartNumber(userEmail: string): Promise<NumberIssue> {
+  let res: Response;
+  try {
+    res = await fetch(`${payandaInternalUrl()}/internal/part-numbers/issue`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ user: userEmail }),
+      signal: AbortSignal.timeout(PAYANDA_NUMBERS_TIMEOUT_MS),
+    });
+  } catch (err) {
+    const timedOut = err instanceof Error && (err.name === 'TimeoutError' || err.name === 'AbortError');
+    return { status: 'unavailable', message: timedOut ? 'Payanda did not answer in time' : 'Payanda unavailable' };
+  }
+  if (!res.ok) return { status: 'unavailable', message: `Payanda answered ${res.status}` };
+  try {
+    const body = await res.json() as { part_number?: unknown };
+    const pn = body.part_number;
+    if (typeof pn !== 'string' || !ISSUED.test(pn)) return { status: 'unavailable', message: 'Payanda gave no part number' };
+    return { status: 'ok', partNumber: pn };
+  } catch {
+    return { status: 'unavailable', message: 'Payanda gave an unreadable answer' };
+  }
+}

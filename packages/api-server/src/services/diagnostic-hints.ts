@@ -68,7 +68,7 @@ function editDistance(a: string, b: string): number {
   return dp[b.length];
 }
 
-function similarNames(name: string, candidates: string[], max = 3): string[] {
+export function similarNames(name: string, candidates: string[], max = 3): string[] {
   const n = name.toLowerCase();
   return candidates
     .filter(c => c !== name)
