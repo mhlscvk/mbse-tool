@@ -31,6 +31,14 @@ describe('Payanda guide for MCP clients', () => {
     expect(PAYANDA_GUIDE).toMatch(/never blocks a write/);
   });
 
+  it('shows only non-significant part numbers, as next_part_number gives them (decision 2026-12-18)', () => {
+    const numbers = [...`${PAYANDA_GUIDE}${PAYANDA_WRITE_HINT}`.matchAll(/partNumber = "([^"]+)"/g)].map((m) => m[1]);
+    expect(numbers.length).toBeGreaterThan(0);
+    for (const pn of numbers) expect(pn).toMatch(/^PYD-[1-9][0-9]{5}$/);
+    expect(PAYANDA_GUIDE).toMatch(/non-significant/);
+    expect(PAYANDA_WRITE_HINT).toMatch(/non-significant/);
+  });
+
   it('leaves revision and lifecycle to Payanda (they are on the write-back allowlist)', () => {
     expect(JSON.stringify(PAYANDA_METADATA_ALLOWLIST)).toMatch(/revision/);
     expect(PAYANDA_GUIDE).toMatch(/do not edit them afterwards/);
