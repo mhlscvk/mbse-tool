@@ -55,6 +55,7 @@ import {
   searchFiles,
   assertOwnedPersonalProject,
   assertOwnedPersonalFile,
+  updateFilesContent,
 } from './file-ops.js';
 
 const mock = prisma as any;
@@ -768,5 +769,35 @@ describe('assertOwnedPersonalFile', () => {
   it('404s for a missing file', async () => {
     mock.sysMLFile.findUnique.mockResolvedValue(null);
     await expect(assertOwnedPersonalFile('f1', 'u1')).rejects.toMatchObject({ status: 404 });
+  });
+});
+
+describe('updateFilesContent (structural MCP tools)', () => {
+  const tx = { sysMLFile: { updateMany: vi.fn() } };
+  beforeEach(() => {
+    vi.clearAllMocks();
+    (prisma as any).$transaction.mockImplementation(async (fn: any) => fn(tx));
+  });
+
+  it('writes every file only if it still has the checked content, then emits once per file', async () => {
+    tx.sysMLFile.updateMany.mockResolvedValue({ count: 1 });
+    await updateFilesContent('p1', [
+      { fileId: 'f1', content: 'new 1', expected: 'old 1' },
+      { fileId: 'f2', content: 'new 2', expected: 'old 2' },
+    ], 'u1', 'mcp', 'move_part g');
+    expect(tx.sysMLFile.updateMany).toHaveBeenCalledWith({
+      where: { id: 'f1', projectId: 'p1', content: 'old 1' }, data: { content: 'new 1', size: 5 },
+    });
+    expect(tx.sysMLFile.updateMany).toHaveBeenCalledTimes(2);
+    expect(mcpEvents.emitFileChange).toHaveBeenCalledTimes(2);
+  });
+
+  it('a file that changed meanwhile: 409, nothing emitted', async () => {
+    tx.sysMLFile.updateMany.mockResolvedValueOnce({ count: 1 }).mockResolvedValueOnce({ count: 0 });
+    await expect(updateFilesContent('p1', [
+      { fileId: 'f1', content: 'a', expected: 'b' },
+      { fileId: 'f2', content: 'c', expected: 'd' },
+    ], 'u1', 'mcp', 'n')).rejects.toMatchObject({ status: 409 });
+    expect(mcpEvents.emitFileChange).not.toHaveBeenCalled();
   });
 });

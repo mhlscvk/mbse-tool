@@ -247,6 +247,33 @@ export async function updateFileContent(
   return Object.assign(updated, { commitId });
 }
 
+/**
+ * Saves changes to several files of one project in one transaction and one
+ * SysML v2 API commit (the structural MCP tools). Each file is written only if
+ * its content is still `expected` (the content the write gate checked);
+ * otherwise nothing is saved and a 409 is thrown.
+ */
+export async function updateFilesContent(
+  projectId: string,
+  changes: readonly { fileId: string; content: string; expected: string }[],
+  userId: string,
+  source: 'mcp' | 'ai_chat' | 'rest',
+  note: string,
+) {
+  for (const c of changes) assertContentSize(c.content);
+  await prisma.$transaction(async (tx) => {
+    for (const c of changes) {
+      const { count } = await tx.sysMLFile.updateMany({
+        where: { id: c.fileId, projectId, content: c.expected },
+        data: { content: c.content, size: Buffer.byteLength(c.content, 'utf8') },
+      });
+      if (count !== 1) throw Conflict('A file changed while the change was being checked; nothing was saved. Read it again and retry');
+    }
+  });
+  for (const c of changes) mcpEvents.emitFileChange({ fileId: c.fileId, userId, action: 'updated', source });
+  return projectChanged(projectId, { source, userId, note });
+}
+
 export async function renameFile(fileId: string, name: string) {
   const safeName = sanitizeFileName(name);
 

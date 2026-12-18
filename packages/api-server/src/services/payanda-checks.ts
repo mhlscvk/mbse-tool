@@ -33,7 +33,7 @@ export type PayandaDiagnostic = DiagramDiagnostic & { source: string };
 export type PayandaLevel = 'error' | 'warning';
 
 /** Same rule as the guide: upper-case letters, digits and '-', 3–40 characters. */
-const PART_NUMBER = /^[A-Z0-9-]{3,40}$/;
+export const PART_NUMBER = /^[A-Z0-9-]{3,40}$/;
 
 const MARK_HINT = 'Mark the part def with @PayandaItem { partNumber = "…"; revision = "A"; lifecycle = LifecycleState::draft; } '
   + '(after private import PayandaCore::*;) and take the number from Payanda\'s MCP tool next_part_number';
@@ -90,7 +90,7 @@ function diag(level: PayandaLevel, text: string, start: number, end: number, mes
 }
 
 /** Body of the `{ … }` block that starts at `open` (metadata bodies don't nest braces). */
-function blockEnd(text: string, open: number): number {
+export function blockEnd(text: string, open: number): number {
   let depth = 0;
   for (let i = open; i < text.length; i++) {
     if (text[i] === '{') depth++;
@@ -201,18 +201,18 @@ export function payandaChecks(
 
 // ── Structure: part defs, their usages and their @PayandaItem ────────────────
 
-const NAME = String.raw`(?:[A-Za-z_]\w*|'[^'\n]*')`;
-const QNAME = String.raw`${NAME}(?:\s*::\s*${NAME})*`;
+export const NAME = String.raw`(?:[A-Za-z_]\w*|'[^'\n]*')`;
+export const QNAME = String.raw`${NAME}(?:\s*::\s*${NAME})*`;
 
 /** Last segment of a (qualified) name, quotes removed. */
-function last(qname: string): string {
+export function last(qname: string): string {
   const seg = qname.split('::').pop()!.trim();
   return seg.startsWith("'") ? seg.slice(1, -1) : seg;
 }
 
-interface ItemFields { partNumber?: string; revision?: string; lifecycle?: string; start: number; end: number }
+export interface ItemFields { partNumber?: string; revision?: string; lifecycle?: string; start: number; end: number }
 
-interface PartDef {
+export interface PartDef {
   key: string;
   content: string;
   name: string;
@@ -232,7 +232,7 @@ function ownBody(text: string, open: number, close: number, nested: PartDef[]): 
   return body.join('');
 }
 
-function partDefsOf(key: string, content: string): PartDef[] {
+export function partDefsOf(key: string, content: string): PartDef[] {
   const text = blankComments(content);
   const defs: PartDef[] = [];
   const header = new RegExp(String.raw`\bpart\s+def\s+(?:<[^>\n]*>\s*)?(${NAME})([^{;]*)\{`, 'g');
@@ -276,10 +276,10 @@ function allPartDefs(files: readonly { key: string; content: string }[]): PartDe
 }
 
 const BOARD = 'ElektronikKart';
-const DISCIPLINES = ['MekanikParca', 'ElektronikKart', 'YazilimBileseni'];
+export const DISCIPLINES = ['MekanikParca', 'ElektronikKart', 'YazilimBileseni'];
 
 /** Names of the part defs whose specialization chain reaches one of `roots`. */
-function specializing(defs: PartDef[], roots: readonly string[]): Set<string> {
+export function specializing(defs: PartDef[], roots: readonly string[]): Set<string> {
   const byName = new Map(defs.map(d => [d.name, d]));
   const memo = new Map<string, boolean>();
   const reaches = (name: string, seen: Set<string>): boolean => {
