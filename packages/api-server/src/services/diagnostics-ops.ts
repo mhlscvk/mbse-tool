@@ -30,11 +30,12 @@ import { NotFound, BadRequest, ServiceUnavailable } from '../lib/errors.js';
 import { readFileWithAccessCheck, sanitizeFileName, assertContentSize } from './file-ops.js';
 import { pilotIssues, PILOT_SOURCE, type PilotCheck } from './pilot-diagnostics.js';
 import { payandaChecks, payandaChecksApply } from './payanda-checks.js';
+import { addHints } from './diagnostic-hints.js';
 
 export const DIAGNOSTICS_SOURCE = 'Systemodel';
 
 /** A raw diagnostic, tagged with the engine that produced it (default Systemodel). */
-type SourcedDiagnostic = DiagramDiagnostic & { source?: string };
+export type SourcedDiagnostic = DiagramDiagnostic & { source?: string };
 
 export interface DiagnosticItem {
   severity: 'error' | 'warning' | 'info';
@@ -44,7 +45,10 @@ export interface DiagnosticItem {
   endColumn: number;
   message: string;
   source: string;
-  fixes?: { title: string; newText: string }[];
+  /** `range` (1-based, as apply_edit) when the fix replaces text other than the diagnostic's own range. */
+  fixes?: { title: string; newText: string; range?: { startLine: number; startColumn: number; endLine: number; endColumn: number } }[];
+  /** What to write instead, for messages an agent can't act on alone (services/diagnostic-hints.ts). */
+  hint?: string;
 }
 
 export interface DiagnosticsSummary { errors: number; warnings: number; infos: number }
@@ -171,7 +175,7 @@ function pilotStatus(check: PilotCheck, key: string): PilotStatus {
 
 // ── Project loading ──────────────────────────────────────────────────────────
 
-async function loadProjectFiles(projectId: string) {
+export async function loadProjectFiles(projectId: string) {
   return prisma.sysMLFile.findMany({
     where: { projectId },
     select: { id: true, name: true, content: true },
@@ -226,8 +230,10 @@ export async function diagnoseStoredFile(
   const raw: SourcedDiagnostic[] = [
     ...(result.get(fileId) ?? []), ...pilotFor(pilot, fileId), ...(payanda.get(fileId) ?? []),
   ];
+  const formatted = formatDiagnostics(raw, fileId, fileName, limit);
+  formatted.diagnostics = addHints(formatted.diagnostics, files.find(f => f.id === fileId)?.content ?? '');
   return {
-    ...formatDiagnostics(raw, fileId, fileName, limit),
+    ...formatted,
     ...(pilot ? { pilot: pilotStatus(pilot, fileId) } : {}),
   };
 }
@@ -298,10 +304,9 @@ export async function validateContent(
     payandaFor(input.projectId, wire.map(f => ({ key: f.name, name: nameByKey.get(f.name)?.name ?? targetName, content: f.content })), [targetKey]),
   ]);
   const result = mergeSources(systemodel, pilot);
-  const main = {
-    ...formatDiagnostics([...(result.get(targetKey) ?? []), ...(payanda.get(targetKey) ?? [])], target?.id ?? null, targetName),
-    pilot: pilotStatus(pilot, targetKey),
-  };
+  const formattedMain = formatDiagnostics([...(result.get(targetKey) ?? []), ...(payanda.get(targetKey) ?? [])], target?.id ?? null, targetName);
+  formattedMain.diagnostics = addHints(formattedMain.diagnostics, input.content);
+  const main = { ...formattedMain, pilot: pilotStatus(pilot, targetKey) };
 
   // otherFiles = only diagnostics the substitution *introduces* in sibling
   // files, compared with the project as saved. Siblings that already had
@@ -330,10 +335,9 @@ export async function validateContent(
       const before = new Set((baseline.get(key) ?? []).map(diagnosticKey));
       const introduced = raw.filter(d => !before.has(diagnosticKey(d)));
       if (!introduced.some(isProblem)) continue;
-      otherFiles.push({
-        ...formatDiagnostics(introduced, meta.id, meta.name, WRITE_DIAGNOSTICS_PREVIEW),
-        preexisting: raw.length - introduced.length,
-      });
+      const formatted = formatDiagnostics(introduced, meta.id, meta.name, WRITE_DIAGNOSTICS_PREVIEW);
+      formatted.diagnostics = addHints(formatted.diagnostics, wire.find(f => f.name === key)?.content ?? '');
+      otherFiles.push({ ...formatted, preexisting: raw.length - introduced.length });
     }
   }
 
@@ -341,7 +345,7 @@ export async function validateContent(
 }
 
 /** Systemodel's diagnostics plus the pilot's (tagged), per key. */
-function mergeSources(systemodel: Map<string, DiagramDiagnostic[]>, pilot: PilotCheck | null): Map<string, SourcedDiagnostic[]> {
+export function mergeSources(systemodel: Map<string, DiagramDiagnostic[]>, pilot: PilotCheck | null): Map<string, SourcedDiagnostic[]> {
   const out = new Map<string, SourcedDiagnostic[]>();
   for (const [key, raw] of systemodel) out.set(key, [...raw]);
   if (pilot?.status === 'ok') {
