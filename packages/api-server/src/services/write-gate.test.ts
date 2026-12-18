@@ -141,3 +141,76 @@ describe('checkWrite', () => {
     expect(g.ok).toBe(true);
   });
 });
+
+describe('checkWrite in a project linked to Payanda', () => {
+  const ITEM = (pn: string, rev = 'A') => `@PayandaItem { partNumber = "${pn}"; revision = "${rev}"; lifecycle = LifecycleState::draft; }`;
+  const LINKED = [{ id: 'f1', name: 'Device.sysml', content: `package Device {\n  part def Kapak {\n    ${ITEM('PYD-QUE-0001')}\n  }\n}` }];
+  let payandaAnswer: ((numbers: string[]) => Response) | null;
+
+  beforeEach(() => {
+    mock.project.findUnique.mockResolvedValue({ payandaLinked: true });
+    mock.sysMLFile.findMany.mockResolvedValue(LINKED);
+    payandaAnswer = numbers => new Response(JSON.stringify({ results: Object.fromEntries(numbers.map(n => [n, 'ok'])) }));
+    fetchMock.mockImplementation(async (url: string, init: any) => {
+      const body = JSON.parse(init.body);
+      if (String(url).endsWith('/internal/part-numbers/check')) {
+        if (!payandaAnswer) throw new Error('ECONNREFUSED');
+        return payandaAnswer(body.numbers);
+      }
+      return new Response(JSON.stringify({ files: body.files.map((f: any) => ({ name: f.name, diagnostics: [] })) }));
+    });
+  });
+
+  const write = (content: string) => checkWrite('p1', { fileId: 'f1', fileName: 'Device.sysml', content });
+  const withPart = (pn: string) => LINKED[0].content.replace(/\n}$/, `\n  part def Yeni {\n    ${ITEM(pn)}\n  }\n}`);
+
+  it('a new part with a number Payanda gave out is saved; the number was asked about', async () => {
+    const g = await write(withPart('PYD-482913'));
+    expect(g).toMatchObject({ ok: true, payandaNumbers: 'ok' });
+    const call = fetchMock.mock.calls.find(c => String(c[0]).endsWith('/internal/part-numbers/check'))!;
+    expect(String(call[0])).toBe('http://127.0.0.1:8090/internal/part-numbers/check');
+    expect(JSON.parse(call[1].body)).toMatchObject({ numbers: ['PYD-482913'] });
+    expect(gateNote(g)).toContain('Payanda rules');
+  });
+
+  it('refuses an invented number and one of another project', async () => {
+    payandaAnswer = () => new Response(JSON.stringify({ results: { 'PYD-482913': 'not_issued' } }));
+    let g = await write(withPart('PYD-482913'));
+    expect(g.ok).toBe(false);
+    expect(g.introduced[0]).toMatchObject({ source: 'Payanda', severity: 'error', line: 6 });
+    expect(g.introduced[0].message).toMatch(/was not given out by Payanda.*next_part_number/);
+    payandaAnswer = () => new Response(JSON.stringify({ results: { 'PYD-482913': 'used_elsewhere' } }));
+    g = await write(withPart('PYD-482913'));
+    expect(g.introduced[0].message).toMatch(/another Payanda project/);
+  });
+
+  it('Payanda unreachable: the write is saved and the response says the numbers were not checked', async () => {
+    payandaAnswer = null;
+    const g = await write(withPart('PYD-482913'));
+    expect(g).toMatchObject({ ok: true, payandaNumbers: { unavailable: 'Payanda unavailable' } });
+    expect(gateNote(g)).toMatch(/New part numbers were not checked with Payanda/);
+  });
+
+  it('refuses a changed part number or revision of an existing part, with the value to keep', async () => {
+    const g = await write(LINKED[0].content.replace('"PYD-QUE-0001"', '"PYD-482913"').replace('revision = "A"', 'revision = "B"'));
+    expect(g.ok).toBe(false);
+    const msgs = g.introduced.map(d => d.message).join('\n');
+    expect(msgs).toMatch(/partNumber = "PYD-QUE-0001"/);
+    expect(msgs).toMatch(/revision .* changed from A to B/);
+  });
+
+  it('a Payanda error the project already had does not block', async () => {
+    const dup = `package Device {\n  part def Kapak {\n    ${ITEM('PYD-QUE-0001')}\n  }\n  part def Ikiz {\n    ${ITEM('PYD-QUE-0001')}\n  }\n}`;
+    mock.sysMLFile.findMany.mockResolvedValue([{ ...LINKED[0], content: dup }]);
+    const g = await write('// yorum\n' + dup);
+    expect(g).toMatchObject({ ok: true, preexistingCount: 2 });
+  });
+
+  it('unlinked project: Payanda findings never block', async () => {
+    mock.project.findUnique.mockResolvedValue({ payandaLinked: false });
+    const g = await write(LINKED[0].content.replace('"PYD-QUE-0001"', '"PYD-482913"'));
+    expect(g.ok).toBe(true);
+    expect(g.payandaNumbers).toBeUndefined();
+  });
+});
+

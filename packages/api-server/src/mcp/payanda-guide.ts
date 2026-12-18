@@ -42,7 +42,7 @@ package QueueCallerModel {
 \`\`\`
 
 Rules for \`@PayandaItem\`:
-- Never write a plain \`attribute partNumber\` and never invent part numbers: Payanda reads only \`@PayandaItem\`. Diagnostics with source "Payanda" flag plain partNumber attributes, a missing, malformed or duplicate part number.
+- Never write a plain \`attribute partNumber\` and never invent part numbers: Payanda reads only \`@PayandaItem\`. Diagnostics with source "Payanda" flag plain partNumber attributes, a missing, malformed or duplicate part number, an untyped part usage in a \`@PayandaItem\` part def and a board component used outside its board. In a project linked to Payanda they are errors: update_file, apply_edit and create_file refuse a write that adds one, and also a write that puts in a part number Payanda did not give out (or that another project's part has) or changes an existing part's number, revision or lifecycle. Nothing is saved; the response says what to fix.
 - \`partNumber\`: upper-case letters, digits and \`-\` (3–40 characters), unique across all Payanda projects. Part numbers are non-significant: they carry no product name, abbreviation or discipline. Call Payanda's MCP tool \`next_part_number\` once for each new part; it gives \`PYD\` and six random digits (e.g. \`PYD-482913\`). Never change or reuse an existing part number, even an older one that has letters in it (\`PYD-QUE-0001\`): a new number is a new part, and a part keeps its number when it moves to another place in the product tree.
 - \`revision\` and \`lifecycle\`: write \`revision = "A"; lifecycle = LifecycleState::draft;\` when you add the mark, and do not edit them afterwards. Payanda plm owns them and changes them through an engineering change order (MDE).
 - After a write, \`get_diagnostics\` shows whether the model is valid; Payanda reads a project only when all its files parse.
@@ -75,4 +75,5 @@ export const PAYANDA_WRITE_HINT = ' Payanda (projects with payandaLinked: true i
   + 'the top-level product and mixed assemblies stay unspecialized. '
   + 'Decompose as verifiable sub-products (system → subsystem → component, 7 ± 2 children each, optional '
   + '`@Kademe { tur = KademeTuru::altSistem; }`, moving mechanics `:> Mekanizma`), with behavior and a verification case at every level. '
-  + 'Diagnostics with source "Payanda" flag what Payanda cannot read. Full guide: resource sysml://reference/payanda.';
+  + 'Diagnostics with source "Payanda" flag what Payanda cannot read; in a linked project they are errors and a write that adds one is refused. '
+  + 'A board component (MCU, display, button) stays only in its board: refer to it as kart.mcu elsewhere. Full guide: resource sysml://reference/payanda.';

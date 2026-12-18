@@ -13,6 +13,10 @@ export const DIAGNOSTICS_TIMEOUT_MS = 15_000;
 export const PILOT_DIAGNOSTICS_TIMEOUT_MS = 20_000;   // sysml-pilot issues for get_diagnostics / validate_content (waits behind a running commit parse)
 export const MAX_DIAGNOSTICS_PROJECT_FILES = 200;         // files resolved together per request
 export const MAX_VALIDATE_OVERRIDES = 20;                 // extra in-memory file substitutions per validate_content
+// Payanda part-number check before an MCP write (services/payanda-numbers.ts): Payanda plm's loopback endpoint.
+export const PAYANDA_INTERNAL_URL_DEFAULT = 'http://127.0.0.1:8090'; // env PAYANDA_INTERNAL_URL
+export const PAYANDA_NUMBERS_TIMEOUT_MS = 3_000;
+export const PAYANDA_NUMBERS_MAX = 200;                    // numbers per request (Payanda's part_numbers.MAX_CHECK)
 
 // ── Diagram HTTPS fallback (/api/diagram/render, when WebSocket is blocked) ──
 export const DIAGRAM_RENDER_TIMEOUT_MS = 30_000;

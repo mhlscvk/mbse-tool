@@ -185,16 +185,17 @@ export async function loadProjectFiles(projectId: string) {
 }
 
 /**
- * Payanda's part-number warnings for `targets`, when the project is linked to
- * Payanda or uses @PayandaItem (services/payanda-checks.ts); never throws.
+ * Payanda's checks for `targets` (services/payanda-checks.ts): errors when the
+ * project is linked to Payanda, warnings when it only uses @PayandaItem; never throws.
  */
 async function payandaFor(
   projectId: string, files: { key: string; name: string; content: string }[], targets: string[],
 ): Promise<Map<string, SourcedDiagnostic[]>> {
   try {
     const project = await prisma.project.findUnique({ where: { id: projectId }, select: { payandaLinked: true } });
-    if (!payandaChecksApply(!!project?.payandaLinked, files.map(f => f.content))) return new Map();
-    return payandaChecks(files, targets);
+    const linked = !!project?.payandaLinked;
+    if (!payandaChecksApply(linked, files.map(f => f.content))) return new Map();
+    return payandaChecks(files, targets, { linked });
   } catch {
     return new Map();
   }
