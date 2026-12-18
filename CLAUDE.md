@@ -6,6 +6,8 @@ Systemodel is a web-based SysML v2 modeling platform. It parses SysML v2 text, g
 
 ## Working in this repo (agents, cloud sessions)
 
+**Handover across the three repos** (Systemodel, Payanda, system2product): start with `mhlscvk/payanda-platform` → `docs/devir/claude-code.md`; current state and open work in `docs/devir/durum.md` (Turkish).
+
 **Setup on a fresh clone** (no Docker, no database, no `.env`): `bash scripts/dev-setup.sh`.
 - It installs dependencies, builds `shared-types` and generates the Prisma client.
 - `--check` also typechecks and runs all tests, like CI's `test` job (about 2 min).
@@ -24,7 +26,7 @@ Systemodel is a web-based SysML v2 modeling platform. It parses SysML v2 text, g
 - The husky pre-commit hook runs the three test suites on every commit.
 
 **Git and PR rules:**
-- Work on a branch and open a PR to `master`. Never push to `master`. Merge your own PR yourself once the required checks (`test`, `build`, `pilot`) are green (owner's standing decision, 2026-12-13; applies to Claude in Antigravity and in mobile chat). If a check is red, fix it; never bypass.
+- Work on a branch and open a PR to `master`. Never push to `master`. Merge your own PR yourself once the required checks (`test`, `build`, `pilot`) are green (owner's standing decision, 2026-12-13; applies to Claude Code, which replaced Antigravity and mobile chat on 2026-12-18). If a check is red, fix it; never bypass.
 - `master` is protected: PR required, `test`/`build`/`pilot` must be green, no force push, admins included.
 - A merge deploys to production automatically and rolls back on a failed health check (see Deployment → CI/CD).
 - Fill in the PR template: summary, tests, deploy impact, rollback.
