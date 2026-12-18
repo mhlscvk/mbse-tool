@@ -5,7 +5,7 @@ import { PAYANDA_CORE_SYSML } from '@systemodel/shared-types';
 import { PAYANDA_GUIDE } from './payanda-guide.js';
 
 /** SysML v2 syntax quick reference — injected as a static resource */
-const SYSML_REFERENCE = `# SysML v2 Syntax Reference
+export const SYSML_REFERENCE = `# SysML v2 Syntax Reference
 
 ## Definitions (types)
 \`\`\`sysml

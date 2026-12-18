@@ -210,7 +210,7 @@ Internal CUIDs remain the primary keys; display IDs are unique secondary identif
 - Free tier: Claude Haiku, 50 requests/month, 3 tool rounds max
 - Paid tier: User provides API key (encrypted AES-256-GCM), unlimited, 10 tool rounds max
 - AI chat: 6 tools: list_projects, list_files, read_file, update_file, apply_edit, search_files
-- MCP: the same 6 + get_diagnostics, validate_content, create_project, create_file, and the structural tools add_part, move_part, allocate_function, mark_payanda_item (see policy below)
+- MCP: the same 6 + get_diagnostics, validate_content, get_reference, create_project, create_file, and the structural tools add_part, move_part, allocate_function, mark_payanda_item (see policy below)
 - Least-privilege: delete_file removed from AI and MCP; create_file MCP-only and narrowly scoped (server-enforced in file-ops.ts)
 - Tool name whitelist validation across all providers
 - SSE streaming for chat responses
@@ -219,7 +219,7 @@ Internal CUIDs remain the primary keys; display IDs are unique secondary identif
 
 MCP and AI chat tools are least-privilege (decision 2026-12-04, `claude_md_files/systemodel-mcp-diagnostics-kararlar.md`):
 - **AI chat allowed**: list_projects, list_files, read_file, update_file, apply_edit, search_files. Create and delete are blocked.
-- **MCP allowed**: the same six plus `get_diagnostics`, `validate_content`, `sysml_api_get` (read-only), `create_project`, `create_file`, and the structural tools `add_part`, `move_part`, `allocate_function`, `mark_payanda_item` (decision 2026-12-18; MCP only, owner-scoped like the other MCP writes).
+- **MCP allowed**: the same six plus `get_diagnostics`, `validate_content`, `get_reference` (read-only: the guide texts as a tool), `sysml_api_get` (read-only), `create_project`, `create_file`, and the structural tools `add_part`, `move_part`, `allocate_function`, `mark_payanda_item` (decision 2026-12-18; MCP only, owner-scoped like the other MCP writes).
 - **create_file exception: MCP only.** Allowed only into a personal (USER) project the caller owns, never over an existing file name (409), `.sysml` name, same 10 MB size limit as update_file. `ai_chat` create stays blocked.
 - **create_project (MCP)**: top-level USER project only, no parent, display ID via the shared `projectOwnerRef()`.
 - **delete_file**: blocked for both `mcp` and `ai_chat`.
@@ -296,7 +296,7 @@ PayandaCore (payanda-platform `ontoloji/PayandaCore.sysml`) is available to ever
 - Source copy: `packages/shared-types/payanda/PayandaCore.sysml`; `scripts/generate-payanda-core.mjs` regenerates `shared-types/src/payanda-core.generated.ts` (a test checks they match). Update both when payanda-platform changes the ontology.
 - Pilot: `withPayandaCore(files)` adds it as `PayandaCore.library.sysml` (a name no user file can have) to every `/parse` (commits, diagnostics, write-back locate) when a file mentions `PayandaCore` and none declares it. Commits keep its elements (models refer to them) but not its file entry or issues; its elements are `isLibraryElement`, so Payanda skips them as packages.
 - Systemodel parser: `parser/payanda-core-library.ts` makes it a built-in package for any file that mentions it; a file or sibling that declares PayandaCore wins (the PayandaCore project keeps its own file).
-- MCP: server `instructions` and resource `sysml://reference/payanda` (`mcp/payanda-guide.ts`) tell clients to mark parts with `@PayandaItem` (part number from Payanda MCP `next_part_number`, `revision = "A"`, `lifecycle = draft`, never edited afterwards); `sysml://library/PayandaCore` serves the library; `list_projects` shows `payandaLinked`.
+- MCP: server `instructions` and resource `sysml://reference/payanda` (`mcp/payanda-guide.ts`) tell clients to mark parts with `@PayandaItem` (part number from Payanda MCP `next_part_number`, `revision = "A"`, `lifecycle = draft`, never edited afterwards); `sysml://library/PayandaCore` serves the library; the tool `get_reference` (`payanda` | `syntax`) returns the same guide and syntax texts for clients that cannot read resources (Gemini web, found in the 2026-12-18 acceptance test); `list_projects` shows `payandaLinked`.
 - Clients that skip instructions and resources (Gemini web wrote plain `attribute partNumber` with invented numbers, 2026-12-16): the rule is also appended to the `update_file`, `apply_edit` and `create_file` descriptions (`PAYANDA_WRITE_HINT`), and in a project that is `payandaLinked` or uses `@PayandaItem` every diagnostics result (write summaries included) carries diagnostics with source `Payanda` (`services/payanda-checks.ts`, text-level, comments blanked): a plain `partNumber` attribute, `@PayandaItem` without `partNumber`, a malformed part number (`[A-Z0-9-]{3,40}`), a part number used twice in the project (message names files, no line numbers, so the gate can diff it), an untyped part usage in a `@PayandaItem` part def, and a board component (unspecialized part def used in a part def that reaches `ElektronikKart`) used in another `@PayandaItem` part def (Muhlis's choice 2026-12-18: parts with a discipline, e.g. a mechanical screw, may sit in several places). They are errors in a `payandaLinked` project (refused by the write gate) and warnings elsewhere.
 
 ## Payanda metadata write-back
