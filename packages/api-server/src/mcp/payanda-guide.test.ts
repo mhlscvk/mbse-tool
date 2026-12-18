@@ -31,6 +31,30 @@ describe('Payanda guide for MCP clients', () => {
     expect(PAYANDA_GUIDE).toMatch(/never blocks a write/);
   });
 
+  it('describes architecture levels with definitions the shared library has (decision 2026-12-18)', () => {
+    for (const name of ['ArchitectureLevel', 'ArchitectureLevelKind']) {
+      expect(PAYANDA_GUIDE).toContain(name);
+      expect(PAYANDA_CORE_SYSML).toMatch(new RegExp(`def ${name}\\b`));
+    }
+    for (const literal of ['functional', 'logical', 'physical']) {
+      expect(PAYANDA_CORE_SYSML).toMatch(new RegExp(`enum ${literal};`));
+    }
+    expect(PAYANDA_GUIDE).toContain('ArchitectureLevelKind::logical');
+    expect(PAYANDA_GUIDE).toContain('ArchitectureLevelKind::functional');
+    expect(PAYANDA_GUIDE).toMatch(/never by renaming/);
+    expect(PAYANDA_GUIDE).toMatch(/only at the physical level/);
+    expect(PAYANDA_WRITE_HINT).toMatch(/never by renaming/);
+  });
+
+  it('sends the client to get_next_steps and keeps process rules soft', () => {
+    for (const text of [PAYANDA_GUIDE, PAYANDA_WRITE_HINT]) expect(text).toContain('get_next_steps');
+    expect(PAYANDA_GUIDE).toMatch(/ask_user/);
+    expect(PAYANDA_GUIDE).toMatch(/human_only/);
+    expect(PAYANDA_GUIDE).toMatch(/warnings and next steps, not locks/);
+    expect(PAYANDA_WRITE_HINT).toMatch(/never locks/);
+    expect(PAYANDA_GUIDE).toMatch(/get_architecture_levels/);
+  });
+
   it('shows only non-significant part numbers, as next_part_number gives them (decision 2026-12-18)', () => {
     const numbers = [...`${PAYANDA_GUIDE}${PAYANDA_WRITE_HINT}`.matchAll(/partNumber = "([^"]+)"/g)].map((m) => m[1]);
     expect(numbers.length).toBeGreaterThan(0);
