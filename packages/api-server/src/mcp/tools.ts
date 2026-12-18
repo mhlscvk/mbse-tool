@@ -10,7 +10,8 @@ import { sharedProjectsFor } from '../services/project-share-ops.js';
 import { assertProjectAccess } from '../lib/auth-helpers.js';
 import * as sysmlApi from '../services/sysml-api.js';
 import { commitParseStatus } from '../services/sysml-commits.js';
-import { PAYANDA_WRITE_HINT } from './payanda-guide.js';
+import { PAYANDA_GUIDE, PAYANDA_WRITE_HINT } from './payanda-guide.js';
+import { SYSML_REFERENCE } from './resources.js';
 import { MCP_SYSML_API_DEFAULT_PAGE_SIZE, MCP_SYSML_API_MAX_CHARS } from '../config/constants.js';
 
 /** Helper to build MCP text content response */
@@ -76,7 +77,7 @@ export function registerTools(server: McpServer, userId: string, userRole?: stri
     'List the SysML projects of the authenticated user: their own projects and the projects others shared with them '
       + '(those carry "sharedBy" and "shareRole"; VIEWER is read-only, and MCP writes only to your own projects). '
       + '"payandaLinked": true marks a project Payanda plm reads; mark its parts with @PayandaItem '
-      + '(resource sysml://reference/payanda)',
+      + '(resource sysml://reference/payanda, or the tool get_reference if your client cannot read resources)',
     {},
     async () => {
       const shared = await sharedProjectsFor(userId);
@@ -100,6 +101,17 @@ export function registerTools(server: McpServer, userId: string, userRole?: stri
         };
       }), null, 2));
     },
+  );
+
+  // ─── get_reference ──────────────────────────────────────────────────────────
+  // Some clients (Gemini web) cannot read MCP resources; the same texts are served as a tool.
+  server.tool(
+    'get_reference',
+    'Read a reference text, the same as the resource of that name: "payanda" = Modeling for Payanda (sysml://reference/payanda: '
+      + '@PayandaItem, part numbers, disciplines, architecture levels, decomposition, structural tools), "syntax" = SysML v2 '
+      + 'syntax quick reference (sysml://reference/syntax). Read "payanda" before writing to a project that is payandaLinked.',
+    { topic: z.enum(['payanda', 'syntax']).describe('Which reference text') },
+    async ({ topic }) => mcpText(topic === 'payanda' ? PAYANDA_GUIDE : SYSML_REFERENCE),
   );
 
   // ─── list_files ─────────────────────────────────────────────────────────────
