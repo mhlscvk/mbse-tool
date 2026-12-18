@@ -296,6 +296,29 @@ export async function moveFile(
   return updated;
 }
 
+/**
+ * The content after replacing the 1-based range (end column exclusive) with
+ * `newText`, or the error that apply_edit reports for a bad range.
+ */
+export function computeEdit(
+  content: string, startLine: number, startColumn: number, endLine: number, endColumn: number, newText: string,
+): { content: string } | { error: string } {
+  const lines = content.split('\n');
+  if (startLine < 1 || endLine > lines.length || startLine > endLine) {
+    return { error: `Error: Invalid line range (file has ${lines.length} lines)` };
+  }
+  const sl = startLine - 1, el = endLine - 1;
+  const sc = startColumn - 1, ec = endColumn - 1;
+  if (sc < 0 || sc > lines[sl].length) return { error: 'Error: startColumn out of range' };
+  if (ec < 0 || ec > lines[el].length) return { error: 'Error: endColumn out of range' };
+  if (sl === el && sc > ec) return { error: 'Error: startColumn exceeds endColumn on same line' };
+  if (lines.length === 1 && lines[0] === '' && (sc > 0 || ec > 0)) return { error: 'Error: File is empty' };
+
+  const before = lines.slice(0, sl).join('\n') + (sl > 0 ? '\n' : '') + lines[sl].substring(0, sc);
+  const after = lines[el].substring(ec) + (el < lines.length - 1 ? '\n' : '') + lines.slice(el + 1).join('\n');
+  return { content: before + newText + after };
+}
+
 export async function applyEdit(
   fileId: string,
   startLine: number,
@@ -306,6 +329,7 @@ export async function applyEdit(
   userId: string,
   source?: 'mcp' | 'ai_chat' | 'rest',
   userRole?: string,
+  opts: { expectedContent?: string } = {},
 ) {
   // Verify access before the transaction (assertProjectAccess can't run inside $transaction)
   const { assertProjectAccess } = await import('../lib/auth-helpers.js');
@@ -322,23 +346,14 @@ export async function applyEdit(
       include: { project: { select: { ownerId: true } } },
     });
     if (!file) return 'Error: File not found';
-
-    const lines = file.content.split('\n');
-    if (startLine < 1 || endLine > lines.length || startLine > endLine) {
-      return `Error: Invalid line range (file has ${lines.length} lines)`;
+    // The MCP write gate checked the edit against this content; refuse if it changed since.
+    if (opts.expectedContent !== undefined && file.content !== opts.expectedContent) {
+      return 'Error: The file changed while the edit was being checked; read it again and retry';
     }
 
-    const sl = startLine - 1, el = endLine - 1;
-    const sc = startColumn - 1, ec = endColumn - 1;
-
-    if (sc < 0 || sc > lines[sl].length) return 'Error: startColumn out of range';
-    if (ec < 0 || ec > lines[el].length) return 'Error: endColumn out of range';
-    if (sl === el && sc > ec) return 'Error: startColumn exceeds endColumn on same line';
-    if (lines.length === 1 && lines[0] === '' && (sc > 0 || ec > 0)) return 'Error: File is empty';
-
-    const before = lines.slice(0, sl).join('\n') + (sl > 0 ? '\n' : '') + lines[sl].substring(0, sc);
-    const after = lines[el].substring(ec) + (el < lines.length - 1 ? '\n' : '') + lines.slice(el + 1).join('\n');
-    const newContent = before + newText + after;
+    const edited = computeEdit(file.content, startLine, startColumn, endLine, endColumn, newText);
+    if ('error' in edited) return edited.error;
+    const newContent = edited.content;
     const newSize = Buffer.byteLength(newContent, 'utf8');
 
     await tx.sysMLFile.update({ where: { id: fileId }, data: { content: newContent, size: newSize } });

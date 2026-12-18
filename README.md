@@ -547,7 +547,7 @@ External AI clients (Claude Desktop, Cursor, VS Code, Windsurf) connect to syste
 
 - **Endpoint:** `/mcp` (Streamable HTTP transport)
 - **Auth:** JWT or long-lived MCP access tokens (created in Settings)
-- **10 tools:** list_projects, list_files, read_file, update_file, apply_edit, search_files, get_diagnostics, validate_content, create_project, create_file. Writes only to your own personal projects; no delete. Write tools return a diagnostics summary.
+- **10 tools:** list_projects, list_files, read_file, update_file, apply_edit, search_files, get_diagnostics, validate_content, create_project, create_file. Writes only to your own personal projects; no delete. Write tools check the change with the Systemodel parser and the SysML Pilot before saving and refuse one that would add an error (with fix hints); saved writes return a diagnostics summary.
 - **3 prompts:** review-sysml, explain-element, generate-sysml
 - **Resources:** SysML v2 syntax reference, dynamic file resources (subscribable)
 - **Real-time:** file change notifications pushed to connected MCP clients

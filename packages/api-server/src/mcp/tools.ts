@@ -3,6 +3,7 @@ import { z } from 'zod';
 import { prisma } from '../db.js';
 import * as fileOps from '../services/file-ops.js';
 import * as diagnosticsOps from '../services/diagnostics-ops.js';
+import { checkWrite, gateNote, gateRefusal } from '../services/write-gate.js';
 import { createUserProject } from '../services/project-ops.js';
 import { sharedProjectsFor } from '../services/project-share-ops.js';
 import { assertProjectAccess } from '../lib/auth-helpers.js';
@@ -40,6 +41,12 @@ async function diagnosticsBlock(fileId: string, fileName: string, projectId: str
   const block = await diagnosticsOps.writeDiagnosticsSummary(fileId, fileName, projectId);
   return `\n\nDiagnostics after write:\n${JSON.stringify(block, null, 2)}`;
 }
+
+/** Appended to the write-tool descriptions. */
+const WRITE_GATE_NOTE = ' Before saving, the change is checked with the Systemodel parser and the SysML Pilot: a write that '
+  + 'would add an error to the model is refused and nothing is saved; the response lists the new errors with a "hint" '
+  + 'and "fixes" (range + newText for apply_edit) where the fix is known. Errors the project already had do not block. '
+  + 'Use validate_content to check content without saving.';
 
 /**
  * Register all MCP tools on the given server.
@@ -117,17 +124,20 @@ export function registerTools(server: McpServer, userId: string, userRole?: stri
   server.tool(
     'update_file',
     'Replace the entire content of a SysML file. The response includes the SysML v2 API commitId of this write '
-      + '(GET /api/sysml/v2/projects/{projectId}/commits/{commitId}).' + PAYANDA_WRITE_HINT,
+      + '(GET /api/sysml/v2/projects/{projectId}/commits/{commitId}).' + WRITE_GATE_NOTE + PAYANDA_WRITE_HINT,
     {
       fileId: z.string().describe('The file ID'),
       content: z.string().describe('New SysML content (replaces entire file)'),
     },
     async ({ fileId, content }) => {
       try {
-        await fileOps.readFileWithAccessCheck(fileId, userId, userRole);
+        const file = await fileOps.readFileWithAccessCheck(fileId, userId, userRole);
         await fileOps.assertOwnedPersonalFile(fileId, userId);
+        fileOps.assertContentSize(content);
+        const gate = await checkWrite(file.projectId, { fileId: file.id, fileName: file.name, content });
+        if (!gate.ok) return mcpText(gateRefusal(gate), true);
         const updated = await fileOps.updateFileContent(fileId, content, userId, 'mcp');
-        return mcpText(`File "${updated.name}" updated (${updated.size} bytes)`
+        return mcpText(`File "${updated.name}" updated (${updated.size} bytes). ${gateNote(gate)}`
           + await diagnosticsBlock(updated.id, updated.name, updated.projectId)
           + await commitBlock(updated.commitId));
       } catch (err) {
@@ -139,7 +149,7 @@ export function registerTools(server: McpServer, userId: string, userRole?: stri
   // ─── apply_edit ─────────────────────────────────────────────────────────────
   server.tool(
     'apply_edit',
-    'Apply a precise text edit to a SysML file using 1-based line/column positions.' + PAYANDA_WRITE_HINT,
+    'Apply a precise text edit to a SysML file using 1-based line/column positions.' + WRITE_GATE_NOTE + PAYANDA_WRITE_HINT,
     {
       fileId: z.string().describe('The file ID'),
       startLine: z.number().int().positive().describe('1-based start line'),
@@ -149,14 +159,24 @@ export function registerTools(server: McpServer, userId: string, userRole?: stri
       newText: z.string().describe('Replacement text (empty string to delete)'),
     },
     async ({ fileId, startLine, startColumn, endLine, endColumn, newText }) => {
+      let gate: Awaited<ReturnType<typeof checkWrite>>;
+      let current: string;
       try {
-        await fileOps.readFileWithAccessCheck(fileId, userId, userRole);
+        const file = await fileOps.readFileWithAccessCheck(fileId, userId, userRole);
         await fileOps.assertOwnedPersonalFile(fileId, userId);
+        current = file.content;
+        const edited = fileOps.computeEdit(current, startLine, startColumn, endLine, endColumn, newText);
+        if ('error' in edited) return mcpText(edited.error, true);
+        fileOps.assertContentSize(edited.content);
+        gate = await checkWrite(file.projectId, { fileId: file.id, fileName: file.name, content: edited.content });
       } catch (err) {
         const msg = errorMessage(err);
         return mcpText(msg.includes('not found') ? 'Error: File not found or access denied' : `Error: ${msg}`, true);
       }
-      const { error, commitId } = await fileOps.applyEdit(fileId, startLine, startColumn, endLine, endColumn, newText, userId, 'mcp', userRole);
+      if (!gate.ok) return mcpText(gateRefusal(gate, 'edit'), true);
+      const { error, commitId } = await fileOps.applyEdit(
+        fileId, startLine, startColumn, endLine, endColumn, newText, userId, 'mcp', userRole, { expectedContent: current },
+      );
       if (error) return mcpText(error, true);
 
       // Show a few lines around the edit for context
@@ -168,11 +188,11 @@ export function registerTools(server: McpServer, userId: string, userRole?: stri
         const preview = resultLines.slice(previewStart, previewEnd)
           .map((l: string, i: number) => `${String(previewStart + i + 1).padStart(4, ' ')} | ${l}`)
           .join('\n');
-        return mcpText(`Edit applied successfully. Preview around edit:\n\n${preview}`
+        return mcpText(`Edit applied successfully. ${gateNote(gate)} Preview around edit:\n\n${preview}`
           + await diagnosticsBlock(file.id, file.name, file.projectId)
           + await commitBlock(commitId));
       } catch {
-        return mcpText('Edit applied successfully.' + await commitBlock(commitId));
+        return mcpText(`Edit applied successfully. ${gateNote(gate)}` + await commitBlock(commitId));
       }
     },
   );
@@ -300,7 +320,7 @@ export function registerTools(server: McpServer, userId: string, userRole?: stri
     'create_file',
     'Create a new SysML file in one of your own personal projects. The name must end with ".sysml"; '
       + 'creating a file whose name already exists in the project is an error (nothing is overwritten). '
-      + 'Returns the new file plus a diagnostics summary.' + PAYANDA_WRITE_HINT,
+      + 'Returns the new file plus a diagnostics summary.' + WRITE_GATE_NOTE + PAYANDA_WRITE_HINT,
     {
       projectId: z.string().describe('The project ID (must be your own personal project)'),
       name: z.string().min(1).max(255).regex(/\.sysml$/i, 'File name must end with .sysml').describe('File name ending in .sysml'),
@@ -308,10 +328,14 @@ export function registerTools(server: McpServer, userId: string, userRole?: stri
     },
     async ({ projectId, name, content }) => {
       try {
+        await fileOps.assertOwnedPersonalProject(projectId, userId);
+        fileOps.assertContentSize(content);
+        const gate = await checkWrite(projectId, { fileId: null, fileName: fileOps.sanitizeFileName(name), content });
+        if (!gate.ok) return mcpText(gateRefusal(gate), true);
         const file = await fileOps.createFile(projectId, name, content, userId, 'mcp');
         const block = await diagnosticsOps.writeDiagnosticsSummary(file.id, file.name, file.projectId);
         return mcpJson({
-          id: file.id, displayId: file.displayId, name: file.name, size: file.size, ...block,
+          id: file.id, displayId: file.displayId, name: file.name, size: file.size, check: gateNote(gate), ...block,
           ...(file.commitId ? { commitId: file.commitId, parseStatus: await commitParseStatus(file.commitId) } : {}),
         });
       } catch (err) {

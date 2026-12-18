@@ -51,6 +51,7 @@ import {
   deleteFile,
   moveFile,
   applyEdit,
+  computeEdit,
   searchFiles,
   assertOwnedPersonalProject,
   assertOwnedPersonalFile,
@@ -490,6 +491,19 @@ describe('moveFile', () => {
   });
 });
 
+describe('computeEdit', () => {
+  it('replaces a range across lines (end column exclusive)', () => {
+    expect(computeEdit('ab\ncd\nef', 1, 2, 3, 2, 'X')).toEqual({ content: 'aXf' });
+  });
+  it('inserts at a position', () => {
+    expect(computeEdit('abc', 1, 2, 1, 2, 'Z')).toEqual({ content: 'aZbc' });
+  });
+  it('reports a bad range with the same message as apply_edit', () => {
+    expect(computeEdit('abc', 2, 1, 2, 1, 'x')).toEqual({ error: 'Error: Invalid line range (file has 1 lines)' });
+    expect(computeEdit('abc', 1, 9, 1, 9, 'x')).toEqual({ error: 'Error: startColumn out of range' });
+  });
+});
+
 // ── applyEdit ───────────────────────────────────────────────────────────────
 
 describe('applyEdit', () => {
@@ -588,6 +602,26 @@ describe('applyEdit', () => {
 });
 
 // ── searchFiles ─────────────────────────────────────────────────────────────
+
+describe('applyEdit expectedContent', () => {
+  beforeEach(() => mockAccess.mockResolvedValue({ allowed: true, isSystem: false, isAdmin: false }));
+  const file = (content: string) => ({ id: 'f1', content, projectId: 'proj1', name: 'A.sysml', project: { ownerId: 'user1' } });
+
+  it('refuses when the file changed after the gate checked it', async () => {
+    mock.sysMLFile.findUnique.mockResolvedValue(file('changed'));
+    const r = await applyEdit('f1', 1, 1, 1, 1, 'x', 'user1', 'mcp', undefined, { expectedContent: 'original' });
+    expect(r.error).toContain('changed while the edit was being checked');
+    expect(mock.sysMLFile.update).not.toHaveBeenCalled();
+  });
+
+  it('applies when the content is the one checked', async () => {
+    mock.sysMLFile.findUnique.mockResolvedValue(file('original'));
+    mock.sysMLFile.update.mockResolvedValue({});
+    const r = await applyEdit('f1', 1, 1, 1, 1, 'x', 'user1', 'mcp', undefined, { expectedContent: 'original' });
+    expect(r.error).toBeNull();
+    expect(mock.sysMLFile.update).toHaveBeenCalledWith({ where: { id: 'f1' }, data: { content: 'xoriginal', size: 9 } });
+  });
+});
 
 describe('searchFiles', () => {
   it('finds matching lines across files', async () => {
