@@ -13,6 +13,13 @@
  * When the pilot is down, loading or past its timeout the decision uses
  * Systemodel's parser alone and says so; when diagram-service is down the
  * write is not checked (as before the gate) and says so.
+ *
+ * In a project linked to Payanda the Payanda rules are errors too
+ * (services/payanda-checks.ts, decision 2026-12-18): the text rules, changes
+ * to an existing part's number, revision, lifecycle or mark, and new part
+ * numbers that Payanda never gave out or that another project's part has
+ * (services/payanda-numbers.ts). Payanda unreachable → the number rule is
+ * skipped and the response says so.
  */
 import type { DiagramDiagnostic } from '@systemodel/shared-types';
 import { WRITE_DIAGNOSTICS_PREVIEW } from '../config/constants.js';
@@ -22,6 +29,11 @@ import {
 } from './diagnostics-ops.js';
 import { pilotIssues, PILOT_SOURCE, type PilotCheck } from './pilot-diagnostics.js';
 import { addHints } from './diagnostic-hints.js';
+import { prisma } from '../db.js';
+import {
+  payandaChecks, payandaItemChanges, newPartNumbers, PAYANDA_SOURCE, type PayandaDiagnostic,
+} from './payanda-checks.js';
+import { checkPartNumbers } from './payanda-numbers.js';
 
 /** Key of a file that doesn't exist yet (create_file). */
 export const NEW_FILE_KEY = '__new_file__';
@@ -42,6 +54,8 @@ export interface GateResult {
   /** False when nothing could be checked (diagram-service down); the write goes ahead. */
   checked: boolean;
   reason?: string;
+  /** Linked projects only: whether the new part numbers were checked with Payanda. */
+  payandaNumbers?: 'ok' | { unavailable: string };
 }
 
 interface WireFile { name: string; content: string }
@@ -58,6 +72,56 @@ async function errorsOf(wire: WireFile[], withPilot: boolean): Promise<{ byFile:
   const byFile = new Map<string, SourcedDiagnostic[]>();
   for (const [key, list] of merged) byFile.set(key, list.filter(isError));
   return { byFile, pilot };
+}
+
+interface PayandaGate {
+  next: Map<string, PayandaDiagnostic[]>;
+  base: Map<string, PayandaDiagnostic[]>;
+  numbers: 'ok' | { unavailable: string };
+}
+
+function addTo(map: Map<string, PayandaDiagnostic[]>, from: Map<string, PayandaDiagnostic[]>) {
+  for (const [file, list] of from) {
+    const errors = list.filter(isError);
+    if (errors.length) map.set(file, [...(map.get(file) ?? []), ...errors]);
+  }
+}
+
+/** Payanda errors of the project before and after the write (linked projects). */
+async function payandaGate(
+  projectId: string,
+  before: { key: string; name: string; content: string }[],
+  after: { key: string; name: string; content: string }[],
+): Promise<PayandaGate> {
+  const next = new Map<string, PayandaDiagnostic[]>();
+  const base = new Map<string, PayandaDiagnostic[]>();
+  addTo(next, payandaChecks(after, undefined, { linked: true }));
+  addTo(next, payandaItemChanges(before, after));
+  addTo(base, payandaChecks(before, undefined, { linked: true }));
+
+  const fresh = newPartNumbers(before, after);
+  let numbers: PayandaGate['numbers'] = 'ok';
+  if (fresh.length) {
+    const check = await checkPartNumbers(projectId, fresh.map(n => n.value));
+    if (check.status === 'unavailable') {
+      numbers = { unavailable: check.message };
+    } else {
+      for (const n of fresh) {
+        const status = check.results.get(n.value);
+        if (status !== 'not_issued' && status !== 'used_elsewhere') continue;
+        const message = status === 'not_issued'
+          ? `Part number "${n.value}" was not given out by Payanda. Never invent part numbers: call Payanda's MCP tool `
+            + 'next_part_number (it reserves the number in your name) and write the number it gives.'
+          : `Part number "${n.value}" belongs to a part of another Payanda project, and a part number names one part `
+            + 'across all projects. Take a new one from Payanda\'s MCP tool next_part_number.';
+        next.set(n.key, [...(next.get(n.key) ?? []), {
+          severity: 'error', message, line: n.line, column: n.column, endLine: n.endLine, endColumn: n.endColumn,
+          source: PAYANDA_SOURCE,
+        }]);
+      }
+    }
+  }
+  return { next, base, numbers };
 }
 
 /**
@@ -93,9 +157,21 @@ export async function checkWrite(
     check?.status === 'ok' ? 'ok' : { unavailable: check?.status === 'unavailable' ? check.message : 'not asked' };
   let pilot = pilotState(next.pilot);
 
+  let linked = false;
+  try {
+    linked = !!(await prisma.project.findUnique({ where: { id: projectId }, select: { payandaLinked: true } }))?.payandaLinked;
+  } catch { /* unknown → not linked: the Payanda rules stay warnings */ }
+  let payanda: PayandaGate | null = null;
+  if (linked) {
+    const named = (files: WireFile[]) => files.map(f => ({ key: f.name, name: names.get(f.name) ?? f.name, content: f.content }));
+    payanda = await payandaGate(projectId, named(before), named(after));
+    for (const [file, list] of payanda.next) next.byFile.set(file, [...(next.byFile.get(file) ?? []), ...list]);
+  }
+  const payandaNumbers = payanda ? { payandaNumbers: payanda.numbers } : {};
+
   const total = [...next.byFile.values()].reduce((n, l) => n + l.length, 0);
   if (total === 0) {
-    return { ok: true, introduced: [], introducedCount: 0, preexistingCount: 0, pilot, checked: true };
+    return { ok: true, introduced: [], introducedCount: 0, preexistingCount: 0, pilot, checked: true, ...payandaNumbers };
   }
 
   // Some errors: compare with the project as saved.
@@ -108,6 +184,7 @@ export async function checkWrite(
       reason: err instanceof Error ? err.message : 'Diagnostics unavailable',
     };
   }
+  if (payanda) for (const [file, list] of payanda.base) base.byFile.set(file, [...(base.byFile.get(file) ?? []), ...list]);
   if (pilotOk && base.pilot?.status !== 'ok') {
     // No pilot baseline: the pilot's errors can't be diffed, so leave them out.
     pilotOk = false;
@@ -150,7 +227,7 @@ export async function checkWrite(
     }
   }
 
-  return { ok: introducedCount === 0, introduced, introducedCount, preexistingCount, pilot, checked: true };
+  return { ok: introducedCount === 0, introduced, introducedCount, preexistingCount, pilot, checked: true, ...payandaNumbers };
 }
 
 /** One line for a saved write's response. */
@@ -158,8 +235,11 @@ export function gateNote(g: GateResult): string {
   if (!g.checked) return `Not checked before saving: ${g.reason ?? 'diagnostics unavailable'}.`;
   const engines = g.pilot === 'ok' ? 'Systemodel parser and SysML Pilot' : 'Systemodel parser only';
   const pilotNote = g.pilot === 'ok' ? '' : ` (SysML Pilot did not check: ${g.pilot.unavailable})`;
-  return `Checked before saving (${engines}): no new errors${pilotNote}.`
-    + (g.preexistingCount ? ` ${g.preexistingCount} error(s) the project already had remain.` : '');
+  return `Checked before saving (${engines}${g.payandaNumbers ? ', Payanda rules' : ''}): no new errors${pilotNote}.`
+    + (g.preexistingCount ? ` ${g.preexistingCount} error(s) the project already had remain.` : '')
+    + (g.payandaNumbers && g.payandaNumbers !== 'ok'
+      ? ` New part numbers were not checked with Payanda (${g.payandaNumbers.unavailable}); check them with get_diagnostics later.`
+      : '');
 }
 
 /** The response of a refused write. */
@@ -174,5 +254,6 @@ export function gateRefusal(g: GateResult, positions: 'content' | 'edit' = 'cont
       ...(g.introducedCount > g.introduced.length ? { notShown: g.introducedCount - g.introduced.length } : {}),
       preexistingErrors: g.preexistingCount,
       pilot: g.pilot,
+      ...(g.payandaNumbers ? { payandaNumbers: g.payandaNumbers } : {}),
     }, null, 2);
 }

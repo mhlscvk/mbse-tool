@@ -209,13 +209,13 @@ describe('writeDiagnosticsSummary', () => {
 
   const plain = 'part def Pcb { attribute partNumber : String = "PYD-PCB-0002"; }';
 
-  it('adds Payanda warnings in a project linked to Payanda', async () => {
+  it('adds Payanda errors in a project linked to Payanda', async () => {
     mock.project.findUnique.mockResolvedValue({ payandaLinked: true });
     mock.sysMLFile.findMany.mockResolvedValue([{ id: 'f1', name: 'A.sysml', content: plain }]);
     serviceReturns({});
     const r = await writeDiagnosticsSummary('f1', 'A.sysml', 'p1') as any;
-    expect(r.summary.warnings).toBe(1);
-    expect(r.diagnostics[0]).toMatchObject({ source: 'Payanda', severity: 'warning', line: 1 });
+    expect(r.summary.errors).toBe(1);
+    expect(r.diagnostics[0]).toMatchObject({ source: 'Payanda', severity: 'error', line: 1 });
     expect(r.diagnostics[0].message).toMatch(/@PayandaItem/);
   });
 
@@ -369,7 +369,7 @@ describe('validateContent', () => {
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
-  it('adds Payanda warnings for the checked content, duplicates against the saved siblings', async () => {
+  it('adds Payanda errors for the checked content in a linked project, duplicates against the saved siblings', async () => {
     mock.project.findUnique.mockResolvedValue({ payandaLinked: true });
     mock.sysMLFile.findMany.mockResolvedValue([
       { id: 'a', name: 'A.sysml', content: 'part def X { @PayandaItem { partNumber = "QC-BUT-0001"; } }' },
@@ -379,8 +379,8 @@ describe('validateContent', () => {
       projectId: 'p1', fileName: 'B.sysml', content: 'part def Y { @PayandaItem { partNumber = "QC-BUT-0001"; } }',
     }, 'u1');
     expect(r.diagnostics).toHaveLength(1);
-    expect(r.diagnostics[0]).toMatchObject({ source: 'Payanda', severity: 'warning' });
-    expect(r.diagnostics[0].message).toMatch(/used 2 times .*A\.sysml line 1/);
+    expect(r.diagnostics[0]).toMatchObject({ source: 'Payanda', severity: 'error' });
+    expect(r.diagnostics[0].message).toMatch(/used 2 times .*also in A\.sysml/);
     expect(r.otherFiles).toEqual([]);
   });
 
