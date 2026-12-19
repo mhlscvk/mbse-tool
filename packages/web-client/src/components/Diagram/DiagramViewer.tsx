@@ -1149,22 +1149,14 @@ export default function DiagramViewer({
       const obstacles = selectObstacles(obstacleNodes, e.sourceId, e.targetId, ancestorsOf, descendantsOf);
       const path = routeOrthogonal(srcRect, tgtRect, obstacles, placed);
       cache.set(e.id, path);
-      // Parallel edges of one node pair are routed like any other edge: each one
-      // sees the routes placed before it, so it takes another channel, and
-      // spreadAttachments gives each its own point on the box side.
-      placed.push(...segmentsOf(path));
-      spreadable.push({ id: e.id, srcId: e.sourceId, tgtId: e.targetId, srcRect, tgtRect, path });
+      // Parallel edges of one node pair are drawn as fanned curves (edgePath),
+      // not on this route, so they take no part in sharing channels or sides.
+      if ((edgeCurveOffset.get(e.id) ?? 0) === 0) {
+        placed.push(...segmentsOf(path));
+        spreadable.push({ id: e.id, srcId: e.sourceId, tgtId: e.targetId, srcRect, tgtRect, path });
+      }
     }
     for (const [id, path] of spreadAttachments(spreadable)) cache.set(id, path);
-    // Safety net: if two parallel edges still end up on the same line (no free
-    // channel), they would collapse into one. Those fall back to the fanned curves.
-    const byShape = new Map<string, string[]>();
-    for (const e of spreadable) {
-      if ((edgeCurveOffset.get(e.id) ?? 0) === 0) continue;
-      const key = JSON.stringify(cache.get(e.id));
-      byShape.set(key, [...(byShape.get(key) ?? []), e.id]);
-    }
-    for (const ids of byShape.values()) if (ids.length > 1) for (const id of ids) cache.delete(id);
     return cache;
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [edges, effectiveViewMode, positionsKey]);
@@ -1176,11 +1168,15 @@ export default function DiagramViewer({
 
     const offset = edgeCurveOffset.get(edge.id) ?? 0;
 
-    // Parallel edges of one node pair (offset !== 0) are routed orthogonally
-    // like any other edge; routedEdgePaths gives each its own lane. If two of
-    // them still collapse onto one line, routedEdgePaths drops them (K1) and they
-    // fall through to the perpendicular-offset curve below.
-    {
+    // [Slice 6b W2' — K1 fix] Same-pair parallel edges (offset !== 0) must fan
+    // out. routeOrthogonal keys only on (source, target) node positions, so
+    // every edge of a parallel bundle gets the SAME orthogonal path and they
+    // collapse onto one `d` (K1 — e.g. interfaces' 10 usbC→converter edges,
+    // conjuge's 3 part1→part2 edges). For those, skip the orthogonal route and
+    // fall through to the perpendicular-offset curve below. Unique edges
+    // (offset === 0) keep the orthogonal route unchanged — an identity change
+    // for every non-bundled edge across all views (no cross-view regression).
+    if (offset === 0) {
       const routed = routedEdgePaths.get(edge.id);
       if (routed && routed.length >= 2) {
         const parts = [`M ${routed[0].x} ${routed[0].y}`];
@@ -1270,7 +1266,7 @@ export default function DiagramViewer({
     // [Slice 6b W2'] Mirror edgePath: bundled edges (offset !== 0) follow the
     // perpendicular curve, not the collapsed orthogonal route, so their labels
     // track the fanned-out lines instead of stacking on one path.
-    {
+    if (offset === 0) {
       const routed = routedEdgePaths.get(edge.id);
       if (routed && routed.length >= 2) {
         return pointOnPath(routed);

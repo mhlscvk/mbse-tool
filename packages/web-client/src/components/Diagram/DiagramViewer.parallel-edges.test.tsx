@@ -32,11 +32,11 @@ const edgeShapes = (c: HTMLElement) =>
   [...c.querySelectorAll('path[stroke="transparent"]')].map((p) => p.getAttribute('d') ?? '');
 
 describe('DiagramViewer parallel edges (nested view)', () => {
-  it('draws edges between the same two boxes as separate orthogonal routes', async () => {
+  it('fans edges between the same two boxes out as separate curves', async () => {
     const { container } = render(<DiagramViewer model={parallelModel(3)} viewMode="nested" />);
     await waitFor(() => expect(edgeShapes(container)).toHaveLength(3));
     const shapes = edgeShapes(container);
     expect(new Set(shapes).size).toBe(3);
-    for (const d of shapes) expect(d).not.toMatch(/[CQ]/);
+    expect(shapes.filter((d) => /[CQ]/.test(d)).length).toBeGreaterThanOrEqual(2);
   });
 });
