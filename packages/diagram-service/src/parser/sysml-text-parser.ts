@@ -2342,7 +2342,7 @@ export function parseSysMLText(uri: string, source: string, options: ParseOption
       }
       const targetNode = resolveType(targetName);
       if (targetNode) {
-        connections.push({ id: makeId(connKind, `${usageName}_${targetSimple}`), sourceId: usageId, targetId: targetNode.id, kind: connKind, name: label });
+        connections.push({ id: makeId(connKind, `${ownerName}_${usageName}_${targetSimple}`), sourceId: usageId, targetId: targetNode.id, kind: connKind, name: label });
       }
       // For typed redefines/subsets (e.g., `part x : Type :>> y`), also create type reference edge
       if (typeName) {
@@ -2397,7 +2397,7 @@ export function parseSysMLText(uri: string, source: string, options: ParseOption
     }
     const targetNode = resolveType(targetName);
     if (targetNode) {
-      connections.push({ id: makeId('redefinition', `${usageName}_${targetSimple}`), sourceId: usageId, targetId: targetNode.id, kind: 'redefinition', name: '«redefines»' });
+      connections.push({ id: makeId('redefinition', `${ownerName}_${usageName}_${targetSimple}`), sourceId: usageId, targetId: targetNode.id, kind: 'redefinition', name: '«redefines»' });
     }
   }
 
@@ -3378,6 +3378,18 @@ export function parseSysMLText(uri: string, source: string, options: ParseOption
     seen.add(key);
     return true;
   });
+
+  // Edge ids are built from names only, so same-named members of different
+  // owners collide (`typeref__sil_Silindir`). Clients key routes and React
+  // elements by edge id: a clash draws one edge twice and the other never.
+  // Duplicates of source+target+kind are already gone, so a repeated id here
+  // always belongs to a different edge: give it a suffix.
+  const usedEdgeIds = new Map<string, number>();
+  for (const c of uniqueConnections) {
+    const n = usedEdgeIds.get(c.id) ?? 0;
+    usedEdgeIds.set(c.id, n + 1);
+    if (n > 0) c.id = `${c.id}__${n + 1}`;
+  }
 
   // Add any stdlib/virtual nodes that are actually referenced by a connection
   // so they appear in the visualization as imported package types.
