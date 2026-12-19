@@ -299,3 +299,22 @@ describe('parallel edges between the same two boxes', () => {
     }
   });
 });
+
+describe('parallel edges in a narrow corridor', () => {
+  it('stay apart and clear of the obstacles in a narrow corridor', () => {
+    const src = { x: 0, y: 0, w: 100, h: 40 };
+    const tgt = { x: 400, y: 0, w: 100, h: 40 };
+    // Two obstacle rows leave a corridor only 40 high around the straight line.
+    // Regression guard: the lanes must stay inside the corridor, apart and clear.
+    const obstacles = [rect(150, -100, 100, 100), rect(150, 40, 100, 100)];
+    const placed: Segment[] = [];
+    const paths: Pt[][] = [];
+    for (let i = 0; i < 3; i++) {
+      const p = routeOrthogonal(src, tgt, obstacles, placed);
+      paths.push(p);
+      placed.push(...segmentsOf(p));
+    }
+    expect(new Set(paths.map((p) => JSON.stringify(p))).size).toBe(3);
+    for (const p of paths) expect(countHits(p, obstacles, ROUTE.hitMargin)).toBe(0);
+  });
+});

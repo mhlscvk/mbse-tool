@@ -33,6 +33,9 @@ export const ROUTE = {
   /** Spare lanes beside the straight line, so parallel edges can part ways. */
   laneCount: 3,
   laneStep: 24,
+  /** Distance between lanes inside one free band between obstacles. */
+  bandLaneGap: 8,
+  bandLaneCount: 2,
   /** Smallest gap between two obstacle edges that still gets a channel. */
   minChannelGap: 12,
   /** Channels are only tried this far outside the box spanned by the endpoints. */
@@ -190,7 +193,18 @@ function channelCoords(
     set.add(e + ROUTE.channelOffset);
   }
   for (let i = 1; i < edges.length; i++) {
-    if (edges[i] - edges[i - 1] >= ROUTE.minChannelGap) set.add((edges[i] + edges[i - 1]) / 2);
+    const gap = edges[i] - edges[i - 1];
+    if (gap < ROUTE.minChannelGap) continue;
+    const mid = (edges[i] + edges[i - 1]) / 2;
+    set.add(mid);
+    // Side-by-side lanes in the same free band, so several edges can use one
+    // corridor without lying on top of each other. A lane that does not fit is
+    // harmless: it is scored with a hit penalty and loses.
+    for (let k = 1; k <= ROUTE.bandLaneCount; k++) {
+      if (k * ROUTE.bandLaneGap > gap / 2 - ROUTE.channelOffset) break;
+      set.add(mid - k * ROUTE.bandLaneGap);
+      set.add(mid + k * ROUTE.bandLaneGap);
+    }
   }
   return [...set].filter(v => v >= lo && v <= hi).sort((p, q) => p - q);
 }
