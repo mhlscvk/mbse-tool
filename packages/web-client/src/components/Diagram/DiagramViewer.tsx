@@ -5,6 +5,8 @@ import ELKModule from 'elkjs/lib/elk.bundled.js';
 import type { SModelRoot, SNode, SEdge, ViewType, ElementLock } from '@systemodel/shared-types';
 import { getViewConfig } from '../../config/view-config.js';
 import { distributePinCoords } from './pin-distribution.js';
+import { routeOrthogonal, segmentsOf, selectObstacles, spreadAttachments } from './orthogonalRouting.js';
+import type { ObstacleNode, Rect, RoutedEdge, Segment } from './orthogonalRouting.js';
 import { useLocalStorage } from '../../hooks/useLocalStorage.js';
 import { useTheme } from '../../store/theme.js';
 import DiagramContextMenu from './DiagramContextMenu.js';
@@ -471,6 +473,11 @@ export default function DiagramViewer({
 
   // ELK-computed edge routes: edge id → SVG path string (all modes)
   const [elkEdgeRoutes, setElkEdgeRoutes] = useState(new Map<string, string>());
+  // "usage : Type" edges repeat what the box already says (its title reads
+  // `motor : Motor`) and pull long lines across the diagram to the type, often to
+  // built-in types such as Real. Hidden by default in the nested view; the
+  // toolbar's "Type links" button shows them. The tree view always keeps them.
+  const [showTypeEdges, setShowTypeEdges] = useState(false);
 
   const allNodes = useMemo(
     () => model?.children.filter((c): c is SNode => c.type === 'node') ?? [],
@@ -517,10 +524,14 @@ export default function DiagramViewer({
   const edges = useMemo(() => {
     const visibleIds = new Set(nodes.map((n) => n.id));
     const hiddenE = hiddenEdgeIds ?? new Set<string>();
+    const dropTypeEdges = effectiveViewMode === 'nested' && !showTypeEdges;
     return allEdges.filter((e) =>
-      visibleIds.has(e.sourceId) && visibleIds.has(e.targetId) && !hiddenE.has(e.id),
+      visibleIds.has(e.sourceId) && visibleIds.has(e.targetId) && !hiddenE.has(e.id) &&
+      !(dropTypeEdges && e.cssClasses?.[0] === 'typereference'),
     );
-  }, [allEdges, nodes, hiddenEdgeIds]);
+  }, [allEdges, nodes, hiddenEdgeIds, effectiveViewMode, showTypeEdges]);
+
+  const hasTypeEdges = useMemo(() => allEdges.some((e) => e.cssClasses?.[0] === 'typereference'), [allEdges]);
 
   // Auto-derive multi-selected edges: edges where both endpoints are multi-selected
   const multiSelectedEdgeIds = useMemo(() => {
@@ -1112,293 +1123,40 @@ export default function DiagramViewer({
   }, [childrenOf]);
   const descendantsOf = descendantCache;
 
-  // Check if an axis-aligned segment intersects a rectangle (with margin)
-  const OBSTACLE_MARGIN = 18;
-  const segmentHitsRect = (
-    p1: { x: number; y: number },
-    p2: { x: number; y: number },
-    rx: number, ry: number, rw: number, rh: number,
-  ): boolean => {
-    const m = OBSTACLE_MARGIN;
-    const left = rx - m, right = rx + rw + m, top = ry - m, bottom = ry + rh + m;
-    // Horizontal segment
-    if (Math.abs(p1.y - p2.y) < 1) {
-      const y = p1.y;
-      if (y < top || y > bottom) return false;
-      const minX = Math.min(p1.x, p2.x), maxX = Math.max(p1.x, p2.x);
-      return maxX > left && minX < right;
-    }
-    // Vertical segment
-    if (Math.abs(p1.x - p2.x) < 1) {
-      const x = p1.x;
-      if (x < left || x > right) return false;
-      const minY = Math.min(p1.y, p2.y), maxY = Math.max(p1.y, p2.y);
-      return maxY > top && minY < bottom;
-    }
-    // Fallback for non-axis-aligned (shouldn't happen in orthogonal routing)
-    return false;
-  };
-
-  type OrthoObstacle = { x: number; y: number; w: number; h: number };
-
-  // Check if an orthogonal path (array of waypoints) is free of obstacle collisions
-  const pathClear = (wp: { x: number; y: number }[], obstacles: OrthoObstacle[]): boolean => {
-    for (let i = 0; i < wp.length - 1; i++) {
-      for (const obs of obstacles) {
-        if (segmentHitsRect(wp[i], wp[i + 1], obs.x, obs.y, obs.w, obs.h)) return false;
-      }
-    }
-    return true;
-  };
-
-  // Compute the total length of an orthogonal path
-  const pathLength = (wp: { x: number; y: number }[]): number => {
-    let len = 0;
-    for (let i = 1; i < wp.length; i++) {
-      len += Math.abs(wp[i].x - wp[i - 1].x) + Math.abs(wp[i].y - wp[i - 1].y);
-    }
-    return len;
-  };
-
-  // Side-aware border point for orthogonal routing: exits from the center of a side
-  const sideBorderPoint = (
-    center: { x: number; y: number },
-    size: { w: number; h: number },
-    side: 'top' | 'bottom' | 'left' | 'right',
-  ): { x: number; y: number } => {
-    switch (side) {
-      case 'top': return { x: center.x, y: center.y - size.h / 2 };
-      case 'bottom': return { x: center.x, y: center.y + size.h / 2 };
-      case 'left': return { x: center.x - size.w / 2, y: center.y };
-      case 'right': return { x: center.x + size.w / 2, y: center.y };
-    }
-  };
-
-  // Determine the best exit/entry sides for an orthogonal connection
-  const chooseSides = (
-    srcCenter: { x: number; y: number }, srcSz: { w: number; h: number },
-    tgtCenter: { x: number; y: number }, tgtSz: { w: number; h: number },
-  ): { srcSide: 'top' | 'bottom' | 'left' | 'right'; tgtSide: 'top' | 'bottom' | 'left' | 'right' } => {
-    const dx = tgtCenter.x - srcCenter.x;
-    const dy = tgtCenter.y - srcCenter.y;
-    // Use aspect-ratio-aware direction detection
-    if (Math.abs(dx) / (srcSz.w / 2 + tgtSz.w / 2) > Math.abs(dy) / (srcSz.h / 2 + tgtSz.h / 2)) {
-      // Primarily horizontal
-      return dx > 0
-        ? { srcSide: 'right', tgtSide: 'left' }
-        : { srcSide: 'left', tgtSide: 'right' };
-    } else {
-      // Primarily vertical
-      return dy > 0
-        ? { srcSide: 'bottom', tgtSide: 'top' }
-        : { srcSide: 'top', tgtSide: 'bottom' };
-    }
-  };
-
-  // Route an edge orthogonally around obstacle nodes
-  const routeOrthogonal = useCallback((
-    srcId: string,
-    tgtId: string,
-  ): { x: number; y: number }[] | null => {
-    if (effectiveViewMode === 'tree') return null;
-
-    const srcCenter = nodeCenter(srcId);
-    const tgtCenter = nodeCenter(tgtId);
-    const srcSz = nodeSz(srcId);
-    const tgtSz = nodeSz(tgtId);
-
-    // Determine exit/entry sides and compute border points
-    const { srcSide, tgtSide } = chooseSides(srcCenter, srcSz, tgtCenter, tgtSz);
-    const srcPt = sideBorderPoint(srcCenter, srcSz, srcSide);
-    const tgtPt = sideBorderPoint(tgtCenter, tgtSz, tgtSide);
-
-    // Collect ids to exclude: source, target, their ancestors + all descendants
-    // of those ancestors (the edge must pass freely through ancestor containers),
-    // plus descendants of source and target themselves.
-    const excludeIds = new Set<string>([srcId, tgtId]);
-    for (const a of ancestorsOf(srcId)) {
-      excludeIds.add(a);
-      for (const d of descendantsOf(a)) excludeIds.add(d);
-    }
-    for (const a of ancestorsOf(tgtId)) {
-      excludeIds.add(a);
-      for (const d of descendantsOf(a)) excludeIds.add(d);
-    }
-    for (const d of descendantsOf(srcId)) excludeIds.add(d);
-    for (const d of descendantsOf(tgtId)) excludeIds.add(d);
-
-    // Build obstacle list from visible nodes
-    const obstacles: OrthoObstacle[] = [];
-    for (const n of nodes) {
-      if (excludeIds.has(n.id)) continue;
-      if (!visibleNodeIds.has(n.id)) continue;
-      const pos = nodePos(n.id);
-      const sz = nodeSz(n.id);
-      obstacles.push({ x: pos.x, y: pos.y, w: sz.w, h: sz.h });
-    }
-
-    const isHorizontal = srcSide === 'left' || srcSide === 'right';
-    const m = OBSTACLE_MARGIN;
-    const GAP = 12; // extra gap when routing past a node edge
-
-    // Generate candidate orthogonal paths and pick the shortest clear one
-    const candidates: { x: number; y: number }[][] = [];
-
-    if (isHorizontal) {
-      // Sides exit horizontally — use a vertical channel between src and tgt
-      // Z-shape: src -> (channelX, srcPt.y) -> (channelX, tgtPt.y) -> tgt
-      const midX = (srcPt.x + tgtPt.x) / 2;
-      candidates.push([srcPt, { x: midX, y: srcPt.y }, { x: midX, y: tgtPt.y }, tgtPt]);
-
-      // If src and tgt at same Y, the Z collapses to a straight line
-      if (Math.abs(srcPt.y - tgtPt.y) < 2) {
-        candidates.push([srcPt, tgtPt]);
-      }
-
-      // Try channels at obstacle boundaries (left/right edges + margin)
-      const channelXs = new Set<number>([midX]);
-      for (const obs of obstacles) {
-        channelXs.add(obs.x - m - GAP);
-        channelXs.add(obs.x + obs.w + m + GAP);
-      }
-      for (const cx of channelXs) {
-        // Only consider channels between src and tgt (or slightly outside)
-        const minX = Math.min(srcPt.x, tgtPt.x) - 100;
-        const maxX = Math.max(srcPt.x, tgtPt.x) + 100;
-        if (cx < minX || cx > maxX) continue;
-        candidates.push([srcPt, { x: cx, y: srcPt.y }, { x: cx, y: tgtPt.y }, tgtPt]);
-      }
-
-      // U-shape: route above or below nearby obstacles (limit extension to prevent orphaned arrows)
-      const nearbyObs = obstacles.filter(o => {
-        const oMidX = o.x + o.w / 2;
-        return oMidX >= Math.min(srcPt.x, tgtPt.x) - 200 && oMidX <= Math.max(srcPt.x, tgtPt.x) + 200;
-      });
-      const allMinY = Math.min(srcPt.y, tgtPt.y, ...nearbyObs.map(o => o.y)) - m - GAP;
-      const allMaxY = Math.max(srcPt.y, tgtPt.y, ...nearbyObs.map(o => o.y + o.h)) + m + GAP;
-      // U-shape going above
-      candidates.push([
-        srcPt,
-        { x: srcPt.x, y: allMinY },
-        { x: tgtPt.x, y: allMinY },
-        tgtPt,
-      ]);
-      // U-shape going below
-      candidates.push([
-        srcPt,
-        { x: srcPt.x, y: allMaxY },
-        { x: tgtPt.x, y: allMaxY },
-        tgtPt,
-      ]);
-    } else {
-      // Sides exit vertically — use a horizontal channel between src and tgt
-      // Z-shape: src -> (srcPt.x, channelY) -> (tgtPt.x, channelY) -> tgt
-      const midY = (srcPt.y + tgtPt.y) / 2;
-      candidates.push([srcPt, { x: srcPt.x, y: midY }, { x: tgtPt.x, y: midY }, tgtPt]);
-
-      // If src and tgt at same X, the Z collapses to a straight line
-      if (Math.abs(srcPt.x - tgtPt.x) < 2) {
-        candidates.push([srcPt, tgtPt]);
-      }
-
-      // Try channels at obstacle boundaries (top/bottom edges + margin)
-      const channelYs = new Set<number>([midY]);
-      for (const obs of obstacles) {
-        channelYs.add(obs.y - m - GAP);
-        channelYs.add(obs.y + obs.h + m + GAP);
-      }
-      for (const cy of channelYs) {
-        const minY = Math.min(srcPt.y, tgtPt.y) - 100;
-        const maxY = Math.max(srcPt.y, tgtPt.y) + 100;
-        if (cy < minY || cy > maxY) continue;
-        candidates.push([srcPt, { x: srcPt.x, y: cy }, { x: tgtPt.x, y: cy }, tgtPt]);
-      }
-
-      // U-shape: route left or right of nearby obstacles (limit extension to prevent orphaned arrows)
-      const nearbyObsV = obstacles.filter(o => {
-        const oMidY = o.y + o.h / 2;
-        return oMidY >= Math.min(srcPt.y, tgtPt.y) - 200 && oMidY <= Math.max(srcPt.y, tgtPt.y) + 200;
-      });
-      const allMinX = Math.min(srcPt.x, tgtPt.x, ...nearbyObsV.map(o => o.x)) - m - GAP;
-      const allMaxX = Math.max(srcPt.x, tgtPt.x, ...nearbyObsV.map(o => o.x + o.w)) + m + GAP;
-      candidates.push([
-        srcPt,
-        { x: allMinX, y: srcPt.y },
-        { x: allMinX, y: tgtPt.y },
-        tgtPt,
-      ]);
-      candidates.push([
-        srcPt,
-        { x: allMaxX, y: srcPt.y },
-        { x: allMaxX, y: tgtPt.y },
-        tgtPt,
-      ]);
-    }
-
-    // Pick the shortest obstacle-free candidate
-    let bestPath: { x: number; y: number }[] | null = null;
-    let bestLen = Infinity;
-    for (const cand of candidates) {
-      if (!pathClear(cand, obstacles)) continue;
-      const len = pathLength(cand);
-      if (len < bestLen) { bestLen = len; bestPath = cand; }
-    }
-
-    // Fallback: return the default Z-shape even if blocked
-    if (!bestPath) {
-      if (isHorizontal) {
-        const midX = (srcPt.x + tgtPt.x) / 2;
-        bestPath = [srcPt, { x: midX, y: srcPt.y }, { x: midX, y: tgtPt.y }, tgtPt];
-      } else {
-        const midY = (srcPt.y + tgtPt.y) / 2;
-        bestPath = [srcPt, { x: srcPt.x, y: midY }, { x: tgtPt.x, y: midY }, tgtPt];
-      }
-    }
-
-    // Sanity check: if the path extends too far beyond both endpoints, use a direct line
-    const MAX_EXTENSION = 300;
-    const pathMinX = Math.min(...bestPath.map(p => p.x));
-    const pathMaxX = Math.max(...bestPath.map(p => p.x));
-    const pathMinY = Math.min(...bestPath.map(p => p.y));
-    const pathMaxY = Math.max(...bestPath.map(p => p.y));
-    const endpointMinX = Math.min(srcPt.x, tgtPt.x);
-    const endpointMaxX = Math.max(srcPt.x, tgtPt.x);
-    const endpointMinY = Math.min(srcPt.y, tgtPt.y);
-    const endpointMaxY = Math.max(srcPt.y, tgtPt.y);
-    if (pathMinX < endpointMinX - MAX_EXTENSION || pathMaxX > endpointMaxX + MAX_EXTENSION ||
-        pathMinY < endpointMinY - MAX_EXTENSION || pathMaxY > endpointMaxY + MAX_EXTENSION) {
-      // Path extends too far — fall back to direct line
-      return [srcPt, tgtPt];
-    }
-
-    // Remove redundant collinear waypoints
-    const cleaned: { x: number; y: number }[] = [bestPath[0]];
-    for (let i = 1; i < bestPath.length - 1; i++) {
-      const prev = cleaned[cleaned.length - 1];
-      const cur = bestPath[i];
-      const next = bestPath[i + 1];
-      // Skip if all three are on the same horizontal or vertical line
-      const sameX = Math.abs(prev.x - cur.x) < 1 && Math.abs(cur.x - next.x) < 1;
-      const sameY = Math.abs(prev.y - cur.y) < 1 && Math.abs(cur.y - next.y) < 1;
-      if (!sameX && !sameY) cleaned.push(cur);
-    }
-    cleaned.push(bestPath[bestPath.length - 1]);
-
-    return cleaned.length >= 2 ? cleaned : null;
-  }, [effectiveViewMode, nodes, visibleNodeIds, nodePos, nodeSz, ancestorCache, descendantCache, parentOf, childrenOf]);
-
-  // Cache routed paths for nested mode
+  // ── Edge routing (nested mode) ────────────────────────────────────────
+  // Routes and attachment points come from orthogonalRouting.ts. Edges are
+  // routed in model order; each route sees the ones before it, so two edges
+  // prefer different channels instead of running on top of each other.
   const routedEdgePaths = useMemo(() => {
-    if (effectiveViewMode === 'tree') return new Map<string, { x: number; y: number }[]>();
     const cache = new Map<string, { x: number; y: number }[]>();
+    if (effectiveViewMode === 'tree') return cache;
+    const rectOf = (id: string): Rect => {
+      const p = nodePos(id);
+      const s = nodeSz(id);
+      return { x: p.x, y: p.y, w: s.w, h: s.h };
+    };
+    // Port/pin squares sit on a box border: the box itself is the obstacle.
+    const obstacleNodes: ObstacleNode[] = nodes
+      .filter(n => visibleNodeIds.has(n.id))
+      .map(n => ({ id: n.id, rect: rectOf(n.id), skip: vcfg.pinCssClasses.has(n.cssClasses?.[0] ?? '') }));
+    const placed: Segment[] = [];
+    const spreadable: RoutedEdge[] = [];
     for (const e of edges) {
       const ek2 = e.cssClasses?.[0];
       if (ek2 === 'composition' || ek2 === 'noncomposite' || ek2 === 'flow' || ek2 === 'succession' || ek2 === 'transition') continue;
-      const path = routeOrthogonal(e.sourceId, e.targetId);
-      if (path && path.length >= 2) {
-        cache.set(e.id, path);
+      const srcRect = rectOf(e.sourceId);
+      const tgtRect = rectOf(e.targetId);
+      const obstacles = selectObstacles(obstacleNodes, e.sourceId, e.targetId, ancestorsOf, descendantsOf);
+      const path = routeOrthogonal(srcRect, tgtRect, obstacles, placed);
+      cache.set(e.id, path);
+      // Parallel edges of one node pair are drawn as fanned curves (edgePath),
+      // not on this route, so they take no part in sharing channels or sides.
+      if ((edgeCurveOffset.get(e.id) ?? 0) === 0) {
+        placed.push(...segmentsOf(path));
+        spreadable.push({ id: e.id, srcId: e.sourceId, tgtId: e.targetId, srcRect, tgtRect, path });
       }
     }
+    for (const [id, path] of spreadAttachments(spreadable)) cache.set(id, path);
     return cache;
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [edges, effectiveViewMode, positionsKey]);
@@ -1937,6 +1695,23 @@ export default function DiagramViewer({
             })}
           </div>
         </>}
+        {effectiveViewMode === 'nested' && hasTypeEdges && (
+          <button
+            onClick={() => setShowTypeEdges(v => !v)}
+            title={showTypeEdges ? tr('diagram.type_links_hide_title') : tr('diagram.type_links_show_title')}
+            style={{
+              background: showTypeEdges ? t.statusBar : t.bgSecondary,
+              border: '1px solid', borderColor: showTypeEdges ? t.statusBar : t.btnBorder,
+              color: showTypeEdges ? '#fff' : t.text,
+              fontSize: 11, borderRadius: 3, padding: '3px 8px', cursor: 'pointer',
+              fontWeight: showTypeEdges ? 700 : 400,
+            }}
+            onMouseEnter={e => { if (!showTypeEdges) e.currentTarget.style.background = t.btnBgHover; }}
+            onMouseLeave={e => { if (!showTypeEdges) e.currentTarget.style.background = t.bgSecondary; }}
+          >
+            {tr('diagram.type_links')}
+          </button>
+        )}
         {onShowInheritedChange && (
           <button
             onClick={() => onShowInheritedChange(!showInherited)}
