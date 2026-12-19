@@ -12,8 +12,6 @@
 /* Düzen: tek sütun, teknik çizim kâğıdı; sol kenarda mono etiketler, sağda içerik. */
 :root{--paper:#eef1f2;--card:#f9fafb;--ink:#12212b;--mute:#566570;--line:#c9d2d7;--accent:#c2410c;--ok:#18794e;--bad:#b42318;--wait:#8a6d00;
 --display:"IBM Plex Sans Condensed","Arial Narrow",sans-serif;--body:"IBM Plex Sans",system-ui,sans-serif;--mono:"IBM Plex Mono",ui-monospace,monospace;color-scheme:light}
-@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--paper:#0f1a21;--card:#16242d;--ink:#e6edf1;--mute:#93a4af;--line:#2b3d48;--accent:#f08a54;--ok:#4cc38a;--bad:#ff8a80;--wait:#e3c04a;color-scheme:dark}}
-:root[data-theme="dark"]{--paper:#0f1a21;--card:#16242d;--ink:#e6edf1;--mute:#93a4af;--line:#2b3d48;--accent:#f08a54;--ok:#4cc38a;--bad:#ff8a80;--wait:#e3c04a;color-scheme:dark}
 *{box-sizing:border-box}
 body{margin:0;background:var(--paper);color:var(--ink);font:400 16px/1.55 var(--body)}
 h1,h2,h3{font-family:var(--display);font-weight:600;text-wrap:balance;margin:0}
@@ -68,7 +66,9 @@ p{margin:0 0 12px;max-width:66ch}
 </div></div></section>
 
 <style>
-.tw{overflow-x:auto;border:1px solid var(--line);background:var(--card)}
+.tw{overflow-x:auto;border:1px solid var(--line);background:linear-gradient(to right,var(--card) 30%,transparent) left/40px 100% no-repeat local,linear-gradient(to left,var(--card) 30%,transparent) right/40px 100% no-repeat local,linear-gradient(to right,rgba(18,33,43,.18),transparent) left/12px 100% no-repeat scroll,linear-gradient(to left,rgba(18,33,43,.18),transparent) right/12px 100% no-repeat scroll,var(--card)}
+.hint{display:none;font:400 12px var(--mono);color:var(--mute);margin:0 0 6px}
+@media (max-width:760px){.hint{display:block}}
 table{border-collapse:collapse;width:100%;min-width:760px;font-size:14px}
 th,td{text-align:left;padding:9px 12px;border-bottom:1px solid var(--line);vertical-align:top}
 th{font:500 12px var(--mono);text-transform:uppercase;letter-spacing:.04em;color:var(--mute);background:var(--paper)}
@@ -82,7 +82,8 @@ tr:last-child td{border-bottom:0}
 <div>
 <h2>Gereksinim, ölçüt, sonuç</h2>
 <p>Altı gereksinimin kanıtı var, dördü henüz araç beklemiyor. Pay, sınıra olan uzaklığın sınıra oranıdır.</p>
-<div class="tw"><table>
+<p class="hint">Tablo yana kaydırılır →</p>
+<div class="tw" tabindex="0" role="region" aria-label="Gereksinim tablosu"><table>
 <thead><tr><th>No</th><th>Gereksinim</th><th>Ölçüt</th><th>Sonuç</th><th>Pay</th><th>Hüküm</th><th>Araç</th></tr></thead>
 <tbody>
 <tr><td class="n">PAN-002</td><td>90° dönüş süresi, 2 kg yük</td><td class="n">≤ 1,0 s</td><td class="n">0,844 s</td><td class="n">%15,6</td><td><span class="pill ok">geçti</span></td><td>FMPy, FMI 2.0</td></tr>
@@ -100,7 +101,8 @@ tr:last-child td{border-bottom:0}
 
 <style>
 .chart{background:var(--card);border:1px solid var(--line);padding:14px 14px 8px}
-.chart svg{width:100%;height:auto;display:block}
+.chart{overflow-x:auto}
+.chart svg{width:100%;min-width:620px;height:auto;display:block}
 .chart text{font:400 11px var(--mono);fill:var(--mute)}
 .chart .t{fill:var(--ink)}
 .key{display:flex;flex-wrap:wrap;gap:6px 18px;font:400 12px var(--mono);color:var(--mute);margin-top:6px}
@@ -111,7 +113,8 @@ tr:last-child td{border-bottom:0}
 <div>
 <h2>Seyir hızı süreyi kısaltır, yük açısı payını yer</h2>
 <p>Aynı model, firmware'in seyir hızı değiştirilerek koşturuldu. Seçilen 3200 tam adım/s: süre payı %15,6, yük açısı payı 0,59. 4000'de süre kısalır ama motor çekme torkunu aşar ve adım kaybeder.</p>
-<div class="chart"><svg id="c" viewBox="0 0 760 330" role="img" aria-label="Seyir hızına göre 90 derece dönüş süresi ve yük açısı payı"></svg>
+<p class="hint">Grafik yana kaydırılır →</p>
+<div class="chart" tabindex="0" role="region" aria-label="Seyir hızı grafiği"><svg id="c" viewBox="0 0 760 330" role="img" aria-label="Seyir hızına göre 90 derece dönüş süresi ve yük açısı payı"></svg>
 <div class="key"><span><i style="border-color:var(--accent)"></i>dönüş süresi (sol eksen, s)</span><span><i style="border-color:var(--ok)"></i>yük açısı payı (sağ eksen)</span><span><i style="border-top-style:dashed;border-color:var(--mute)"></i>sınırlar: 1,0 s ve 0,40</span></div></div>
 </div></div></section>
 
@@ -124,7 +127,8 @@ tr:last-child td{border-bottom:0}
 <div>
 <h2>Bir değer değişince yalnız gerekeni koşturur</h2>
 <p>Sistem, değişikliğin hangi işi ve hangi doğrulamayı eskittiğini işi koşturmadan önce öngörür. Dokuz senaryonun dokuzunda öngörü, fiilen yeniden koşan işlerle aynı çıktı.</p>
-<div class="tw imp"><table style="min-width:640px">
+<p class="hint">Tablo yana kaydırılır →</p>
+<div class="tw imp" tabindex="0" role="region" aria-label="Etki analizi tablosu"><table style="min-width:640px">
 <thead><tr><th>Değişiklik</th><th>Yeniden koşan iş</th><th>Eskiyen doğrulama</th></tr></thead>
 <tbody>
 <tr><td>Gövde duvarı 3 → 4 mm</td><td>Gövde CAD, toplam kütle</td><td class="n">PAN-VC-007</td></tr>
@@ -177,8 +181,8 @@ var pT=d.map(function(r){return x(r[0])+','+yT(r[1])}).join(' '), pM=d.map(funct
 s+='<polyline fill="none" stroke="var(--accent)" stroke-width="2" points="'+pT+'"/><polyline fill="none" stroke="var(--ok)" stroke-width="2" points="'+pM+'"/>';
 d.forEach(function(r){s+='<circle cx="'+x(r[0])+'" cy="'+yT(r[1])+'" r="3.5" fill="var(--accent)"/><circle cx="'+x(r[0])+'" cy="'+yM(r[2])+'" r="3.5" fill="var(--ok)"/>';});
 s+='<text x="'+(x(3200)+7)+'" y="'+(yT(0.844)-9)+'" class="t">3200: 0,844 s</text>';
-s+='<text x="'+(x(3200)+7)+'" y="'+(yM(0.592)+16)+'" class="t">3200: 0,59</text>';
-s+='<text x="'+(x(4000)-6)+'" y="'+(yM(-0.197)-9)+'" text-anchor="end" class="t">4000: −0,20 (adım kaybı)</text>';
+s+='<text x="'+(x(3200)-8)+'" y="'+(yM(0.592)+26)+'" text-anchor="end" class="t">3200: 0,59</text>';
+s+='<text x="'+(x(4000)+24)+'" y="'+(yM(-0.197)+26)+'" text-anchor="end" class="t">4000: −0,20 (adım kaybı)</text>';
 document.getElementById('c').innerHTML=s;
 })();
 </script>
