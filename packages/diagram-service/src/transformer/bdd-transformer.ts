@@ -145,8 +145,12 @@ function textWidth(text: string, fontSize: number): number {
 
 function nodeToSNode(node: SysMLNode, vcfg: ViewConfig, skipCompartments = false): SNode {
   const isStdlib = node.id.startsWith('stdlib__');
-  const baseKindText = isStdlib
-    ? `«${node.qualifiedName?.split('::')[0] ?? 'stdlib'}»`
+  // Library elements show their library package as the stereotype («ScalarValues»).
+  // The built-in primitives (Real, String, ...) live in the internal `_builtin`
+  // package; its name is not SysML, so they show their kind («attribute def»).
+  const stdlibPkg = node.qualifiedName?.split('::')[0];
+  const baseKindText = isStdlib && stdlibPkg !== '_builtin'
+    ? `«${stdlibPkg ?? 'stdlib'}»`
     : (KIND_DISPLAY[node.kind] ?? `«${node.kind}»`);
   let kindText = baseKindText;
   if (node.isAbstract) kindText = kindText.replace('«', '«abstract ');

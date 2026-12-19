@@ -343,3 +343,13 @@ describe('AFV: flow with payload keeps label', () => {
     expect(flows[0].children[0].text).toContain('Fuel');
   });
 });
+
+describe('Transformer: built-in primitives', () => {
+  it('shows the kind, not the internal _builtin package name, as stereotype', () => {
+    const { nodes } = pipeline('package P { part def A { attribute x : Real; } }');
+    const real = nodes.find(n => n.id.startsWith('stdlib__') && n.id.endsWith('Real'));
+    expect(real).toBeDefined();
+    expect(kindText(real!)).toBe('«attribute def»');
+    expect(nodes.some(n => kindText(n).includes('_builtin'))).toBe(false);
+  });
+});
