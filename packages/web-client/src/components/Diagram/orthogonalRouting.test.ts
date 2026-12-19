@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import {
   ROUTE, chooseSides, countHits, routeOrthogonal, segmentsOf, selectObstacles, simplify, spreadAttachments,
-  type Pt, type Rect, type RoutedEdge,
+  type Pt, type Rect, type RoutedEdge, type Segment,
 } from './orthogonalRouting';
 
 const rect = (x: number, y: number, w = 100, h = 50): Rect => ({ x, y, w, h });
@@ -276,5 +276,26 @@ describe('spreadAttachments', () => {
     const forward = spreadAttachments(edges);
     const reversed = spreadAttachments([...edges].reverse());
     for (const e of edges) expect(reversed.get(e.id)).toEqual(forward.get(e.id));
+  });
+});
+
+describe('parallel edges between the same two boxes', () => {
+  const src = { x: 300, y: 0, w: 100, h: 40 };
+  const tgt = { x: 600, y: 0, w: 100, h: 40 };
+
+  it('take different lanes, and each stays orthogonal', () => {
+    const placed: Segment[] = [];
+    const paths: Pt[][] = [];
+    for (let i = 0; i < 3; i++) {
+      const p = routeOrthogonal(src, tgt, [], placed);
+      paths.push(p);
+      placed.push(...segmentsOf(p));
+    }
+    expect(new Set(paths.map((p) => JSON.stringify(p))).size).toBe(3);
+    for (const p of paths) {
+      for (let i = 1; i < p.length; i++) {
+        expect(p[i].x === p[i - 1].x || p[i].y === p[i - 1].y).toBe(true);
+      }
+    }
   });
 });

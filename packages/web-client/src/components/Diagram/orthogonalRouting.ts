@@ -30,6 +30,9 @@ export const ROUTE = {
   stub: 12,
   /** Distance of a candidate channel from the obstacle edge it hugs. */
   channelOffset: 8,
+  /** Spare lanes beside the straight line, so parallel edges can part ways. */
+  laneCount: 3,
+  laneStep: 24,
   /** Smallest gap between two obstacle edges that still gets a channel. */
   minChannelGap: 12,
   /** Channels are only tried this far outside the box spanned by the endpoints. */
@@ -135,7 +138,9 @@ function overlapLength(path: Pt[], placed: Segment[]): number {
   let total = 0;
   // The first and last pieces are the stubs at the nodes; they are spread by
   // spreadAttachments, so they are not counted here.
-  for (let i = 1; i < path.length - 2; i++) {
+  // A direct two-point line has no stubs and is never spread, so all of it counts.
+  const direct = path.length === 2;
+  for (let i = direct ? 0 : 1; i < path.length - (direct ? 1 : 2); i++) {
     const a = path[i];
     const b = path[i + 1];
     const horizontal = Math.abs(a.y - b.y) < 1;
@@ -172,6 +177,14 @@ function channelCoords(
   }
   edges.sort((p, q) => p - q);
   const set = new Set<number>([(from + to) / 2, from, to]);
+  // Spare lanes either side of each end: they cost extra length and bends, so
+  // they only win when the plain channels are already taken by placed routes.
+  for (let k = 1; k <= ROUTE.laneCount; k++) {
+    for (const base of [from, to]) {
+      set.add(base - k * ROUTE.laneStep);
+      set.add(base + k * ROUTE.laneStep);
+    }
+  }
   for (const e of edges) {
     set.add(e - ROUTE.channelOffset);
     set.add(e + ROUTE.channelOffset);
