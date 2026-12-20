@@ -301,7 +301,7 @@ export default function ElementPanel({
     cursor: 'pointer', borderRadius: 3, padding: '2px 6px', fontSize: 9,
   };
 
-  const [collapsed, setCollapsed] = useState(false);
+  const [collapsed, setCollapsed] = useState(!fillWidth);
   const [collapsedGroups, setCollapsedGroups] = useState<Set<string>>(new Set());
   const [collapsedEdgeGroups, setCollapsedEdgeGroups] = useState<Set<string>>(new Set());
   const [collapsedTreeGroups, setCollapsedTreeGroups] = useState<Set<string>>(new Set());
@@ -840,14 +840,28 @@ export default function ElementPanel({
   if (collapsed) {
     return (
       <div style={{
-        width: 28, background: t.bgTertiary, borderRight: `1px solid ${t.border}`,
-        display: 'flex', flexDirection: 'column', alignItems: 'center', paddingTop: 8, flexShrink: 0,
+        width: 20, background: t.bgTertiary, borderRight: `1px solid ${t.border}`,
+        display: 'flex', flexDirection: 'column', alignItems: 'stretch', flexShrink: 0, overflow: 'hidden',
       }}>
-        <button
-          onClick={() => setCollapsed(false)}
-          title={tr('element_panel.btn_show_panel')}
-          style={{ background: 'none', border: 'none', color: t.textSecondary, cursor: 'pointer', fontSize: 16, padding: 4, lineHeight: 1 }}
-        >&#9776;</button>
+        {([
+          { key: 'elements' as Tab, label: tr('element_panel.tab_elements', { count: nodes.length }) },
+          { key: 'relationships' as Tab, label: tr('element_panel.tab_relations', { count: edges.length }) },
+          ...(viewStorageKey ? [{ key: 'views' as Tab, label: tr('element_panel.tab_views', { count: savedViews.length }) }] : []),
+        ]).map(({ key, label }) => (
+          <button
+            key={key}
+            onClick={() => { setTab(key); setCollapsed(false); }}
+            title={tr('element_panel.btn_show_panel')}
+            style={{
+              writingMode: 'vertical-rl', background: 'none', border: 'none', borderBottom: `1px solid ${t.border}`,
+              color: t.textSecondary, cursor: 'pointer', fontSize: 11, padding: '10px 0', whiteSpace: 'nowrap',
+            }}
+            onMouseEnter={e => { e.currentTarget.style.background = t.btnBgHover; }}
+            onMouseLeave={e => { e.currentTarget.style.background = 'none'; }}
+          >
+            {label}
+          </button>
+        ))}
       </div>
     );
   }

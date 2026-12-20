@@ -49,8 +49,11 @@ describe('DiagramViewer type links (nested view)', () => {
     await waitFor(() => expect(edgeHits(container)).toBe(1));
   });
 
-  it('keeps type edges in the tree view and offers no toggle there', async () => {
+  it('hides type edges and other relations in the tree view until the button', async () => {
     const { container } = render(<DiagramViewer model={modelWithTypeEdge()} viewMode="tree" />);
+    await waitFor(() => expect(edgeHits(container)).toBe(0));
+    expect(toggle(container)).toBeNull();
+    fireEvent.click(container.querySelector('button[title="Show all relation lines"]')!);
     await waitFor(() => expect(edgeHits(container)).toBe(2));
     expect(toggle(container)).toBeNull();
   });

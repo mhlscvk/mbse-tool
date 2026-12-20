@@ -96,7 +96,7 @@ export default function EditorPage() {
   const [hiddenEdgeIds, setHiddenEdgeIds] = useLocalStorage<Set<string>>(`${lsPrefix}:hiddenEdges`, new Set<string>());
 
   // Legend visibility
-  const [showLegend, setShowLegend] = useLocalStorage(`${lsPrefix}:showLegend`, true);
+  const [showLegend, setShowLegend] = useLocalStorage(`${lsPrefix}:legendOpen`, false);
 
   // Cross-selection between diagram and element panel
   const [diagramSelectedNodeId, setDiagramSelectedNodeId] = useState<string | null>(null);
@@ -157,7 +157,7 @@ export default function EditorPage() {
     setViewMode('nested');
     setViewType('general');
     setShowInherited(false);
-    setShowLegend(true);
+    setShowLegend(false);
     if (fileId) diagramClient.sendText(`file://${fileId}`, content, 'general', false);
   }, [fileId, content]);
 

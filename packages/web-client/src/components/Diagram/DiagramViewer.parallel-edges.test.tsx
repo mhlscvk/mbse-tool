@@ -40,3 +40,33 @@ describe('DiagramViewer parallel edges (nested view)', () => {
     expect(shapes.filter((d) => /[CQ]/.test(d)).length).toBeGreaterThanOrEqual(2);
   });
 });
+
+describe('DiagramViewer parallel edges with a box in the way (nested view)', () => {
+  const pair = (ids: [string, string][]) => ids.map(([s, t], i) => ({
+    type: 'edge', id: `e${i}`, sourceId: s, targetId: t, cssClasses: ['message'], children: [],
+  }));
+
+  it('routes the bundle around the box instead of curving through it', async () => {
+    // The mocked layout puts a, mid, b in one row.
+    const model = { type: 'graph', id: 'test-root', children: [
+      mockNode('part__a'), mockNode('part__mid'), mockNode('part__b'),
+      ...pair([['part__a', 'part__b'], ['part__b', 'part__a']]),
+    ] } as SModelRoot;
+    const { container } = render(<DiagramViewer model={model} viewMode="nested" />);
+    await waitFor(() => expect(edgeShapes(container)).toHaveLength(2));
+    const shapes = edgeShapes(container);
+    expect(shapes.some((d) => /[CQ]/.test(d))).toBe(false);
+    expect(new Set(shapes).size).toBe(2);
+  });
+
+  it('keeps edges of opposite directions on separate curves', async () => {
+    const model = { type: 'graph', id: 'test-root', children: [
+      mockNode('part__a'), mockNode('part__b'),
+      ...pair([['part__a', 'part__b'], ['part__b', 'part__a']]),
+    ] } as SModelRoot;
+    const { container } = render(<DiagramViewer model={model} viewMode="nested" />);
+    await waitFor(() => expect(edgeShapes(container)).toHaveLength(2));
+    const controls = edgeShapes(container).map((d) => d.split('Q ')[1].split(' ').slice(0, 2).join(' '));
+    expect(new Set(controls).size).toBe(2);
+  });
+});

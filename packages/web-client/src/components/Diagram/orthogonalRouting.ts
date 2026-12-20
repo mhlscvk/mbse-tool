@@ -209,6 +209,125 @@ function channelCoords(
   return [...set].filter(v => v >= lo && v <= hi).sort((p, q) => p - q);
 }
 
+// ── Grid search (when no simple route is clear) ─────────────────────────────
+
+const SIDES: Side[] = ['top', 'bottom', 'left', 'right'];
+
+const contains = (outer: Rect, inner: Rect) =>
+  inner.x >= outer.x && inner.y >= outer.y && inner.x + inner.w <= outer.x + outer.w && inner.y + inner.h <= outer.y + outer.h;
+
+/** Cheapest-first queue for the search. */
+function makeHeap<T>() {
+  const items: { cost: number; value: T }[] = [];
+  return {
+    push(cost: number, value: T) {
+      let i = items.push({ cost, value }) - 1;
+      while (i > 0) {
+        const up = (i - 1) >> 1;
+        if (items[up].cost <= cost) break;
+        [items[i], items[up]] = [items[up], items[i]];
+        i = up;
+      }
+    },
+    pop(): { cost: number; value: T } | undefined {
+      const top = items[0];
+      const last = items.pop();
+      if (items.length > 0 && last) {
+        items[0] = last;
+        let i = 0;
+        for (;;) {
+          let next = i;
+          for (const k of [2 * i + 1, 2 * i + 2]) if (k < items.length && items[k].cost < items[next].cost) next = k;
+          if (next === i) break;
+          [items[i], items[next]] = [items[next], items[i]];
+          i = next;
+        }
+      }
+      return top;
+    },
+  };
+}
+
+interface State { ix: number; iy: number; dir: number; from?: State; exit: Side }
+
+/**
+ * Shortest orthogonal route with any number of turns that touches no box.
+ * The lines searched run along the obstacle edges (kept `margin` away) and
+ * through the middle of each end. Returns null when there is no free way.
+ */
+function gridRoute(src: Rect, tgt: Rect, obstacles: Rect[], placed: Segment[], margin: number): Pt[] | null {
+  // An end that holds the other one (a part and its own child) must stay passable.
+  const walls = [...obstacles];
+  if (!contains(src, tgt)) walls.push(shrink(src, 1 + margin));
+  if (!contains(tgt, src)) walls.push(shrink(tgt, 1 + margin));
+  const blocked = (a: Pt, b: Pt) => walls.some(r => segmentHitsRect(a, b, r, margin));
+
+  const stubOf = (r: Rect, side: Side): Pt => {
+    const p = sideBorderPoint(r, side);
+    return { x: p.x + NORMAL[side].x * ROUTE.stub, y: p.y + NORMAL[side].y * ROUTE.stub };
+  };
+  const starts = SIDES.map(side => ({ side, pt: stubOf(src, side) }));
+  const goals = SIDES.map(side => ({ side, pt: stubOf(tgt, side) }));
+
+  const lines = (axis: 'x' | 'y') => {
+    const size = axis === 'x' ? 'w' : 'h';
+    const out = [...starts, ...goals].map(e => e.pt[axis]);
+    for (const r of obstacles) out.push(r[axis] - margin - 1, r[axis] + r[size] + margin + 1);
+    for (const r of [src, tgt]) out.push(r[axis] - ROUTE.stub, r[axis] + r[size] + ROUTE.stub);
+    return [...new Set(out)].sort((a, b) => a - b);
+  };
+  const xs = lines('x');
+  const ys = lines('y');
+  const goalAt = new Map(goals.map(g => [`${xs.indexOf(g.pt.x)},${ys.indexOf(g.pt.y)}`, g.side]));
+
+  // Directions: 0 up, 1 down, 2 left, 3 right.
+  const DIRS = [[0, -1], [0, 1], [-1, 0], [1, 0]];
+  const dirOf: Record<Side, number> = { top: 0, bottom: 1, left: 2, right: 3 };
+  const heap = makeHeap<State>();
+  const best = new Map<number, number>();
+  const keyOf = (s: State) => (s.iy * xs.length + s.ix) * 4 + s.dir;
+  const relax = (s: State, cost: number) => {
+    const k = keyOf(s);
+    if (cost >= (best.get(k) ?? Infinity)) return;
+    best.set(k, cost);
+    heap.push(cost, s);
+  };
+  for (const { side, pt } of starts) {
+    if (blocked(sideBorderPoint(src, side), pt)) continue;
+    relax({ ix: xs.indexOf(pt.x), iy: ys.indexOf(pt.y), dir: dirOf[side], exit: side }, ROUTE.stub);
+  }
+
+  let found: { state: State; side: Side; cost: number } | null = null;
+  for (let item = heap.pop(); item; item = heap.pop()) {
+    const { cost, value: s } = item;
+    if (found && cost >= found.cost) break;
+    if (cost > best.get(keyOf(s))!) continue;
+    const here = { x: xs[s.ix], y: ys[s.iy] };
+    const side = goalAt.get(`${s.ix},${s.iy}`);
+    if (side && !blocked(here, sideBorderPoint(tgt, side))) {
+      // Turning into the target counts like any other bend.
+      const total = cost + ROUTE.stub + ((dirOf[side] ^ 1) === s.dir ? 0 : ROUTE.bendPenalty);
+      if (!found || total < found.cost) found = { state: s, side, cost: total };
+    }
+    for (let dir = 0; dir < 4; dir++) {
+      if (dir === (s.dir ^ 1)) continue; // no doubling back
+      const ix = s.ix + DIRS[dir][0];
+      const iy = s.iy + DIRS[dir][1];
+      if (ix < 0 || iy < 0 || ix >= xs.length || iy >= ys.length) continue;
+      const next = { x: xs[ix], y: ys[iy] };
+      if (blocked(here, next)) continue;
+      const step = Math.abs(next.x - here.x) + Math.abs(next.y - here.y)
+        + (dir === s.dir ? 0 : ROUTE.bendPenalty)
+        + overlapLength([here, next], placed) * ROUTE.overlapPenalty;
+      relax({ ix, iy, dir, from: s, exit: s.exit }, cost + step);
+    }
+  }
+  if (!found) return null;
+  const mid: Pt[] = [];
+  for (let s: State | undefined = found.state; s; s = s.from) mid.push({ x: xs[s.ix], y: ys[s.iy] });
+  return simplify([sideBorderPoint(src, found.state.exit), ...mid.reverse(), sideBorderPoint(tgt, found.side)]);
+}
+
 /**
  * Orthogonal route from `src` to `tgt` around `obstacles`.
  *
@@ -228,6 +347,7 @@ export function routeOrthogonal(
   // A candidate never leaves the box spanned by the endpoints plus maxExtension,
   // so only obstacles in it can be hit. Dragging a node reroutes every edge on
   // every frame; this keeps that cheap in large models.
+  const all = obstacles;
   const reach = ROUTE.maxExtension + ROUTE.hitMargin;
   const rx0 = Math.min(srcPt.x, tgtPt.x) - reach;
   const rx1 = Math.max(srcPt.x, tgtPt.x) + reach;
@@ -281,6 +401,11 @@ export function routeOrthogonal(
       + overlapLength(raw, placed) * ROUTE.overlapPenalty;
     if (score < bestScore) { bestScore = score; best = path; }
   }
+  // Every simple route crosses a box: search for a way with more turns.
+  if (best && countHits(best, obstacles, 0) > 0) {
+    const clear = gridRoute(src, tgt, all, placed, ROUTE.hitMargin) ?? gridRoute(src, tgt, all, placed, 1);
+    if (clear) return clear;
+  }
   // The midpoint candidates are always within reach, so `best` is set; the
   // straight line is only a last resort for degenerate input.
   return best ?? [srcPt, tgtPt];
@@ -332,6 +457,128 @@ export function segmentsOf(path: Pt[]): Segment[] {
   const out: Segment[] = [];
   for (let i = 1; i < path.length; i++) out.push({ a: path[i - 1], b: path[i] });
   return out;
+}
+
+// ── Fanned curves (parallel edges of one node pair) ─────────────────────────
+
+export interface FanCurve { from: Pt; ctrl: Pt; to: Pt }
+
+/** Point on the border of `r` on the way from its centre to `target`. */
+function borderToward(r: Rect, target: Pt): Pt {
+  const c = centerOf(r);
+  const dx = target.x - c.x;
+  const dy = target.y - c.y;
+  if (dx === 0 && dy === 0) return c;
+  const hw = r.w / 2;
+  const hh = r.h / 2;
+  const scale = Math.abs(dy) * hw > Math.abs(dx) * hh ? hh / Math.abs(dy) : hw / Math.abs(dx);
+  return { x: c.x + dx * scale, y: c.y + dy * scale };
+}
+
+/** Quadratic curve bent `offset` px to the side of the straight src→tgt line. */
+export function fanCurve(src: Rect, tgt: Rect, offset: number): FanCurve {
+  const s = centerOf(src);
+  const t = centerOf(tgt);
+  const dx = t.x - s.x;
+  const dy = t.y - s.y;
+  const len = Math.hypot(dx, dy) || 1;
+  const ctrl = { x: (s.x + t.x) / 2 - (dy / len) * offset, y: (s.y + t.y) / 2 + (dx / len) * offset };
+  return { from: borderToward(src, ctrl), ctrl, to: borderToward(tgt, ctrl) };
+}
+
+/** True when the drawn curve passes through one of the rectangles. */
+export function curveHits({ from, ctrl, to }: FanCurve, rects: Rect[]): boolean {
+  const steps = 16;
+  let prev = from;
+  for (let i = 1; i <= steps; i++) {
+    const t = i / steps;
+    const u = 1 - t;
+    const next = {
+      x: u * u * from.x + 2 * u * t * ctrl.x + t * t * to.x,
+      y: u * u * from.y + 2 * u * t * ctrl.y + t * t * to.y,
+    };
+    // Short chords: the bounding-box test of segmentHitsRect is close enough.
+    if (rects.some(r => segmentHitsRect(prev, next, r, 0))) return true;
+    prev = next;
+  }
+  return false;
+}
+
+// ── Nudging ─────────────────────────────────────────────────────────────────
+
+/** Sideways shifts tried for a run that lies on another edge, smallest first. */
+const NUDGES = [6, -6, 12, -12, 18, -18];
+
+/** Length along which two axis-parallel segments lie on each other. */
+function sharedLength(a: Pt, b: Pt, c: Pt, d: Pt): number {
+  for (const [k, j] of [['x', 'y'], ['y', 'x']] as const) {
+    if (Math.abs(a[k] - b[k]) < 1 && Math.abs(c[k] - d[k]) < 1 && Math.abs(a[k] - c[k]) < 3) {
+      return Math.max(0, Math.min(Math.max(a[j], b[j]), Math.max(c[j], d[j])) - Math.max(Math.min(a[j], b[j]), Math.min(c[j], d[j])));
+    }
+  }
+  return 0;
+}
+
+/** True when two segments cross away from their ends. */
+function crosses(a: Pt, b: Pt, c: Pt, d: Pt): boolean {
+  const side = (p: Pt, q: Pt, r: Pt) => Math.sign((q.x - p.x) * (r.y - p.y) - (q.y - p.y) * (r.x - p.x));
+  return side(a, b, c) * side(a, b, d) < 0 && side(c, d, a) * side(c, d, b) < 0;
+}
+
+/** Overlap length and number of crossings of `path` against the other paths. */
+function clashes(path: Pt[], others: Pt[][]): { overlap: number; crossings: number } {
+  let overlap = 0;
+  let crossings = 0;
+  for (const other of others) {
+    for (let i = 1; i < path.length; i++) {
+      for (let j = 1; j < other.length; j++) {
+        overlap += sharedLength(path[i - 1], path[i], other[j - 1], other[j]);
+        if (crosses(path[i - 1], path[i], other[j - 1], other[j])) crossings++;
+      }
+    }
+  }
+  return { overlap, crossings };
+}
+
+/**
+ * Pulls apart runs that still lie on top of another edge after routing.
+ *
+ * Only runs between two turns move, so end points stay where they are and the
+ * route stays orthogonal. A shift is taken only when it reduces the overlap and
+ * adds neither a crossing nor a box hit. Returns new paths keyed by edge id.
+ */
+export function nudgeOverlaps(edges: RoutedEdge[], obstaclesOf: (id: string) => Rect[]): Map<string, Pt[]> {
+  const result = new Map(edges.map(e => [e.id, e.path]));
+  for (const edge of edges) {
+    const obstacles = [...obstaclesOf(edge.id), shrink(edge.srcRect, 1), shrink(edge.tgtRect, 1)];
+    const others = edges.filter(o => o.id !== edge.id).map(o => result.get(o.id)!);
+    let path = result.get(edge.id)!;
+    let now = clashes(path, others);
+    for (let i = 1; i + 2 < path.length && now.overlap > 0; i++) {
+      const axis = Math.abs(path[i].x - path[i + 1].x) < 1 ? 'x' : 'y';
+      let best = path;
+      let bestClash = now;
+      for (const by of NUDGES) {
+        const next = path.map((p, k) => (k === i || k === i + 1 ? { ...p, [axis]: p[axis] + by } : p));
+        // The neighbouring runs must keep their direction and a visible length.
+        const keeps = [i - 1, i + 1].every(k => {
+          const before = path[k + 1][axis] - path[k][axis];
+          const after = next[k + 1][axis] - next[k][axis];
+          return Math.sign(before) === Math.sign(after) && Math.abs(after) >= 4;
+        });
+        if (!keeps || countHits(next, obstacles, 0) > countHits(path, obstacles, 0)) continue;
+        const clash = clashes(next, others);
+        if (clash.crossings <= now.crossings && clash.overlap < bestClash.overlap) {
+          best = next;
+          bestClash = clash;
+        }
+      }
+      path = best;
+      now = bestClash;
+    }
+    result.set(edge.id, path);
+  }
+  return result;
 }
 
 // ── Attachment spreading ────────────────────────────────────────────────────

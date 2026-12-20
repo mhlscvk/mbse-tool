@@ -16,6 +16,9 @@ export default defineConfig({
       allowedHeaders: ['Content-Type', 'Authorization', 'mcp-session-id'],
     },
     proxy: {
+      // Local MCP + OAuth discovery, as nginx serves them in production (docs/mcp-oauth.md).
+      '/mcp': { target: 'http://localhost:3003', changeOrigin: true },
+      '/.well-known/oauth-': { target: 'http://localhost:3003', changeOrigin: true },
       '/api': {
         target: 'http://localhost:3003',
         changeOrigin: true,

@@ -154,6 +154,8 @@ cd ../..
 
 The seed creates a system user, an admin account, and the Examples project with 79 SysML files across 9 subprojects (including 39 OMG standard library files). It is idempotent — safe to run multiple times.
 
+The admin account gets the password in the `SEED_ADMIN_PASSWORD` environment variable (it can go in `packages/api-server/.env`, which git ignores). Without it, the account is created with no password. An existing account is never changed.
+
 </details>
 
 ---

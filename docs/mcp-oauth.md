@@ -75,10 +75,10 @@ Use `https://systemodel.com/mcp` exactly, not `www.`: the token is bound to that
 - Discovery, registration and token responses must arrive within 10 s.
 
 ## Sign-in clients (Payanda plm)
-Besides the public MCP clients, the authorization server has **sign-in clients**: web apps that only need to know who the user is. The first is `payanda-plm` (https://plm.payandalab.com).
+Besides the public MCP clients, the authorization server has **sign-in clients**: web apps that only need to know who the user is. The first is `payanda-plm` (https://payandalab.com/plm).
 - **Pre-registered on the server, never via dynamic registration.** `OAuthClient.kind = 'signin'`; only the sha256 of the client secret is stored (`secretHash`). Register or rotate:
   ```
-  <secret> | npx tsx prisma/oauth-client.ts signin payanda-plm "Payanda plm" https://plm.payandalab.com/auth/callback
+  <secret> | npx tsx prisma/oauth-client.ts signin payanda-plm "Payanda plm" https://payandalab.com/plm/auth/callback
   npx tsx prisma/oauth-client.ts list
   ```
   Run it in `packages/api-server` with the server's `.env`. The secret comes on stdin and is never printed. Re-running rotates it and revokes the client's live tokens.

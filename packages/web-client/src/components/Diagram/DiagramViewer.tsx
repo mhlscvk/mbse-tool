@@ -5,7 +5,7 @@ import ELKModule from 'elkjs/lib/elk.bundled.js';
 import type { SModelRoot, SNode, SEdge, ViewType, ElementLock } from '@systemodel/shared-types';
 import { getViewConfig } from '../../config/view-config.js';
 import { distributePinCoords } from './pin-distribution.js';
-import { routeOrthogonal, segmentsOf, selectObstacles, spreadAttachments } from './orthogonalRouting.js';
+import { countHits, curveHits, fanCurve, nudgeOverlaps, routeOrthogonal, segmentsOf, selectObstacles, spreadAttachments } from './orthogonalRouting.js';
 import type { ObstacleNode, Rect, RoutedEdge, Segment } from './orthogonalRouting.js';
 import { useLocalStorage } from '../../hooks/useLocalStorage.js';
 import { useTheme } from '../../store/theme.js';
@@ -15,12 +15,31 @@ import SequenceRenderer from './SequenceRenderer.js';
 import GridRenderer from './GridRenderer.js';
 import BrowserRenderer from './BrowserRenderer.js';
 import GeometryRenderer from './GeometryRenderer.js';
+import { needsNumber, placeBadges, BADGE_R } from './connectionNumbers.js';
 import { placeEdgeLabels, pathDirectionAt, lineDirection, bezierDirection } from './edgeLabelPlacement.js';
 import type { EdgeLabelInput } from './edgeLabelPlacement.js';
+import { boxWidth, textWidth, DIAGRAM_FONT } from './textMetrics.js';
+import { relationRows, BOXED_RELATIONS } from './relationRows.js';
+import { bySourceOrder } from './sourceOrder.js';
+import { commentBox, COMMENT_LINE_H } from './commentBox.js';
 import { exportSvgString, exportPngBlob, downloadFile, generateExportFilename } from '../../utils/diagram-export.js';
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 const elk = new (ELKModule as any)();
+
+/** Gap between boxes that no layout edge ties together, when edges carry labels. */
+const COMPONENT_GAP = 48;
+/** Height of a container's title strip, which labels must leave free. */
+const LABEL_TITLE_H = 36;
+/** Room the outline itself takes: round ends, arrow points, the requirement's corner icon. */
+const shapeExtra = (css: string) =>
+  css.startsWith('usecase') ? 32 : css.startsWith('sendaction') || css.startsWith('acceptaction') || css.startsWith('requirement') ? 24 : 0;
+/** Further places along an edge for its label, tried in this order. */
+const LABEL_SPOTS = [0.4, 0.6, 0.3, 0.7, 0.2, 0.8, 0.1, 0.9, 0.05, 0.95];
+
+/** Points of an "M x y L x y …" path. */
+const routePoints = (d: string) =>
+  [...d.matchAll(/[ML] (-?[\d.]+) (-?[\d.]+)/g)].map(m => ({ x: Number(m[1]), y: Number(m[2]) }));
 
 interface DiagramViewerProps {
   model: SModelRoot | null;
@@ -360,6 +379,9 @@ const isComment = (cssClass: string) => cssClass === 'comment';
 const nodeRadius = (cssClass: string) => (isDefinition(cssClass) && cssClass !== 'statedefinition') || cssClass === 'stdlib' ? 0 : 10;
 const CONTROL_CSS = new Set(['forknode', 'joinnode', 'mergenode', 'decisionnode', 'startnode', 'donenode', 'terminatenode']);
 const PORT_CSS = new Set(['portusage']);
+// Relations that make up the product tree; a tree layout draws these.
+const TREE_STRUCTURE = new Set(['composition', 'noncomposite', 'specialization']);
+const LIST_ROWS = 12;
 const PARAM_CSS = new Set(['actionin', 'actionout', 'actioninout']);
 const PORT_BORDER_SIZE = 16;
 
@@ -478,6 +500,9 @@ export default function DiagramViewer({
   // built-in types such as Real. Hidden by default in the nested view; the
   // toolbar's "Type links" button shows them. The tree view always keeps them.
   const [showTypeEdges, setShowTypeEdges] = useState(false);
+  const [showRelations, setShowRelations] = useState(false);
+  // The line, number or list row under the pointer: its connection stands out.
+  const [hoveredEdgeId, setHoveredEdgeId] = useState<string | null>(null);
 
   const allNodes = useMemo(
     () => model?.children.filter((c): c is SNode => c.type === 'node') ?? [],
@@ -521,7 +546,9 @@ export default function DiagramViewer({
     }
   }, [nodeIdSetKey]);
 
-  const edges = useMemo(() => {
+  // Nested view: satisfy/allocate are written in the boxes; their lines show on demand
+  const boxRelations = effectiveViewMode === 'nested' && !showRelations;
+  const shownEdges = useMemo(() => {
     const visibleIds = new Set(nodes.map((n) => n.id));
     const hiddenE = hiddenEdgeIds ?? new Set<string>();
     const dropTypeEdges = effectiveViewMode === 'nested' && !showTypeEdges;
@@ -530,6 +557,15 @@ export default function DiagramViewer({
       !(dropTypeEdges && e.cssClasses?.[0] === 'typereference'),
     );
   }, [allEdges, nodes, hiddenEdgeIds, effectiveViewMode, showTypeEdges]);
+  const edges = useMemo(
+    () => (boxRelations ? shownEdges.filter((e) => !BOXED_RELATIONS.has(e.cssClasses?.[0] ?? '')) : shownEdges),
+    [shownEdges, boxRelations],
+  );
+  const relRows = useMemo(() => relationRows(boxRelations ? shownEdges : [], (id) => {
+    const node = nodeMap.get(id);
+    return node && (node.children.find((c) => c.id.endsWith('__label'))?.text ?? id);
+  }), [shownEdges, boxRelations, nodeMap]);
+  const hasBoxedRelations = useMemo(() => allEdges.some((e) => BOXED_RELATIONS.has(e.cssClasses?.[0] ?? '')), [allEdges]);
 
   const hasTypeEdges = useMemo(() => allEdges.some((e) => e.cssClasses?.[0] === 'typereference'), [allEdges]);
 
@@ -562,8 +598,9 @@ export default function DiagramViewer({
       arr.push(child);
       map.set(parent, arr);
     }
+    for (const arr of map.values()) arr.sort((a, b) => bySourceOrder(allNodeMap.get(a), allNodeMap.get(b)));
     return map;
-  }, [parentOf]);
+  }, [parentOf, allNodeMap]);
 
   const visibleNodeIds = useMemo(() => new Set(nodes.map(n => n.id)), [nodes]);
 
@@ -586,28 +623,29 @@ export default function DiagramViewer({
       return { w: node.size.width, h: node.size.height };
     }
 
+    // Comment/doc notes: the same box the drawing uses
+    if (css === 'comment') {
+      const box = commentBox(
+        node.children.find((c) => c.id.endsWith('__label'))?.text ?? '',
+        node.children.find((c) => c.id.includes('__usage__'))?.text ?? '',
+      );
+      return { w: box.w, h: box.h };
+    }
+
     // Dynamically compute size based on content labels
     const kindLabel = node.children.find((c) => c.id.endsWith('__kind'));
     const nameLabel = node.children.find((c) => c.id.endsWith('__label'));
     const attrLabels = node.children.filter((c) => c.id.includes('__usage__') || c.id.includes('__inherited__'));
 
-    if (attrLabels.length > 0) {
-      const HEADER_H = 48;
-      const ROW_H = 18;
-      const h = HEADER_H + 6 + attrLabels.length * ROW_H + 4;
-      const nameW = (nameLabel?.text.length ?? 0) * 8 + 24;
-      const kindW = (kindLabel?.text.length ?? 0) * 6.2 + 24;
-      const attrW = Math.max(...attrLabels.map((l) => l.text.length * 6.2 + 24));
-      const w = Math.max(node.size.width, nameW, kindW, attrW);
-      return { w, h };
-    }
-
-    // Non-compartment nodes: fit name and kind text
-    const nameW = (nameLabel?.text.length ?? 0) * 8 + 24;
-    const kindW = (kindLabel?.text.length ?? 0) * 6.2 + 24;
-    const w = Math.max(node.size.width, nameW, kindW);
-    return { w, h: node.size.height };
-  }, [sizeOverrides, viewType]);
+    // As wide as the text needs, whatever the server guessed
+    const w = boxWidth(
+      kindLabel?.text ?? '', nameLabel?.text ?? '', [...attrLabels.map((l) => labelText(l)), ...(relRows.get(node.id) ?? [])],
+      shapeExtra(css ?? ''),
+    );
+    const rowCount = attrLabels.length + (relRows.get(node.id)?.length ?? 0);
+    const h = rowCount > 0 ? 40 + 6 + rowCount * 17 + 4 : node.size.height;
+    return { w, h };
+  }, [sizeOverrides, viewType, relRows]);
 
 
   const visibleKey = useMemo(() => nodes.map((n) => n.id).sort().join(','), [nodes]);
@@ -708,6 +746,17 @@ export default function DiagramViewer({
         }
       }
 
+      // Edge labels need a free strip between boxes, so a diagram that has any
+      // is laid out with wider gaps.
+      const hasEdgeLabels = edges.some(e => {
+        const k = e.cssClasses?.[0];
+        return k !== 'composition' && k !== 'noncomposite' && !!e.children[0]?.text;
+      });
+
+      const MODEL_ORDER = {
+        'elk.layered.considerModelOrder.strategy': 'NODES_AND_EDGES',
+        'elk.layered.crossingMinimization.forceNodeModelOrder': 'true',
+      };
       const visiting = new Set<string>();
       const MAX_ELK_DEPTH = 50;
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -735,26 +784,38 @@ export default function DiagramViewer({
           // Use DOWN layout for packages, behavioural, containers with flow edges, and containers with 3+ children
           // (RIGHT direction causes horizontal cramming with many children)
           const isDownLayout = isPkgNode || isBehaviouralOrFlow || childIds.length >= 3;
-          const minW = allChildrenArePins ? Math.max(w, 80) : Math.max(w, 140);
-          const minH = allChildrenArePins ? Math.max(h, 40) : Math.max(h, isPkgNode ? 80 : 70);
+          const minW = allChildrenArePins ? Math.max(w, 80) : Math.max(w, 60);
+          const minH = allChildrenArePins ? Math.max(h, 40) : Math.max(h, isPkgNode ? 64 : 56);
 
           // Collect internal flow edges for behavioural containers or any container with successions
           const internalEdges = isBehaviouralOrFlow ? (flowEdgesByParent.get(nodeId) ?? []) : [];
 
-          const padTop = isPkgNode ? 48 : allChildrenArePins ? 30 : isBehavioural ? 50 : 52;
-          const padSide = isPkgNode ? 20 : allChildrenArePins ? 10 : isBehavioural ? 24 : 20;
-          const padBottom = isPkgNode ? 20 : allChildrenArePins ? 10 : 20;
+          const padTop = (isPkgNode ? 44 : allChildrenArePins ? 30 : 46) + (relRows.get(nodeId)?.length ?? 0) * 17;
+          const padSide = isPkgNode ? 10 : allChildrenArePins ? 10 : isBehavioural ? 16 : 10;
+          const padBottom = 10;
+
+          // Without flow edges there is nothing to layer: pack the boxes row by row, in the order written
+          const inOrder = !isBehaviouralOrFlow && !allChildrenArePins;
 
           const result = {
             id: nodeId,
-            layoutOptions: {
+            layoutOptions: inOrder ? {
+              'elk.padding': `[top=${padTop},left=${padSide},bottom=${padBottom},right=${padSide}]`,
+              'elk.algorithm': 'rectpacking',
+              'elk.aspectRatio': '1.5',
+              'elk.spacing.nodeNode': hasEdgeLabels ? '24' : '8',
+              'elk.nodeSize.constraints': 'MINIMUM_SIZE',
+              'elk.nodeSize.minimum': `(${minW},${minH})`,
+            } : {
+              ...MODEL_ORDER,
               'elk.padding': `[top=${padTop},left=${padSide},bottom=${padBottom},right=${padSide}]`,
               'elk.algorithm': 'layered',
               'elk.direction': isDownLayout ? 'DOWN' : 'RIGHT',
-              'elk.spacing.nodeNode': isPkgNode && !hasFlowEdges ? '30' : isBehaviouralOrFlow ? String(vcfg.behavioralNodeSpacing) : '24',
-              'elk.layered.spacing.nodeNodeBetweenLayers': isPkgNode && !hasFlowEdges ? '40' : isBehaviouralOrFlow ? String(vcfg.behavioralLayerSpacing) : '30',
+              'elk.spacing.nodeNode': isPkgNode && !hasFlowEdges ? '14' : isBehaviouralOrFlow ? String(vcfg.behavioralNodeSpacing) : '12',
+              'elk.layered.spacing.nodeNodeBetweenLayers': isPkgNode && !hasFlowEdges ? '22' : isBehaviouralOrFlow ? String(vcfg.behavioralLayerSpacing) : '18',
               ...(isBehaviouralOrFlow ? { 'elk.spacing.edgeNode': '20' } : {}),
               'elk.edgeRouting': 'ORTHOGONAL',
+              ...(hasEdgeLabels ? { 'elk.spacing.componentComponent': String(COMPONENT_GAP) } : {}),
               'elk.layered.crossingMinimization.strategy': 'LAYER_SWEEP',
               'elk.nodeSize.constraints': 'MINIMUM_SIZE',
               'elk.nodeSize.minimum': `(${minW},${minH})`,
@@ -774,7 +835,7 @@ export default function DiagramViewer({
         if (!elkVisibleIds.has(n.id)) return false;
         const pid = parentOf.get(n.id);
         return !pid || !elkVisibleIds.has(pid);
-      });
+      }).sort(bySourceOrder);
       const elkChildren = topLevel.map(n => buildElkNode(n.id));
       const topLevelIds = new Set(topLevel.map(n => n.id));
 
@@ -824,11 +885,16 @@ export default function DiagramViewer({
       const hasTopFlowEdges = topLevelFlowEdges.length > 0;
       elkGraph = {
         id: 'graph',
-        layoutOptions: {
+        layoutOptions: !hasCrossEdges && !hasTopFlowEdges ? {
+          'elk.algorithm': 'rectpacking',
+          'elk.aspectRatio': '1.5',
+          'elk.spacing.nodeNode': '16',
+        } : {
+          ...MODEL_ORDER,
           'elk.algorithm': 'layered',
           'elk.direction': 'DOWN',
-          'elk.spacing.nodeNode': hasCrossEdges ? '100' : hasTopFlowEdges ? '40' : '60',
-          'elk.layered.spacing.nodeNodeBetweenLayers': hasCrossEdges ? '120' : hasTopFlowEdges ? '50' : '80',
+          'elk.spacing.nodeNode': hasCrossEdges ? '60' : hasTopFlowEdges ? '24' : '28',
+          'elk.layered.spacing.nodeNodeBetweenLayers': hasCrossEdges ? '70' : hasTopFlowEdges ? '32' : '36',
           ...(hasCrossEdges ? { 'elk.spacing.edgeNode': '30' } : {}),
         },
         children: elkChildren,
@@ -986,6 +1052,8 @@ export default function DiagramViewer({
         maxX = Math.max(maxX, pos.x + sz.w);
         maxY = Math.max(maxY, pos.y + sz.h);
       }
+      const listRows = Math.min(LIST_ROWS, edges.filter((e) => needsNumber(e.children[0]?.text)).length);
+      if (listRows) maxY += 24 + listRows * 18;
       const bbW = maxX - minX, bbH = maxY - minY;
       if (!isFinite(bbW) || !isFinite(bbH) || bbW <= 0 || bbH <= 0) return;
       const scale = Math.max(0.05, Math.min(
@@ -1043,31 +1111,25 @@ export default function DiagramViewer({
     return { x: pos.x + sz.w / 2, y: pos.y + sz.h / 2 };
   }, [nodePos, nodeSz]);
 
-  // Compute the point on a node's border closest to a target point
-  const borderPoint = (
-    center: { x: number; y: number },
-    size: { w: number; h: number },
-    target: { x: number; y: number },
-  ) => {
-    const dx = target.x - center.x;
-    const dy = target.y - center.y;
-    if (dx === 0 && dy === 0) return center;
-    const hw = size.w / 2;
-    const hh = size.h / 2;
-    const absDx = Math.abs(dx);
-    const absDy = Math.abs(dy);
-    // Scale factor to reach the rectangle border
-    const scale = absDy * hw > absDx * hh
-      ? hh / absDy
-      : hw / absDx;
-    return { x: center.x + dx * scale, y: center.y + dy * scale };
+  const rectOfNode = (id: string): Rect => {
+    const p = nodePos(id);
+    const s = nodeSz(id);
+    return { x: p.x, y: p.y, w: s.w, h: s.h };
   };
+
+  const focusIds = [hoveredNodeId, selectedNodeId].filter(Boolean).join('|');
+  const drawnEdges = useMemo(() => {
+    const focus = new Set(focusIds.split('|'));
+    const extra = boxRelations ? shownEdges.filter((e) =>
+      BOXED_RELATIONS.has(e.cssClasses?.[0] ?? '') && (focus.has(e.sourceId) || focus.has(e.targetId))) : [];
+    return extra.length ? [...edges, ...extra] : edges;
+  }, [edges, shownEdges, boxRelations, focusIds]);
 
   // Index parallel edges: edges sharing the same node pair get spread apart via curves
   const CURVE_SPACING = 30; // perpendicular offset between parallel edges
   const edgeCurveOffset = useMemo(() => {
     const pairMap = new Map<string, string[]>();
-    for (const e of edges) {
+    for (const e of drawnEdges) {
       if (e.cssClasses?.[0] === 'composition' || e.cssClasses?.[0] === 'noncomposite') continue;
       const a = e.sourceId < e.targetId ? e.sourceId : e.targetId;
       const b = e.sourceId < e.targetId ? e.targetId : e.sourceId;
@@ -1080,12 +1142,15 @@ export default function DiagramViewer({
     for (const [, ids] of pairMap) {
       if (ids.length === 1) { offsets.set(ids[0], 0); continue; }
       for (let i = 0; i < ids.length; i++) {
-        // Center the fan: offsets are ..., -1, 0, 1, ... multiplied by spacing
-        offsets.set(ids[i], (i - (ids.length - 1) / 2) * CURVE_SPACING);
+        // Center the fan: offsets are ..., -1, 0, 1, ... multiplied by spacing.
+        // The side is measured from the edge's own direction, so an edge running
+        // the other way is mirrored here or both would draw the same curve.
+        const reversed = drawnEdges.find(e => e.id === ids[i])!.sourceId > drawnEdges.find(e => e.id === ids[i])!.targetId;
+        offsets.set(ids[i], (reversed ? -1 : 1) * (i - (ids.length - 1) / 2) * CURVE_SPACING);
       }
     }
     return offsets;
-  }, [edges]);
+  }, [drawnEdges]);
 
   // ── Orthogonal edge routing for nested mode ──────────────────────────
   // Cached ancestor/descendant lookups — computed once per layout, not per edge
@@ -1130,36 +1195,54 @@ export default function DiagramViewer({
   const routedEdgePaths = useMemo(() => {
     const cache = new Map<string, { x: number; y: number }[]>();
     if (effectiveViewMode === 'tree') return cache;
-    const rectOf = (id: string): Rect => {
-      const p = nodePos(id);
-      const s = nodeSz(id);
-      return { x: p.x, y: p.y, w: s.w, h: s.h };
-    };
     // Port/pin squares sit on a box border: the box itself is the obstacle.
     const obstacleNodes: ObstacleNode[] = nodes
       .filter(n => visibleNodeIds.has(n.id))
-      .map(n => ({ id: n.id, rect: rectOf(n.id), skip: vcfg.pinCssClasses.has(n.cssClasses?.[0] ?? '') }));
+      .map(n => ({ id: n.id, rect: rectOfNode(n.id), skip: vcfg.pinCssClasses.has(n.cssClasses?.[0] ?? '') }));
     const placed: Segment[] = [];
     const spreadable: RoutedEdge[] = [];
-    for (const e of edges) {
-      const ek2 = e.cssClasses?.[0];
-      if (ek2 === 'composition' || ek2 === 'noncomposite' || ek2 === 'flow' || ek2 === 'succession' || ek2 === 'transition') continue;
-      const srcRect = rectOf(e.sourceId);
-      const tgtRect = rectOf(e.targetId);
-      const obstacles = selectObstacles(obstacleNodes, e.sourceId, e.targetId, ancestorsOf, descendantsOf);
+    const routable = drawnEdges.filter(e => {
+      const k = e.cssClasses?.[0];
+      if (k === 'flow' || k === 'succession' || k === 'transition') return !elkEdgeRoutes.has(e.id);
+      return k !== 'composition' && k !== 'noncomposite';
+    });
+    const obstaclesOf = (e: SEdge) => selectObstacles(obstacleNodes, e.sourceId, e.targetId, ancestorsOf, descendantsOf);
+    const pairOf = (e: SEdge) => [e.sourceId, e.targetId].sort().join('|');
+    // A bundle is fanned only while all its curves stay clear of other boxes;
+    // otherwise every edge of the pair is routed around them.
+    const blockedPairs = new Set<string>();
+    for (const e of routable) {
+      const offset = edgeCurveOffset.get(e.id) ?? 0;
+      if (offset === 0) continue;
+      if (curveHits(fanCurve(rectOfNode(e.sourceId), rectOfNode(e.targetId), offset), obstaclesOf(e))) blockedPairs.add(pairOf(e));
+    }
+    for (const e of routable) {
+      // Fanned curves are built in edgePath and take no part in sharing
+      // channels or sides, so they get no route here.
+      if ((edgeCurveOffset.get(e.id) ?? 0) !== 0 && !blockedPairs.has(pairOf(e))) continue;
+      const srcRect = rectOfNode(e.sourceId);
+      const tgtRect = rectOfNode(e.targetId);
+      const obstacles = obstaclesOf(e);
       const path = routeOrthogonal(srcRect, tgtRect, obstacles, placed);
       cache.set(e.id, path);
-      // Parallel edges of one node pair are drawn as fanned curves (edgePath),
-      // not on this route, so they take no part in sharing channels or sides.
-      if ((edgeCurveOffset.get(e.id) ?? 0) === 0) {
-        placed.push(...segmentsOf(path));
-        spreadable.push({ id: e.id, srcId: e.sourceId, tgtId: e.targetId, srcRect, tgtRect, path });
-      }
+      placed.push(...segmentsOf(path));
+      spreadable.push({ id: e.id, srcId: e.sourceId, tgtId: e.targetId, srcRect, tgtRect, path });
     }
-    for (const [id, path] of spreadAttachments(spreadable)) cache.set(id, path);
+    const spread = spreadAttachments(spreadable);
+    const byId = new Map(routable.map(e => [e.id, e]));
+    // Sliding an end along its side must not push the line into a box.
+    for (const r of spreadable) {
+      const boxes = obstaclesOf(byId.get(r.id)!);
+      if (countHits(spread.get(r.id)!, boxes, 0) > countHits(r.path, boxes, 0)) spread.set(r.id, r.path);
+    }
+    const nudged = nudgeOverlaps(
+      spreadable.map(r => ({ ...r, path: spread.get(r.id)! })),
+      id => obstaclesOf(byId.get(id)!),
+    );
+    for (const [id, path] of nudged) cache.set(id, path);
     return cache;
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [edges, effectiveViewMode, positionsKey]);
+  }, [drawnEdges, effectiveViewMode, positionsKey, elkEdgeRoutes]);
 
   const edgePath = (edge: SEdge): string => {
     // Use ELK-computed route in tree mode if available
@@ -1168,23 +1251,14 @@ export default function DiagramViewer({
 
     const offset = edgeCurveOffset.get(edge.id) ?? 0;
 
-    // [Slice 6b W2' — K1 fix] Same-pair parallel edges (offset !== 0) must fan
-    // out. routeOrthogonal keys only on (source, target) node positions, so
-    // every edge of a parallel bundle gets the SAME orthogonal path and they
-    // collapse onto one `d` (K1 — e.g. interfaces' 10 usbC→converter edges,
-    // conjuge's 3 part1→part2 edges). For those, skip the orthogonal route and
-    // fall through to the perpendicular-offset curve below. Unique edges
-    // (offset === 0) keep the orthogonal route unchanged — an identity change
-    // for every non-bundled edge across all views (no cross-view regression).
-    if (offset === 0) {
-      const routed = routedEdgePaths.get(edge.id);
-      if (routed && routed.length >= 2) {
-        const parts = [`M ${routed[0].x} ${routed[0].y}`];
-        for (let i = 1; i < routed.length; i++) {
-          parts.push(`L ${routed[i].x} ${routed[i].y}`);
-        }
-        return parts.join(' ');
+    // Parallel edges have a route only when their fanned curves would cross a box.
+    const routed = routedEdgePaths.get(edge.id);
+    if (routed && routed.length >= 2) {
+      const parts = [`M ${routed[0].x} ${routed[0].y}`];
+      for (let i = 1; i < routed.length; i++) {
+        parts.push(`L ${routed[i].x} ${routed[i].y}`);
       }
+      return parts.join(' ');
     }
 
     const src = nodeCenter(edge.sourceId);
@@ -1192,29 +1266,13 @@ export default function DiagramViewer({
 
     if (offset === 0) {
       // Single edge between this pair — straight line
-      const srcSz = nodeSz(edge.sourceId);
-      const tgtSz = nodeSz(edge.targetId);
-      const srcPt = borderPoint(src, srcSz, tgt);
-      const tgtPt = borderPoint(tgt, tgtSz, src);
+      const { from: srcPt, to: tgtPt } = fanCurve(rectOfNode(edge.sourceId), rectOfNode(edge.targetId), 0);
       return `M ${srcPt.x} ${srcPt.y} L ${tgtPt.x} ${tgtPt.y}`;
     }
 
-    // Curved edge: offset the control point perpendicular to the src→tgt line
-    const dx = tgt.x - src.x;
-    const dy = tgt.y - src.y;
-    const len = Math.sqrt(dx * dx + dy * dy) || 1;
-    // Perpendicular unit vector (rotated 90°)
-    const px = -dy / len;
-    const py = dx / len;
-    const mx = (src.x + tgt.x) / 2 + px * offset;
-    const my = (src.y + tgt.y) / 2 + py * offset;
-
-    // Compute border points aiming at the control point for a natural curve exit
-    const srcSz = nodeSz(edge.sourceId);
-    const tgtSz = nodeSz(edge.targetId);
-    const srcPt = borderPoint(src, srcSz, { x: mx, y: my });
-    const tgtPt = borderPoint(tgt, tgtSz, { x: mx, y: my });
-    return `M ${srcPt.x} ${srcPt.y} Q ${mx} ${my} ${tgtPt.x} ${tgtPt.y}`;
+    // Curved edge of a parallel bundle
+    const { from, ctrl, to } = fanCurve(rectOfNode(edge.sourceId), rectOfNode(edge.targetId), offset);
+    return `M ${from.x} ${from.y} Q ${ctrl.x} ${ctrl.y} ${to.x} ${to.y}`;
   };
 
   /**
@@ -1263,14 +1321,10 @@ export default function DiagramViewer({
 
     const offset = edgeCurveOffset.get(edge.id) ?? 0;
 
-    // [Slice 6b W2'] Mirror edgePath: bundled edges (offset !== 0) follow the
-    // perpendicular curve, not the collapsed orthogonal route, so their labels
-    // track the fanned-out lines instead of stacking on one path.
-    if (offset === 0) {
-      const routed = routedEdgePaths.get(edge.id);
-      if (routed && routed.length >= 2) {
-        return pointOnPath(routed);
-      }
+    // Mirror edgePath: the route when there is one, else the curve.
+    const routed = routedEdgePaths.get(edge.id);
+    if (routed && routed.length >= 2) {
+      return pointOnPath(routed);
     }
 
     // Straight or curved edge — interpolate between source and target
@@ -1337,10 +1391,17 @@ export default function DiagramViewer({
     return { x: (clientX - t.x) / t.scale, y: (clientY - t.y) / t.scale };
   }, []);
 
+  // A press is a click until the pointer travels this far (screen px); from then on it is a drag
+  const DRAG_THRESHOLD = 4;
+  const pressAt = useRef({ x: 0, y: 0 });
+  const dragged = useRef(false);
+
   const onSvgMouseDown = (e: React.MouseEvent) => {
     setContextMenu(null);
     // Only handle left mouse button for drag/selection
     if (e.button !== 0) return;
+    pressAt.current = { x: e.clientX, y: e.clientY };
+    dragged.current = false;
     if (e.shiftKey) {
       // Shift+drag: start rubber-band selection
       const svg = svgRef.current;
@@ -1358,6 +1419,10 @@ export default function DiagramViewer({
     dragStart.current = { x: e.clientX - transform.x, y: e.clientY - transform.y };
   };
   const onSvgMouseMove = (e: React.MouseEvent) => {
+    if ((selecting.current || dragging.current) && !dragged.current) {
+      if (Math.hypot(e.clientX - pressAt.current.x, e.clientY - pressAt.current.y) < DRAG_THRESHOLD) return;
+      dragged.current = true;
+    }
     if (selecting.current) {
       const bounds = selectionBoundsRef.current;
       if (!bounds) return;
@@ -1403,12 +1468,8 @@ export default function DiagramViewer({
     }
     if (dragging.current) {
       dragging.current = false;
-      // If it was a plain click (no meaningful drag), clear all selection
-      const dx = Math.abs(e.clientX - (dragStart.current.x + transform.x));
-      const dy = Math.abs(e.clientY - (dragStart.current.y + transform.y));
-      if (dx < 3 && dy < 3) {
-        clearSelection();
-      }
+      // A plain click clears the selection; dragging the view keeps it
+      if (e.type === 'mouseup' && !dragged.current) clearSelection();
     }
   };
   const onWheel = (e: React.WheelEvent) => {
@@ -1515,9 +1576,16 @@ export default function DiagramViewer({
 
   // In nested mode, hide composition edges (rendered as nesting); in tree mode, show all
   // Also filter out edges whose endpoints don't have positions yet (prevents stale rendering)
+  // In a general or interconnection tree only the product structure is drawn; the other
+  // relations of an element show while it is hovered or selected (or all, on the button).
+  const treeStructureOnly = effectiveViewMode === 'tree' && !showRelations
+    && (viewType === 'general' || viewType === 'interconnection');
+  const inTree = (e: SEdge) => !treeStructureOnly || TREE_STRUCTURE.has(e.cssClasses?.[0] ?? '')
+    || e.sourceId === hoveredNodeId || e.targetId === hoveredNodeId
+    || e.sourceId === selectedNodeId || e.targetId === selectedNodeId || e.id === selectedEdgeId;
   const renderEdges = (effectiveViewMode === 'tree'
-    ? edges.filter(e => visibleNodeIds.has(e.sourceId) && visibleNodeIds.has(e.targetId))
-    : edges.filter(e =>
+    ? drawnEdges.filter(e => inTree(e) && visibleNodeIds.has(e.sourceId) && visibleNodeIds.has(e.targetId))
+    : drawnEdges.filter(e =>
         e.cssClasses?.[0] !== 'composition' && e.cssClasses?.[0] !== 'noncomposite' &&
         visibleNodeIds.has(e.sourceId) &&
         visibleNodeIds.has(e.targetId),
@@ -1549,6 +1617,34 @@ export default function DiagramViewer({
     return true;
   });
 
+  // ── Numbered connections ─────────────────────────────────────────────
+  const numbered = renderEdges
+    .filter((e) => needsNumber(e.children[0]?.text))
+    .map((e, i) => ({ id: e.id, n: i + 1, text: e.children[0]!.text as string }));
+  const numberOf = new Map(numbered.map((e) => [e.id, e.n]));
+  const badges = placeBadges(renderEdges.filter((e) => numberOf.has(e.id)).map((e) => ({
+    id: e.id, route: Array.from({ length: 41 }, (_, i) => edgeLabelPoint(e, i / 40)),
+  })));
+  // What stands out: the connection under the pointer or picked, or those of the element
+  // under the pointer. Nothing is dimmed when that is no connection at all.
+  const focusEdge = hoveredEdgeId ?? selectedEdgeId;
+  const litEdges = new Set(renderEdges.filter((e) => focusEdge
+    ? e.id === focusEdge
+    : hoveredNodeId !== null && (e.sourceId === hoveredNodeId || e.targetId === hoveredNodeId)).map((e) => e.id));
+  const dimmed = (id: string) => litEdges.size > 0 && !litEdges.has(id);
+  // The list sits under the lowest box, in as many columns as keep it short.
+  const listAt = (() => {
+    let x = Infinity, y = -Infinity;
+    for (const n of renderNodes) {
+      const r = rectOfNode(n.id);
+      x = Math.min(x, r.x);
+      y = Math.max(y, r.y + r.h);
+    }
+    return { x, y: y + 24 };
+  })();
+  const listColumns = Math.ceil(numbered.length / LIST_ROWS);
+  const listColumnW = Math.max(0, ...numbered.map((e) => textWidth(e.text))) + 48;
+
   // ── Candidate-based edge label placement with collision avoidance ────
   // For each edge: compute anchor, tangent/normal, then greedily place
   // labels using perpendicular offset candidates. Avoids other labels AND nodes.
@@ -1560,7 +1656,7 @@ export default function DiagramViewer({
     const inputs: EdgeLabelInput[] = [];
     for (const edge of renderEdges) {
       const label = edge.children[0];
-      if (!label?.text) continue;
+      if (!label?.text || needsNumber(label.text)) continue;
 
       const anchor = edgeLabelPoint(edge, 0.5);
       if (!anchor) continue;
@@ -1604,13 +1700,25 @@ export default function DiagramViewer({
         }
       }
 
-      inputs.push({ id: edge.id, text: label.text, anchor, ...dir });
+      // The label stays clear of every box it does not live in, and of the
+      // title strip of those it does.
+      const around = new Set([...ancestorsOf(edge.sourceId), ...ancestorsOf(edge.targetId)]);
+      const obstacles = nodes.filter(n => visibleNodeIds.has(n.id)).map(n => {
+        const rect = rectOfNode(n.id);
+        return around.has(n.id) ? { ...rect, h: Math.min(rect.h, LABEL_TITLE_H) } : rect;
+      });
+      const route = elkRoute ? routePoints(elkRoute) : routed;
+      const others = route && route.length >= 2
+        ? LABEL_SPOTS.map(t => ({ anchor: edgeLabelPoint(edge, t), ...pathDirectionAt(route, t) }))
+        : undefined;
+
+      inputs.push({ id: edge.id, text: label.text, anchor, ...dir, obstacles, others });
     }
 
     // Run greedy candidate-based placement
     const placed = placeEdgeLabels(inputs);
-    const positions = new Map<string, { x: number; y: number }>();
-    for (const p of placed) positions.set(p.id, { x: p.x, y: p.y });
+    const positions = new Map<string, { x: number; y: number; lines?: string[] }>();
+    for (const p of placed) positions.set(p.id, { x: p.x, y: p.y, lines: p.lines });
     return positions;
   // eslint-disable-next-line react-hooks/exhaustive-deps
   // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -1695,6 +1803,23 @@ export default function DiagramViewer({
             })}
           </div>
         </>}
+        {(effectiveViewMode === 'nested' ? hasBoxedRelations : viewType === 'general' || viewType === 'interconnection') && (
+          <button
+            onClick={() => setShowRelations(v => !v)}
+            title={tr(effectiveViewMode === 'tree'
+              ? (showRelations ? 'diagram.relation_lines_tree_hide_title' : 'diagram.relation_lines_tree_show_title')
+              : (showRelations ? 'diagram.relation_lines_hide_title' : 'diagram.relation_lines_show_title'))}
+            style={{
+              background: showRelations ? t.statusBar : t.bgSecondary,
+              border: '1px solid', borderColor: showRelations ? t.statusBar : t.btnBorder,
+              color: showRelations ? '#fff' : t.text,
+              fontSize: 11, borderRadius: 3, padding: '3px 8px', cursor: 'pointer',
+              fontWeight: showRelations ? 700 : 400,
+            }}
+          >
+            {tr('diagram.relation_lines')}
+          </button>
+        )}
         {effectiveViewMode === 'nested' && hasTypeEdges && (
           <button
             onClick={() => setShowTypeEdges(v => !v)}
@@ -1886,8 +2011,12 @@ export default function DiagramViewer({
       )}
       <svg
         ref={svgRef}
-        style={{ width: '100%', height: '100%', background: t.bg, cursor: selecting.current ? 'crosshair' : dragging.current ? 'grabbing' : 'default', ...((isEmpty || ['sequence', 'grid', 'browser', 'geometry'].includes(viewType)) ? { display: 'none' } : {}) }}
+        style={{ width: '100%', height: '100%', background: t.bg, userSelect: 'none', cursor: selecting.current ? 'crosshair' : dragging.current ? 'grabbing' : 'default', ...((isEmpty || ['sequence', 'grid', 'browser', 'geometry'].includes(viewType)) ? { display: 'none' } : {}) }}
         onMouseDown={onSvgMouseDown}
+        onClickCapture={(e) => {
+          // the click that ends a drag must not select the box under the pointer
+          if (dragged.current) { e.stopPropagation(); dragged.current = false; }
+        }}
         onMouseMove={onSvgMouseMove}
         onMouseUp={onSvgMouseUp}
         onMouseLeave={(e) => onSvgMouseUp(e)}
@@ -1997,7 +2126,7 @@ export default function DiagramViewer({
             // ── SysML v2 Package: always tab-rectangle notation ──
             if (isPkg) {
               const borderColor = isSelected ? '#f0c040' : isHovered ? '#4d9ad4' : '#6a6a8a';
-              const tabW = Math.min(w * 0.4, Math.max(80, (nodeName.length + 2) * 7));
+              const tabW = textWidth(kindLabel?.text ?? '', { italic: true }) + 12;
               const tabH = 18;
 
               return (
@@ -2013,7 +2142,7 @@ export default function DiagramViewer({
                   {/* Tab */}
                   <rect width={tabW} height={tabH} fill={color} fillOpacity={0.9}
                     stroke={borderColor} strokeWidth={isSelected ? 2.5 : isHovered ? 2 : 1.5} />
-                  <text x={tabW / 2} y={tabH - 4} fill={svgPkgLabel} fontSize={9} textAnchor="middle" fontStyle="italic">
+                  <text x={tabW / 2} y={tabH - 4} fill={svgPkgLabel} fontSize={DIAGRAM_FONT} textAnchor="middle" fontStyle="italic">
                     {kindLabel?.text}
                   </text>
                   {/* Main body below tab */}
@@ -2022,7 +2151,7 @@ export default function DiagramViewer({
                     stroke={borderColor}
                     strokeWidth={isSelected ? 2.5 : isHovered ? 2 : 1.5} />
                   {/* Package name */}
-                  <text x={12} y={tabH + 20} fill={svgPkgText} fontSize={13} fontWeight="bold">
+                  <text x={12} y={tabH + 20} fill={svgPkgText} fontSize={DIAGRAM_FONT} fontWeight="bold">
                     {nameLabel?.text}
                   </text>
                   {isSelected && (
@@ -2066,21 +2195,24 @@ export default function DiagramViewer({
                   }
                   {/* Title bar separator */}
                   <line x1={0} y1={40} x2={w} y2={40} stroke={borderColor} strokeWidth={1.5} />
+                  {(relRows.get(node.id) ?? []).map((row, i) => (
+                    <text key={row} x={8} y={40 + (i + 1) * 17 - 3} fill={svgTextSub} fontSize={DIAGRAM_FONT} fontFamily="monospace">{row}</text>
+                  ))}
                   {/* SysML v2 keyword label */}
                   {kindLabel && (
-                    <text x={w / 2} y={14} fill={svgTextSub} fontSize={10} textAnchor="middle" fontStyle="italic">
+                    <text x={w / 2} y={14} fill={svgTextSub} fontSize={DIAGRAM_FONT} textAnchor="middle" fontStyle="italic">
                       {kindLabel.text}
                     </text>
                   )}
                   {/* Name label */}
                   {nameLabel && (
-                    <text x={w / 2} y={(node.data as Record<string, unknown>)?.isParallel ? 26 : 30} fill={svgText} fontSize={13} textAnchor="middle" fontWeight="bold">
+                    <text x={w / 2} y={(node.data as Record<string, unknown>)?.isParallel ? 25 : 30} fill={svgText} fontSize={DIAGRAM_FONT} textAnchor="middle" fontWeight="bold">
                       {nameLabel.text}
                     </text>
                   )}
                   {/* Parallel indicator */}
                   {!!(node.data as Record<string, unknown>)?.isParallel && (
-                    <text x={w / 2} y={38} fill={svgTextSub} fontSize={9} textAnchor="middle" fontStyle="italic">
+                    <text x={w / 2} y={37} fill={svgTextSub} fontSize={DIAGRAM_FONT} textAnchor="middle" fontStyle="italic">
                       «parallel»
                     </text>
                   )}
@@ -2104,7 +2236,7 @@ export default function DiagramViewer({
                   onMouseLeave={() => setHoveredNodeId(null)}
                   style={{ cursor: 'pointer' }}>
                   <rect width={w} height={h} fill={'#666'} stroke={borderColor} strokeWidth={1.5} rx={2} />
-                  <text x={w / 2} y={h + 14} fill={svgTextDim} fontSize={9} textAnchor="middle">{nameLabel?.text}</text>
+                  <text x={w / 2} y={h + 14} fill={svgTextDim} fontSize={DIAGRAM_FONT} textAnchor="middle">{nameLabel?.text}</text>
                 </g>
               );
             }
@@ -2120,7 +2252,7 @@ export default function DiagramViewer({
                   style={{ cursor: 'pointer' }}>
                   <polygon points={`${cx},0 ${w},${cy} ${cx},${h} 0,${cy}`}
                     fill={color} stroke={borderColor} strokeWidth={1.5} />
-                  <text x={cx} y={h + 14} fill={svgTextDim} fontSize={9} textAnchor="middle">{nameLabel?.text}</text>
+                  <text x={cx} y={h + 14} fill={svgTextDim} fontSize={DIAGRAM_FONT} textAnchor="middle">{nameLabel?.text}</text>
                 </g>
               );
             }
@@ -2252,8 +2384,9 @@ export default function DiagramViewer({
                     <path d={`M${s * 0.2},${s * 0.5} L${s * 0.8},${s * 0.5}`} fill="none" stroke={portDir === 'inout' ? '#4090c0' : '#b0a0d0'} strokeWidth={1.5} strokeLinecap="round" />
                   )}
                   {/* Label outside parent */}
-                  <text x={labelProps.x} y={labelProps.y} fill={svgPortText} fontSize={9} textAnchor={labelProps.textAnchor}>
-                    {portName}
+                  <text x={labelProps.x} y={labelProps.y} fill={svgPortText} fontSize={DIAGRAM_FONT} textAnchor={labelProps.textAnchor}>
+                    {portName.split(' : ')[0]}
+                    <title>{portName}</title>
                   </text>
                 </g>
               );
@@ -2318,7 +2451,7 @@ export default function DiagramViewer({
                   <rect width={s} height={s} rx={2} fill={paramColor} stroke={borderColor} strokeWidth={isSelected ? 2 : isHovered ? 1.5 : 1} />
                   {isSelected && <rect width={s} height={s} rx={2} fill="none" stroke="#f0c040" strokeWidth={3} opacity={0.25} />}
                   <path d={arrowPath} fill="none" stroke={dirColor} strokeWidth={1.5} strokeLinecap="round" strokeLinejoin="round" />
-                  <text x={labelProps.x} y={labelProps.y} fill={svgPortText} fontSize={9} textAnchor={labelProps.textAnchor}>
+                  <text x={labelProps.x} y={labelProps.y} fill={svgPortText} fontSize={DIAGRAM_FONT} textAnchor={labelProps.textAnchor}>
                     {paramName}
                   </text>
                 </g>
@@ -2331,23 +2464,9 @@ export default function DiagramViewer({
               const bodyLabel = node.children.find((c) => c.id.includes('__usage__'));
               const bodyText = bodyLabel?.text ?? '';
               const commentDisplayName = nameLabel?.text ?? '';
-              // Show name if it's a real name (not "[comment]")
-              const showName = commentDisplayName && commentDisplayName !== '[comment]';
-              // Word-wrap the body text into lines
-              const maxChars = Math.max(18, Math.floor((w - 16) / 6.5));
-              const words = bodyText.split(/\s+/);
-              const lines: string[] = [];
-              let line = '';
-              for (const word of words) {
-                if (line && (line + ' ' + word).length > maxChars) { lines.push(line); line = word; }
-                else { line = line ? line + ' ' + word : word; }
-              }
-              if (line) lines.push(line);
-
-              const HEADER_H = showName ? 44 : 22;
-              const LINE_H = 14;
-              const dynamicH = Math.max(h, HEADER_H + lines.length * LINE_H + 12);
-              const dynamicW = Math.max(w, 120);
+              const { showName, lines, headerH, w: boxW, h: boxH } = commentBox(commentDisplayName, bodyText, w);
+              const dynamicH = Math.max(h, boxH);
+              const dynamicW = Math.max(w, boxW);
               const borderColor = isSelected ? '#f0c040' : isHovered ? '#c0a040' : '#8a7a40';
 
               const foldPath = `M0,0 L${dynamicW - fold},0 L${dynamicW},${fold} L${dynamicW},${dynamicH} L0,${dynamicH} Z`;
@@ -2367,13 +2486,13 @@ export default function DiagramViewer({
                   <path d={foldTriangle} fill={svgCommentFold} stroke={borderColor} strokeWidth={0.5} />
                   {isSelected && <path d={foldPath} fill="none" stroke="#f0c040" strokeWidth={3} opacity={0.25} />}
                   {kindLabel && (
-                    <text x={dynamicW / 2} y={15} fill={svgCommentLabel} fontSize={10} textAnchor="middle" fontStyle="italic">{kindLabel.text}</text>
+                    <text x={dynamicW / 2} y={15} fill={svgCommentLabel} fontSize={DIAGRAM_FONT} textAnchor="middle" fontStyle="italic">{kindLabel.text}</text>
                   )}
                   {showName && (
-                    <text x={dynamicW / 2} y={34} fill={svgCommentText} fontSize={13} textAnchor="middle" fontWeight="bold">{commentDisplayName}</text>
+                    <text x={dynamicW / 2} y={34} fill={svgCommentText} fontSize={DIAGRAM_FONT} textAnchor="middle" fontWeight="bold">{commentDisplayName}</text>
                   )}
                   {lines.map((ln, i) => (
-                    <text key={i} x={8} y={HEADER_H + 4 + (i + 1) * LINE_H - 2} fill={svgCommentBody} fontSize={10}>{ln}</text>
+                    <text key={i} x={8} y={headerH + 4 + (i + 1) * COMMENT_LINE_H - 2} fill={svgCommentBody} fontSize={DIAGRAM_FONT}>{ln}</text>
                   ))}
                 </g>
               );
@@ -2394,21 +2513,18 @@ export default function DiagramViewer({
               const ownLabels = node.children.filter((c) => c.id.includes('__usage__'));
               const inheritedLabels = node.children.filter((c) => c.id.includes('__inherited__'));
               const attrLabels = [...ownLabels, ...inheritedLabels];
-              const HEADER_H = 48;
-              const ROW_H = 18;
-              const hasCompartment = attrLabels.length > 0;
+              const boxRows = relRows.get(node.id) ?? [];
+              const rowCount = attrLabels.length + boxRows.length;
+              const HEADER_H = 40;
+              const ROW_H = 17;
+              const hasCompartment = rowCount > 0;
               const hasInherited = inheritedLabels.length > 0;
               // Dynamically compute height: header + compartment rows
               const dynamicH = hasCompartment
-                ? HEADER_H + 6 + attrLabels.length * ROW_H + 4
+                ? HEADER_H + 6 + rowCount * ROW_H + 4
                 : h;
-              // Width: fit longest label
-              const attrTextWidths = attrLabels.map((l) => l.text.length * 6.2 + 24);
-              const nameTextW = (nameLabel?.text.length ?? 0) * 8 + 24;
-              const kindTextW = (kindLabel?.text.length ?? 0) * 6.2 + 24;
-              const dynamicW = hasCompartment
-                ? Math.max(w, nameTextW, kindTextW, ...attrTextWidths)
-                : Math.max(w, nameTextW, kindTextW);
+              const textW = boxWidth(kindLabel?.text ?? '', nameLabel?.text ?? '', [...attrLabels.map((l) => labelText(l)), ...boxRows], shapeExtra(cssClass));
+              const dynamicW = Math.max(w, textW);
 
               return (
                 <g
@@ -2458,33 +2574,37 @@ export default function DiagramViewer({
                   )}
                   {/* Header separator (skip for ellipse and pentagons) */}
                   {cssClass !== 'usecasedefinition' && cssClass !== 'usecaseusage' && cssClass !== 'sendactionusage' && cssClass !== 'acceptactionusage' && (
-                    <line x1={0} y1={26} x2={dynamicW} y2={26} stroke={borderColor} strokeWidth={0.5} />
+                    <line x1={0} y1={20} x2={dynamicW} y2={20} stroke={borderColor} strokeWidth={0.5} />
                   )}
                   {/* Direction badge for action in/out/inout params */}
                   {isParam && (
-                    <text x={6} y={17} fill={isIn ? '#40c080' : isOut ? '#c07030' : '#4090c0'} fontSize={10} fontWeight="bold">
+                    <text x={6} y={14} fill={isIn ? '#40c080' : isOut ? '#c07030' : '#4090c0'} fontSize={DIAGRAM_FONT} fontWeight="bold">
                       {isIn ? '▶ in' : isOut ? '◀ out' : '◆ inout'}
                     </text>
                   )}
                   {!isParam && kindLabel && (
-                    <text x={dynamicW / 2} y={17} fill={svgTextSub} fontSize={10} textAnchor="middle" fontStyle="italic">
+                    <text x={dynamicW / 2} y={14} fill={svgTextSub} fontSize={DIAGRAM_FONT} textAnchor="middle" fontStyle="italic">
                       {kindLabel.text}{(node.data as Record<string, unknown>)?.isParallel ? ' «parallel»' : ''}
                     </text>
                   )}
                   {nameLabel && (
-                    <text x={dynamicW / 2} y={42} fill={svgText} fontSize={13} textAnchor="middle" fontWeight="bold">{nameLabel.text}</text>
+                    <text x={dynamicW / 2} y={34} fill={svgText} fontSize={DIAGRAM_FONT} textAnchor="middle" fontWeight="bold">{nameLabel.text}</text>
                   )}
                   {/* Compartment: attribute/usage rows */}
                   {hasCompartment && (
                     <>
                       <line x1={0} y1={HEADER_H} x2={dynamicW} y2={HEADER_H} stroke={borderColor} strokeWidth={0.5} />
+                      {boxRows.map((row, i) => (
+                        <text key={row} x={8} y={HEADER_H + 6 + (attrLabels.length + i + 1) * ROW_H - 2}
+                          fill={svgTextSub} fontSize={DIAGRAM_FONT} fontFamily="monospace">{row}</text>
+                      ))}
                       {ownLabels.map((label, i) => (
                         <text
                           key={label.id}
                           x={8}
-                          y={HEADER_H + 6 + (i + 1) * ROW_H - 4}
+                          y={HEADER_H + 6 + (i + 1) * ROW_H - 2}
                           fill={svgAttrText}
-                          fontSize={10}
+                          fontSize={DIAGRAM_FONT}
                           fontFamily="monospace"
                         >
                           {labelText(label)}
@@ -2497,9 +2617,9 @@ export default function DiagramViewer({
                             <text
                               key={label.id}
                               x={8}
-                              y={HEADER_H + 6 + (ownLabels.length + i + 1) * ROW_H - 4}
+                              y={HEADER_H + 6 + (ownLabels.length + i + 1) * ROW_H - 2}
                               fill={svgAttrText}
-                              fontSize={10}
+                              fontSize={DIAGRAM_FONT}
                               fontFamily="monospace"
                               fontStyle="italic"
                               opacity={0.6}
@@ -2526,6 +2646,9 @@ export default function DiagramViewer({
             const isEdgeSelected = selectedEdgeId === edge.id || multiSelectedEdgeIds.has(edge.id);
             return (
               <g key={edge.id}
+                opacity={dimmed(edge.id) ? 0.15 : 1}
+                onMouseEnter={() => setHoveredEdgeId(edge.id)}
+                onMouseLeave={() => setHoveredEdgeId(null)}
                 onClick={(e) => onEdgeClick(e, edge)}
                 onContextMenu={(e) => {
                   e.preventDefault();
@@ -2578,27 +2701,58 @@ export default function DiagramViewer({
                 <path
                   d={edgePath(edge)}
                   stroke={isEdgeSelected ? '#f0c040' : style.stroke}
-                  strokeWidth={isEdgeSelected ? 2 : 1.5}
+                  strokeWidth={isEdgeSelected || litEdges.has(edge.id) ? 2.5 : 1.5}
                   strokeDasharray={style.dash}
                   fill="none"
                   {...(style.markerEnd ? { markerEnd: style.markerEnd } : {})}
                   {...(style.markerStart ? { markerStart: style.markerStart } : {})}
                 />
-                {label && label.text && c && (() => {
-                  const labelW = label.text.length * 6.4 + 8;
+                {numberOf.has(edge.id) && <title>{`${numberOf.get(edge.id)}: ${label?.text}`}</title>}
+                {numberOf.has(edge.id) && badges.get(edge.id)?.map((p, i) => (
+                  <g key={i} className="connection-number" transform={`translate(${p.x},${p.y})`} style={{ cursor: 'pointer' }}>
+                    <circle r={BADGE_R} fill={t.bg} stroke={isEdgeSelected ? '#f0c040' : style.stroke} strokeWidth={1.2} />
+                    <text y={3.5} textAnchor="middle" fontSize={10} fontWeight={700} fill={style.labelColor}>{numberOf.get(edge.id)}</text>
+                  </g>
+                ))}
+                {label && label.text && !numberOf.has(edge.id) && c && (() => {
                   // Use collision-resolved position (along-path displaced) if available
                   const resolvedPos = labelPositions.get(edge.id);
                   const lx = resolvedPos?.x ?? c.x;
                   const ly = resolvedPos?.y ?? (c.y - 4);
+                  const rows = resolvedPos?.lines ?? [label.text];
+                  // No free place: the text shows on hover, or here once the edge is picked.
+                  if (rows.length === 0 && !isEdgeSelected) return <title>{label.text}</title>;
+                  const shown = rows.length > 0 ? rows : [label.text];
                   return (
-                    <text x={lx} y={ly} fill={style.labelColor} fontSize={10} textAnchor="middle" fontStyle="italic">
-                      {label.text}
+                    <text x={lx} y={ly} fill={style.labelColor} fontSize={DIAGRAM_FONT} textAnchor="middle" fontStyle="italic">
+                      {shown.map((row, i) => (
+                        <tspan key={i} x={lx} y={ly - (shown.length - 1 - i) * 14}>{row}</tspan>
+                      ))}
                     </text>
                   );
                 })()}
               </g>
             );
           })}
+
+          {/* The numbered connections, once each */}
+          {numbered.length > 0 && isFinite(listAt.x) && (
+            <g className="connection-list" transform={`translate(${listAt.x},${listAt.y})`}>
+              {numbered.map((e, i) => (
+                <g key={e.id} style={{ cursor: 'pointer' }} opacity={dimmed(e.id) ? 0.35 : 1}
+                  transform={`translate(${Math.floor(i / Math.ceil(numbered.length / listColumns)) * listColumnW},${(i % Math.ceil(numbered.length / listColumns)) * 18})`}
+                  onMouseEnter={() => setHoveredEdgeId(e.id)}
+                  onMouseLeave={() => setHoveredEdgeId(null)}
+                  onClick={(ev) => onEdgeClick(ev, renderEdges.find((x) => x.id === e.id)!)}>
+                  <rect width={listColumnW - 8} height={17} fill="transparent" />
+                  <circle cx={BADGE_R} cy={8} r={BADGE_R} fill={t.bg} stroke={t.text} strokeWidth={1} />
+                  <text x={BADGE_R} y={11.5} textAnchor="middle" fontSize={10} fontWeight={700} fill={t.text}>{e.n}</text>
+                  <text x={BADGE_R * 2 + 8} y={12} fontSize={DIAGRAM_FONT} fill={t.text}
+                    fontWeight={litEdges.has(e.id) ? 700 : 400}>{e.text}</text>
+                </g>
+              ))}
+            </g>
+          )}
 
           {/* Rubber-band selection rectangle */}
           {selectionRect && <SelectionRectOverlay rect={selectionRect} scale={transform.scale} />}

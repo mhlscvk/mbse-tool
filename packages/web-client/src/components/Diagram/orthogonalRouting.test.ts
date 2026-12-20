@@ -1,8 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import {
   ROUTE, chooseSides, countHits, routeOrthogonal, segmentsOf, selectObstacles, simplify, spreadAttachments,
-  type Pt, type Rect, type RoutedEdge, type Segment,
-} from './orthogonalRouting';
+  type Pt, type Rect, type RoutedEdge, type Segment, nudgeOverlaps } from './orthogonalRouting';
 
 const rect = (x: number, y: number, w = 100, h = 50): Rect => ({ x, y, w, h });
 
@@ -316,5 +315,35 @@ describe('parallel edges in a narrow corridor', () => {
     }
     expect(new Set(paths.map((p) => JSON.stringify(p))).size).toBe(3);
     for (const p of paths) expect(countHits(p, obstacles, ROUTE.hitMargin)).toBe(0);
+  });
+});
+
+describe('nudgeOverlaps', () => {
+  // Two routes running down the same channel at x = 100.
+  const edge = (id: string, top: number, bottom: number) => ({
+    id, srcId: `s${id}`, tgtId: `t${id}`,
+    srcRect: { x: 200, y: top - 20, w: 40, h: 40 },
+    tgtRect: { x: 200, y: bottom - 20, w: 40, h: 40 },
+    path: [{ x: 200, y: top }, { x: 100, y: top }, { x: 100, y: bottom }, { x: 200, y: bottom }],
+  });
+
+  it('moves one of two coinciding runs aside and keeps the end points', () => {
+    const a = edge('a', 0, 200);
+    const b = edge('b', 40, 160);
+    const out = nudgeOverlaps([a, b], () => []);
+    const [pa, pb] = [out.get('a')!, out.get('b')!];
+    expect(pa[1].x).not.toBe(pb[1].x);
+    for (const [before, after] of [[a.path, pa], [b.path, pb]]) {
+      expect(after[0]).toEqual(before[0]);
+      expect(after[3]).toEqual(before[3]);
+      expect(after[1].x).toBe(after[2].x);
+    }
+  });
+
+  it('leaves the run where it is when every shift would hit a box', () => {
+    const boxes = [{ x: 70, y: 60, w: 27, h: 80 }, { x: 103, y: 60, w: 27, h: 80 }];
+    const out = nudgeOverlaps([edge('a', 0, 200), edge('b', 40, 160)], () => boxes);
+    expect(out.get('a')![1].x).toBe(100);
+    expect(out.get('b')![1].x).toBe(100);
   });
 });

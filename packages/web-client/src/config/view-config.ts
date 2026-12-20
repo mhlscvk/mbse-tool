@@ -8,8 +8,8 @@ const GENERAL: ViewConfig = {
   retargetFlowsToPins: false,
   hideDirectedFromDefCompartments: false,
   defKindsForCompartmentHiding: new Set(),
-  behavioralNodeSpacing: 50,
-  behavioralLayerSpacing: 60,
+  behavioralNodeSpacing: 32,
+  behavioralLayerSpacing: 39,
   compactPinContainers: false,
   suppressPinToPinFlowLabels: false,
 };
@@ -22,8 +22,8 @@ const INTERCONNECTION: ViewConfig = {
   retargetFlowsToPins: false,
   hideDirectedFromDefCompartments: false,
   defKindsForCompartmentHiding: new Set(),
-  behavioralNodeSpacing: 24,
-  behavioralLayerSpacing: 32,
+  behavioralNodeSpacing: 20,
+  behavioralLayerSpacing: 21,
   compactPinContainers: false,
   suppressPinToPinFlowLabels: false,
 };
@@ -36,8 +36,8 @@ const ACTION_FLOW: ViewConfig = {
   retargetFlowsToPins: true,
   hideDirectedFromDefCompartments: true,
   defKindsForCompartmentHiding: new Set(['ActionDefinition']),
-  behavioralNodeSpacing: 40,
-  behavioralLayerSpacing: 50,
+  behavioralNodeSpacing: 26,
+  behavioralLayerSpacing: 32,
   compactPinContainers: true,
   suppressPinToPinFlowLabels: true,
 };
@@ -50,8 +50,8 @@ const STATE_TRANSITION: ViewConfig = {
   retargetFlowsToPins: false,
   hideDirectedFromDefCompartments: true,
   defKindsForCompartmentHiding: new Set(['StateDefinition']),
-  behavioralNodeSpacing: 50,
-  behavioralLayerSpacing: 60,
+  behavioralNodeSpacing: 32,
+  behavioralLayerSpacing: 39,
   compactPinContainers: true,
   suppressPinToPinFlowLabels: false,
 };
