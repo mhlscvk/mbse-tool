@@ -187,9 +187,9 @@ function nodeToSNode(node: SysMLNode, vcfg: ViewConfig, skipCompartments = false
     const docKindLabel = isDocNode ? makeLabel(`${node.id}__kind`, '«doc»') : kindLabel;
     const bodyText = node.attributes?.[0]?.value ?? '';
     const bodyLabel = makeLabel(`${node.id}__usage__0`, bodyText);
-    const bodyW = Math.max(120, textWidth(bodyText, 10) / 2 + 20);
-    const lines = Math.ceil(bodyText.length / Math.max(18, Math.floor((bodyW - 16) / 6.5)));
-    const height = 50 + lines * 14;
+    const bodyW = Math.max(120, textWidth(bodyText, 14) / 2 + 20);
+    const lines = Math.ceil(bodyText.length / Math.max(18, Math.floor((bodyW - 16) / 8)));
+    const height = 50 + lines * 18;
     return {
       type: 'node', id: node.id,
       position: { x: 0, y: 0 },
@@ -280,9 +280,9 @@ function nodeToSNode(node: SysMLNode, vcfg: ViewConfig, skipCompartments = false
       const nameW = textWidth(nameText, 13);
       const kindW = textWidth(kindText, 10);
       const inheritedW = Math.max(...inheritedLabels.map(l => textWidth(l.text, 10))) + 8;
-      const width = Math.max(120, nameW + 20, kindW + 20, inheritedW + 16);
-      const HEADER_H = 50;
-      const ROW_H = 18;
+      const width = Math.max(90, nameW + 16, kindW + 16, inheritedW + 12);
+      const HEADER_H = 40;
+      const ROW_H = 15;
       const height = HEADER_H + 6 + inheritedLabels.length * ROW_H + 4;
       return {
         type: 'node', id: node.id,
@@ -295,11 +295,11 @@ function nodeToSNode(node: SysMLNode, vcfg: ViewConfig, skipCompartments = false
     }
     const nameW = textWidth(nameText, 13);
     const kindW = textWidth(kindText, 10);
-    const width = Math.max(120, Math.max(nameW, kindW) + 20);
+    const width = Math.max(90, Math.max(nameW, kindW) + 16);
     return {
       type: 'node', id: node.id,
       position: { x: 0, y: 0 },
-      size: { width, height: 50 },
+      size: { width, height: 40 },
       children: [kindLabel, nameLabel],
       cssClasses: [isStdlib ? 'stdlib' : node.kind.toLowerCase()],
       data: { qualifiedName: node.qualifiedName, range: node.range, isRef: node.isRef, isParallel: node.isParallel },
@@ -326,9 +326,9 @@ function nodeToSNode(node: SysMLNode, vcfg: ViewConfig, skipCompartments = false
     const nameW = textWidth(node.name, 13);
     const kindW = textWidth(kindText, 10);
     const inheritedW = inheritedLabels.length > 0 ? Math.max(...inheritedLabels.map(l => textWidth(l.text, 10))) + 8 : 0;
-    const width = Math.max(140, nameW + 20, kindW + 20, inheritedW + 16);
-    const HEADER_H = 60;
-    const ROW_H = 18;
+    const width = Math.max(100, nameW + 16, kindW + 16, inheritedW + 12);
+    const HEADER_H = 40;
+    const ROW_H = 15;
     const height = inheritedLabels.length > 0 ? HEADER_H + 6 + inheritedLabels.length * ROW_H + 4 : HEADER_H;
     return {
       type: 'node', id: node.id,
@@ -375,15 +375,15 @@ function nodeToSNode(node: SysMLNode, vcfg: ViewConfig, skipCompartments = false
       return makeLabel(labelId, text);
     });
 
-  const BASE_HEIGHT = 60;
-  const USAGE_ROW_HEIGHT = 18;
+  const BASE_HEIGHT = 40;
+  const USAGE_ROW_HEIGHT = 15;
   const height = BASE_HEIGHT + (usageLabels.length > 0 ? 8 + usageLabels.length * USAGE_ROW_HEIGHT : 0);
   const nameW = textWidth(node.name, 13);
   const kindW = textWidth(kindText, 10);
   const compartmentW = usageLabels.length > 0
     ? Math.max(...usageLabels.map(l => textWidth(l.text, 10))) + 8
     : 0;
-  const width = Math.max(140, nameW + 20, kindW + 20, compartmentW + 16);
+  const width = Math.max(100, nameW + 16, kindW + 16, compartmentW + 12);
 
   return {
     type: 'node', id: node.id,

@@ -1,4 +1,0 @@
-User-agent: *
-Allow: /
-
-Sitemap: https://payandalab.com/sitemap-index.xml

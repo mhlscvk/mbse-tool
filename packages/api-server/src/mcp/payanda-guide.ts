@@ -1,5 +1,5 @@
 /**
- * How an AI client marks a model for Payanda (plm.payandalab.com). Sent as the
+ * How an AI client marks a model for Payanda (payandalab.com/plm). Sent as the
  * MCP server's instructions and as the resource `sysml://reference/payanda`.
  * Payanda's own write logic (revision, lifecycle, envelope, evidence) stays in
  * Payanda: this text only tells the client what to write when it models.

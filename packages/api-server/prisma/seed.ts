@@ -9,20 +9,23 @@ const __dirname = dirname(fileURLToPath(import.meta.url));
 const EXAMPLES_DIR = resolve(__dirname, 'examples');
 
 async function main() {
-  // Find or create admin user
+  // Find or create admin user. The repo is public, so the password comes from the
+  // environment; without it the account is created with no password.
   const adminEmail = 'mhlscvk@gmail.com';
   let admin = await prisma.user.findFirst({ where: { email: adminEmail } });
   if (!admin) {
+    const adminPassword = process.env.SEED_ADMIN_PASSWORD;
     admin = await prisma.user.create({
       data: {
         email: adminEmail,
         name: 'Muhlis',
-        passwordHash: bcrypt.hashSync('M3uhl5is0.1', 12),
+        passwordHash: adminPassword ? bcrypt.hashSync(adminPassword, 12) : null,
         emailVerified: true,
         role: 'ADMIN',
       },
     });
     console.log(`Admin account created: ${adminEmail}`);
+    if (!adminPassword) console.log('No password set: SEED_ADMIN_PASSWORD was empty.');
   }
 
   // Find or create system user

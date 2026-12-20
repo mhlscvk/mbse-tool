@@ -49,8 +49,8 @@
         "y": 0
       },
       "size": {
-        "width": 140,
-        "height": 60
+        "width": 100,
+        "height": 40
       },
       "children": [
         {
@@ -89,8 +89,8 @@
         "y": 0
       },
       "size": {
-        "width": 140,
-        "height": 60
+        "width": 112.6,
+        "height": 40
       },
       "children": [
         {
@@ -129,8 +129,8 @@
         "y": 0
       },
       "size": {
-        "width": 140,
-        "height": 60
+        "width": 100,
+        "height": 40
       },
       "children": [
         {
@@ -169,8 +169,8 @@
         "y": 0
       },
       "size": {
-        "width": 120,
-        "height": 50
+        "width": 90,
+        "height": 40
       },
       "children": [
         {
@@ -288,8 +288,8 @@
         "y": 0
       },
       "size": {
-        "width": 156.9,
-        "height": 50
+        "width": 152.9,
+        "height": 40
       },
       "children": [
         {
@@ -328,8 +328,8 @@
         "y": 0
       },
       "size": {
-        "width": 221.38,
-        "height": 50
+        "width": 217.38,
+        "height": 40
       },
       "children": [
         {

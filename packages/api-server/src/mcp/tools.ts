@@ -1,4 +1,5 @@
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
+import { projectUuid } from '../lib/sysml-uuid.js';
 import { z } from 'zod';
 import { prisma } from '../db.js';
 import * as fileOps from '../services/file-ops.js';
@@ -89,13 +90,20 @@ export function registerTools(server: McpServer, userId: string, userRole?: stri
           ],
         },
         orderBy: { updatedAt: 'desc' },
-        include: { _count: { select: { files: true } } },
+        include: {
+          _count: { select: { files: true } },
+          files: { select: { updatedAt: true }, orderBy: { updatedAt: 'desc' }, take: 1 },
+        },
       });
-      return mcpText(JSON.stringify(projects.map((p: { id: string; name: string; description: string | null; ownerId: string; payandaLinked: boolean; _count: { files: number }; updatedAt: Date }) => {
+      return mcpText(JSON.stringify(projects.map((p: { id: string; name: string; description: string | null; ownerId: string; payandaLinked: boolean; _count: { files: number }; updatedAt: Date; files?: { updatedAt: Date }[] }) => {
         const info = p.ownerId === userId ? undefined : shared.get(p.id);
         return {
           id: p.id, name: p.name, description: p.description,
-          fileCount: p._count.files, updatedAt: p.updatedAt.toISOString(),
+          // the id of the same project in the SysML v2 API, which Payanda and System2Product use
+          sysmlProjectId: projectUuid(p.id),
+          fileCount: p._count.files,
+          // a file save does not touch the project row, so report whichever changed last
+          updatedAt: new Date(Math.max(p.updatedAt.getTime(), p.files?.[0]?.updatedAt.getTime() ?? 0)).toISOString(),
           ...(p.payandaLinked ? { payandaLinked: true } : {}),
           ...(info ? { sharedBy: info.sharedBy.email, shareRole: info.role } : {}),
         };

@@ -6,12 +6,11 @@ import {
   bezierDirection,
   type EdgeLabelInput,
   type ObstacleRect,
-  type PlacedLabel,
-} from './edgeLabelPlacement.js';
+  type PlacedLabel, wrapLabel } from './edgeLabelPlacement.js';
 
 // ── Helpers ──────────────────────────────────────────────────────────
 
-const LABEL_H = 14;
+const LABEL_H = 17;
 const COLLISION_PAD = 1; // must match edgeLabelPlacement.ts
 
 function makeLabelBBox(p: PlacedLabel) {
@@ -304,5 +303,28 @@ describe('bezierDirection', () => {
     );
     const dot = dir.tangent.x * dir.normal.x + dir.tangent.y * dir.normal.y;
     expect(dot).toBeCloseTo(0);
+  });
+});
+
+describe('placeEdgeLabels with boxes to avoid', () => {
+  const input = (text: string, obstacles: { x: number; y: number; w: number; h: number }[]) => ({
+    id: 'e', text, anchor: { x: 100, y: 100 }, tangent: { x: 1, y: 0 }, normal: { x: 0, y: 1 }, obstacles,
+  });
+
+  it('keeps the label off a box next to the line', () => {
+    const box = { x: 0, y: 60, w: 300, h: 36 };
+    const [label] = placeEdgeLabels([input('flow', [box])]);
+    expect(label.y - label.h >= box.y + box.h || label.y <= box.y).toBe(true);
+  });
+
+  it('wraps a long label that only fits a narrow gap, and drops one that fits nowhere', () => {
+    const walls = [{ x: -500, y: -500, w: 555, h: 1200 }, { x: 145, y: -500, w: 500, h: 1200 }];
+    expect(placeEdgeLabels([input('message of Request', walls)])[0].lines).toEqual(['message of', 'Request']);
+    expect(placeEdgeLabels([input('message of Request', [{ x: -500, y: -500, w: 1200, h: 1200 }])])[0].lines).toEqual([]);
+  });
+
+  it('splits at the space nearest the middle', () => {
+    expect(wrapLabel('«message» of StartRequest')).toEqual(['«message» of', 'StartRequest']);
+    expect(wrapLabel('bind')).toEqual(['bind']);
   });
 });
