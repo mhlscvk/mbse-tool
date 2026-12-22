@@ -620,7 +620,7 @@
           "type": "string"
         },
         "shortName": {
-          "type": "string"
+          "type": ["string", "null"]
         },
         "subject": {
           "anyOf": [

@@ -32,6 +32,12 @@ describe('engineering view contract v1', () => {
     expect(validateView(broken)).toHaveLength(2);
   });
 
+  it('accepts a verification without a short name', () => {
+    const v = example();
+    v.verifications = [{ id: 'v1', name: 'V', shortName: null, verifies: [] }];
+    expect(validateView(v)).toEqual([]);
+  });
+
   it('drops fields the schema does not declare', () => {
     const extra = { ...example(), internal: 1 };
     expect(projectView(extra)).toEqual(example());
