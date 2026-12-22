@@ -164,7 +164,7 @@ describe('getFileDiagnostics', () => {
     serviceReturns({ ornek: [unknownType(3, 'PowerSupplyUnitt')] });
     pilotReturns({ ornek: [pilotError(2, "mismatched input 'import' expecting '}'")], core: [pilotError(1, 'elsewhere')] });
     const r = await getFileDiagnostics('ornek', 'u1');
-    expect(mockPilot).toHaveBeenCalledWith([{ name: 'core', content: files[0].content }, { name: 'ornek', content: files[1].content }]);
+    expect(mockPilot).toHaveBeenCalledWith([{ name: 'core', content: files[0].content }, { name: 'ornek', content: files[1].content }], { view: true });
     expect(r.summary).toEqual({ errors: 1, warnings: 1, infos: 0 });
     expect(r.diagnostics[0]).toEqual({
       severity: 'error', line: 2, column: 3, endLine: 2, endColumn: 9,
@@ -236,6 +236,20 @@ describe('validateContent', () => {
   beforeEach(() => {
     mockAccess.mockResolvedValue({ allowed: true });
     mock.sysMLFile.findMany.mockResolvedValue(stored);
+  });
+
+  it('reports what the engineering view cannot read in the target file as warnings (source Görünüm)', async () => {
+    serviceReturns({});
+    mockPilot.mockImplementation(async (files: { name: string; content: string }[]) => ({
+      status: 'ok', pilotVersion: '0.63.1', byFile: new Map(files.map(f => [f.name, []])),
+      unmapped: [
+        { id: 'a', kind: 'PortDefinition', reason: 'unsupported-kind', owner: 'P', name: 'Sig', loc: { file: 'ornek', line: 7, column: 3 } },
+        { id: 'b', kind: 'PortDefinition', reason: 'unsupported-kind', owner: 'P', name: 'Other', loc: { file: 'core', line: 1 } },
+      ],
+    }));
+    const r = await validateContent({ projectId: 'p1', fileName: 'PayandaCore_Ornek.sysml', content: 'NEW' }, 'u1');
+    expect(r.diagnostics).toEqual([expect.objectContaining({ severity: 'warning', source: 'Görünüm', line: 7 })]);
+    expect(r.summary).toMatchObject({ errors: 0, warnings: 1 });
   });
 
   it('substitutes the named file in memory and reports its diagnostics', async () => {

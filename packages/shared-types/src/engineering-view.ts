@@ -1,0 +1,147 @@
+// Mühendislik görünümü v1 tipleri. Tek kaynak: sozlesme/gorunum/v1/sema.json (burası onun TypeScript karşılığı).
+
+export type ViewScalar = number | string | boolean | null;
+
+export interface ViewRef { id: string; name: string; qualifiedName?: string }
+export interface ViewLoc { file: string; line: number; column?: number }
+
+export interface ViewValueSource { id: string; source?: string | null; sourceRef?: string | null; recordedAt?: string | null }
+export interface ViewAttribute { name: string; value?: ViewScalar; unit?: string | null; valueSource?: ViewValueSource | null }
+export interface ViewMark { id: string; values: Record<string, unknown> }
+export interface ViewUsage { id: string; name: string; definition?: ViewRef | null; multiplicity?: number; loc?: ViewLoc | null }
+export interface ViewPort { name: string; type?: string | null }
+export interface ViewAction {
+  id: string;
+  name: string;
+  definition?: ViewRef | null;
+  /** The ActionDefinition written in the project that types the action (a perform action's function); null when it has none. */
+  actionDefinition?: ViewRef | null;
+  owner?: ViewRef | null;
+  loc?: ViewLoc | null;
+}
+
+export type ViewFlowNodeKind = 'state' | 'action' | 'start' | 'done' | 'decide' | 'merge' | 'fork' | 'join';
+export interface ViewFlowNode {
+  id: string;
+  name: string;
+  kind: ViewFlowNodeKind;
+  type?: string | null;
+  parent?: string | null;
+  entry?: string | null;
+  do?: string | null;
+  exit?: string | null;
+  initial?: string | null;
+  parallel?: boolean;
+}
+export interface ViewFlowEdge {
+  id: string;
+  name?: string | null;
+  from: string;
+  to: string;
+  trigger?: string | null;
+  guard?: string | null;
+  effect?: string | null;
+}
+/** A part definition's `exhibit state` / `perform action` usage with its content, expressions as readable text ("…" when unresolved). */
+export interface ViewFlow {
+  name?: string | null;
+  kind: 'state' | 'action';
+  definition?: string | null;
+  doc?: string | null;
+  initial?: string | null;
+  parallel?: boolean;
+  nodes: ViewFlowNode[];
+  edges: ViewFlowEdge[];
+}
+export interface ViewConnection { kind: string; from?: string | null; to?: string | null; fromPath: string; toPath: string }
+
+export interface ViewPartDefinition {
+  id: string;
+  name: string;
+  qualifiedName: string;
+  specializes: string[];
+  discipline?: 'mechanical' | 'electronic' | 'software' | null;
+  isMechanism?: boolean;
+  stage?: string | null;
+  architectureLevel?: string | null;
+  payandaItem?: ViewMark | null;
+  productionRef?: ViewMark | null;
+  attributes: ViewAttribute[];
+  usages: ViewUsage[];
+  ports?: ViewPort[];
+  states?: string[];
+  actions?: ViewAction[];
+  connections?: ViewConnection[];
+  flows?: ViewFlow[];
+  loc?: ViewLoc | null;
+}
+
+export interface ViewRequirement {
+  id: string;
+  name: string;
+  qualifiedName?: string;
+  shortName?: string | null;
+  definition?: ViewRef | null;
+  doc?: string | null;
+  owner?: ViewRef | null;
+  loc?: ViewLoc | null;
+}
+export interface ViewRequirementDefinition { id: string; name: string; qualifiedName?: string; shortName?: string | null; doc?: string | null }
+
+export interface ViewEnd { element: ViewRef; definition?: ViewRef | null; path?: string[] }
+export interface ViewRelation {
+  id: string;
+  kind: 'satisfy' | 'allocate';
+  source: ViewEnd;
+  target: ViewEnd;
+  owner?: ViewRef | null;
+  loc?: ViewLoc | null;
+}
+
+export interface ViewCriterion { feature: string; op: '<=' | '>=' | '<' | '>' | '=='; value: ViewScalar; unit?: string | null }
+export interface ViewVerification {
+  id: string;
+  name: string;
+  shortName: string;
+  subject?: ViewRef | null;
+  verifies: ViewRef[];
+  doc?: string | null;
+  criteria?: ViewCriterion[];
+  loc?: ViewLoc | null;
+}
+export interface ViewEvidence { id: string; case: string; values: Record<string, unknown> }
+export interface ViewUnmapped {
+  id: string;
+  kind: string;
+  reason: string;
+  owner?: string | null;
+  name?: string | null;
+  message?: string | null;
+  loc?: ViewLoc | null;
+}
+
+export interface ViewParse {
+  status: 'ok' | 'partial' | 'failed';
+  files: { name: string; status: string }[];
+  issues: { file: string; severity: string; line?: number; column?: number; message: string }[];
+}
+
+export interface EngineeringView {
+  viewVersion: '1';
+  projectId: string;
+  commitId: string;
+  pilotVersion: string;
+  packages: string[];
+  requirementDefinitions: ViewRequirementDefinition[];
+  requirements: ViewRequirement[];
+  partDefinitions: ViewPartDefinition[];
+  usages: ViewUsage[];
+  actionDefinitions: ViewRef[];
+  actions: ViewAction[];
+  relations: ViewRelation[];
+  verifications: ViewVerification[];
+  evidence: ViewEvidence[];
+  unmapped: ViewUnmapped[];
+  /** Ayrıştırma hükmü (v1'e eklendi): görünüm, hatalı dosyalar olmadan üretilmiş olabilir. */
+  parse?: ViewParse;
+}

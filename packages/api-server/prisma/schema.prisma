@@ -361,6 +361,7 @@ model SysmlCommit {
   createdAt        DateTime             @default(now())
   parsedAt         DateTime?
   elements         SysmlCommitElement[]
+  view             SysmlCommitView?
 
   @@index([projectId, seq])
   @@index([parseStatus])
@@ -381,6 +382,26 @@ model SysmlElementData {
   data   Json
 
   @@map("sysml_element_data")
+}
+
+/// Engineering view JSON (sozlesme/gorunum/v1), content-addressed like sysml_element_data.
+model SysmlViewData {
+  sha256 String @id
+  data   Json
+
+  @@map("sysml_view_data")
+}
+
+/// The engineering view of a commit (services/engineering-view.ts); a commit never changes, so neither does this.
+model SysmlCommitView {
+  commit       SysmlCommit @relation(fields: [commitId], references: [id], onDelete: Cascade)
+  commitId     String      @id
+  sha256       String
+  pilotVersion String
+  createdAt    DateTime    @default(now())
+
+  @@index([sha256])
+  @@map("sysml_commit_views")
 }
 
 model SysmlCommitElement {

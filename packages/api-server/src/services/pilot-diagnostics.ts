@@ -12,6 +12,7 @@ import type { DiagramDiagnostic } from '@systemodel/shared-types';
 import { withPayandaCore } from '@systemodel/shared-types';
 import { PILOT_DIAGNOSTICS_TIMEOUT_MS } from '../config/constants.js';
 import { pilotUrl, type PilotIssue } from './sysml-commits.js';
+import type { UnmappedEntry } from './view-warnings.js';
 
 export const PILOT_SOURCE = 'SysML Pilot';
 
@@ -19,7 +20,7 @@ export const PILOT_SOURCE = 'SysML Pilot';
 const NAMESPACE = '00000000-0000-5000-8000-000000000000';
 
 export type PilotCheck =
-  | { status: 'ok'; pilotVersion: string; byFile: Map<string, DiagramDiagnostic[]> }
+  | { status: 'ok'; pilotVersion: string; byFile: Map<string, DiagramDiagnostic[]>; unmapped?: UnmappedEntry[] }
   | { status: 'unavailable'; message: string };
 
 interface WireFile { name: string; content: string }
@@ -40,7 +41,7 @@ export function toDiagnostic(i: PilotIssue): DiagramDiagnostic {
 }
 
 /** Pilot issues for every file, keyed by the name each file was sent with. Never throws. */
-export async function pilotIssues(files: WireFile[]): Promise<PilotCheck> {
+export async function pilotIssues(files: WireFile[], opts: { view?: boolean } = {}): Promise<PilotCheck> {
   const headers: Record<string, string> = { 'content-type': 'application/json' };
   const token = process.env.INTERNAL_API_TOKEN;
   if (token) headers['x-internal-token'] = token;
@@ -50,7 +51,12 @@ export async function pilotIssues(files: WireFile[]): Promise<PilotCheck> {
     res = await fetch(`${pilotUrl()}/parse`, {
       method: 'POST',
       headers,
-      body: JSON.stringify({ namespace: NAMESPACE, issuesOnly: true, files: withPayandaCore(files) }),
+      body: JSON.stringify({
+        namespace: NAMESPACE,
+        // `view` asks for the engineering view too (same parse and issues, plus what it cannot read)
+        ...(opts.view ? { view: true } : { issuesOnly: true }),
+        files: withPayandaCore(files),
+      }),
       signal: AbortSignal.timeout(PILOT_DIAGNOSTICS_TIMEOUT_MS),
     });
   } catch (err) {
@@ -63,7 +69,7 @@ export async function pilotIssues(files: WireFile[]): Promise<PilotCheck> {
   if (res.status === 503) return { status: 'unavailable', message: 'SysML pilot is loading' };
   if (!res.ok) return { status: 'unavailable', message: `SysML pilot returned HTTP ${res.status}` };
 
-  let body: { pilotVersion?: string; issues?: PilotIssue[] };
+  let body: { pilotVersion?: string; issues?: PilotIssue[]; unmapped?: UnmappedEntry[] };
   try {
     body = await res.json() as typeof body;
   } catch {
@@ -75,5 +81,8 @@ export async function pilotIssues(files: WireFile[]): Promise<PilotCheck> {
   for (const issue of body.issues) {
     byFile.get(issue.file)?.push(toDiagnostic(issue));
   }
-  return { status: 'ok', pilotVersion: body.pilotVersion ?? 'unknown', byFile };
+  return {
+    status: 'ok', pilotVersion: body.pilotVersion ?? 'unknown', byFile,
+    ...(opts.view && Array.isArray(body.unmapped) ? { unmapped: body.unmapped } : {}),
+  };
 }

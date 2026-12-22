@@ -91,6 +91,16 @@ export const SYSML_PILOT_MAX_RETRIES = 30;
  * because it was unavailable are parsed again.
  */
 export const SYSML_PILOT_RECOVERY_CHECK_MS = 60_000;
+/**
+ * Engineering view (sozlesme/gorunum/v1): request timeout. A view goes before waiting exports in the
+ * pilot but still waits for the one that is running (up to SYSML_PILOT_TIMEOUT_MS).
+ */
+export const SYSML_VIEW_TIMEOUT_MS = 200_000;
+/** Views kept in memory on top of the database (a commit never changes). */
+export const SYSML_VIEW_CACHE_MAX = 16;
+/** A request for a view that is not stored yet waits this long for the pilot, then gets 503 with Retry-After. */
+export const SYSML_VIEW_WAIT_MS = 5_000;
+export const SYSML_VIEW_RETRY_AFTER_S = 3;
 /** Element endpoints wait this long for a pending commit to finish parsing. */
 export const SYSML_PARSE_WAIT_MS = 20_000;
 export const SYSML_PAGE_SIZE_DEFAULT = 100;

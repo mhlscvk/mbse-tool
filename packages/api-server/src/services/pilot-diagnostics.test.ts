@@ -64,3 +64,17 @@ describe('pilotIssues', () => {
     await expect(pilotIssues(files)).resolves.toEqual({ status: 'unavailable', message });
   });
 });
+
+describe('pilotIssues with view', () => {
+  it('asks for the view instead of issuesOnly and returns what the view cannot read', async () => {
+    process.env.SYSML_PILOT_URL = 'http://127.0.0.1:9998/';
+    const entry = { id: 'a', kind: 'PortDefinition', reason: 'unsupported-kind', loc: { file: 'f1', line: 2 } };
+    fetchMock.mockResolvedValue(json({ pilotVersion: '0.63.1', issues: [], unmapped: [entry] }));
+    const r = await pilotIssues([{ name: 'f1', content: 'A' }], { view: true });
+    const body = JSON.parse(fetchMock.mock.calls[0][1].body);
+    expect(body.view).toBe(true);
+    expect(body.issuesOnly).toBeUndefined();
+    expect(r.status === 'ok' && r.unmapped).toEqual([entry]);
+  });
+});
+

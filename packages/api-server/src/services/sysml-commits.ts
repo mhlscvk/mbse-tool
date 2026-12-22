@@ -131,6 +131,10 @@ export async function createCommit(
       select: { id: true },
     });
     enqueueParse(commit.id);
+    // The engineering view is asked for on its own, not through the parse queue (services/engineering-view.ts).
+    void import('./engineering-view.js')
+      .then(v => v.startView(projectId, commit.id, project.sysmlUuid ?? projectUuid(projectId)))
+      .catch(() => undefined);
     return commit.id;
   });
 }

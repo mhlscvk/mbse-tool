@@ -15,6 +15,7 @@ import java.util.HashSet;
 import java.util.IdentityHashMap;
 import java.util.Iterator;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -99,88 +100,65 @@ final class ModelExporter {
 		run(projectNamespace, files, out, pilotVersion, issuesOnly, null);
 	}
 
+	/**
+	 * The engineering view of the files (see {@link ViewExporter}), with the parse verdict
+	 * ({status, files, issues}) next to it. Same parse, validation and ids as {@link #run},
+	 * but no element JSON is serialized and no derived-property warm-up is needed:
+	 * implicit elements are not part of the view, and ids do not depend on them.
+	 */
+	Map<String, Object> view(UUID projectNamespace, List<InputFile> files, String pilotVersion, String projectId,
+			String commitId) {
+		Map<Resource, InputFile> resources = new LinkedHashMap<>();
+		Map<InputFile, List<Map<String, Object>>> issuesByFile = new LinkedHashMap<>();
+		Map<InputFile, String> fileStatus = new LinkedHashMap<>();
+		try {
+			prepare(files, false, resources, issuesByFile, fileStatus);
+			Map<Element, String> rootNames = new IdentityHashMap<>();
+			for (Map.Entry<Resource, InputFile> en : resources.entrySet()) {
+				for (EObject o : en.getKey().getContents()) {
+					if (o instanceof Element root) rootNames.put(root, en.getValue().name());
+				}
+			}
+			Map<Element, String> ids = new StableIds(projectNamespace, new HashSet<>(resources.keySet()), rootNames)
+					.assign(collect(resources.keySet()));
+			Set<Resource> usable = new LinkedHashSet<>();
+			for (Map.Entry<Resource, InputFile> en : resources.entrySet()) {
+				if ("ok".equals(fileStatus.get(en.getValue()))) usable.add(en.getKey());
+			}
+			Map<String, Object> view = new ViewExporter(resources, ids).build(projectId, commitId, pilotVersion, usable);
+			long okFiles = fileStatus.values().stream().filter("ok"::equals).count();
+			view.put("status", okFiles == files.size() ? "ok" : okFiles == 0 ? "failed" : "partial");
+			List<Map<String, Object>> fl = new ArrayList<>();
+			for (InputFile f : files) {
+				Map<String, Object> fm = new LinkedHashMap<>();
+				fm.put("name", f.name());
+				fm.put("status", fileStatus.getOrDefault(f, "failed"));
+				fl.add(fm);
+			}
+			view.put("files", fl);
+			List<Map<String, Object>> issues = new ArrayList<>();
+			for (Map.Entry<InputFile, List<Map<String, Object>>> en : issuesByFile.entrySet()) {
+				for (Map<String, Object> i : en.getValue()) {
+					Map<String, Object> withFile = new LinkedHashMap<>();
+					withFile.put("file", en.getKey().name());
+					withFile.putAll(i);
+					issues.add(withFile);
+				}
+			}
+			view.put("issues", issues);
+			return view;
+		} finally {
+			cleanup(resources.keySet());
+		}
+	}
+
 	void run(UUID projectNamespace, List<InputFile> files, JsonWriter out, String pilotVersion, boolean issuesOnly,
 			Set<String> locate) throws IOException {
 		Map<Resource, InputFile> resources = new LinkedHashMap<>();
 		Map<InputFile, List<Map<String, Object>>> issuesByFile = new LinkedHashMap<>();
 		Map<InputFile, String> fileStatus = new LinkedHashMap<>();
 		try {
-			// 1. Parse every file and index it before validating any, so imports
-			//    between files resolve regardless of order.
-			Set<org.eclipse.emf.common.util.URI> requestUris = new HashSet<>();
-			Set<Resource> clashing = new HashSet<>();
-			for (InputFile f : files) {
-				issuesByFile.put(f, new ArrayList<>());
-				try {
-					si.next(SysMLInteractive.SYSML_EXTENSION);
-					si.parse(f.content());
-					Resource r = si.getResource();
-					requestUris.add(r.getURI());
-					// A file whose top-level name is a standard library package's (a copy
-					// of a library file, or `package Connections`) would replace that
-					// package in the shared index, and removing it afterwards drops the
-					// library's entry: every later request then mis-resolves Parts,
-					// Allocations, … until a restart. Such a file is neither indexed nor
-					// validated; it is reported as failed.
-					Element clash = libraryNameClash(r, requestUris);
-					if (clash != null) {
-						String name = clash.getDeclaredName();
-						var node = org.eclipse.xtext.nodemodel.util.NodeModelUtils.getNode(clash);
-						issuesByFile.get(f).add(issue("error", node == null ? 1 : node.getStartLine(), 1,
-								"'" + name + "' is the name of a standard library package; the SysML Pilot does not load"
-										+ " a model element with that name. Rename it."));
-						fileStatus.put(f, "failed");
-						clashing.add(r);
-						resources.put(r, f);
-						continue;
-					}
-					// A file with syntax errors is not added to the shared index: its
-					// error-recovered parse can export names that collide with library
-					// packages (e.g. "ScalarValues" from a broken `import ScalarValues::*;`),
-					// and removing it from the index afterwards then drops the library's
-					// entry too, so every later request fails to resolve the library until
-					// the pilot restarts. It is still validated and its issues reported;
-					// only sibling files cannot import from it (they fail anyway).
-					if (r.getErrors().isEmpty()) si.addResourceToIndex(r);
-					resources.put(r, f);
-				} catch (Exception ex) {
-					issuesByFile.get(f).add(issue("error", 0, 0, "Parse failed: " + ex.getMessage()));
-					fileStatus.put(f, "failed");
-				}
-			}
-
-			// 2. Validate and transform (adds implicit elements).
-			for (Map.Entry<Resource, InputFile> en : resources.entrySet()) {
-				Resource r = en.getKey();
-				InputFile f = en.getValue();
-				if (clashing.contains(r)) continue; // reported as failed in step 1
-				boolean hasError = false;
-				try {
-					IResourceValidator validator = ((XtextResource) r).getResourceServiceProvider().getResourceValidator();
-					for (Issue i : validator.validate(r, CheckMode.ALL, CancelIndicator.NullImpl)) {
-						String sev = switch (i.getSeverity()) {
-							case ERROR -> "error";
-							case WARNING -> "warning";
-							default -> "info";
-						};
-						if ("error".equals(sev)) hasError = true;
-						Map<String, Object> issue = issue(sev,
-								i.getLineNumber() == null ? 0 : i.getLineNumber(),
-								i.getColumn() == null ? 0 : i.getColumn(),
-								i.getMessage());
-						if (i.getLineNumberEnd() != null && i.getColumnEnd() != null) {
-							issue.put("endLine", i.getLineNumberEnd());
-							issue.put("endColumn", i.getColumnEnd());
-						}
-						issuesByFile.get(f).add(issue);
-					}
-					if (!issuesOnly) ElementUtil.transformAll(r, true);
-				} catch (Exception ex) {
-					hasError = true;
-					issuesByFile.get(f).add(issue("error", 0, 0, "Validation failed: " + ex));
-				}
-				fileStatus.put(f, hasError ? "failed" : "ok");
-			}
+			prepare(files, issuesOnly, resources, issuesByFile, fileStatus);
 
 			if (issuesOnly) {
 				writeHeader(out, pilotVersion, files, fileStatus, issuesByFile);
@@ -263,6 +241,92 @@ final class ModelExporter {
 			out.endObject();
 		} finally {
 			cleanup(resources.keySet());
+		}
+	}
+
+	/**
+	 * Steps 1 and 2 of an export: parse and index every file, validate, and (unless issuesOnly)
+	 * transform to add implicit elements. Fills resources, issuesByFile and fileStatus.
+	 */
+	void prepare(List<InputFile> files, boolean issuesOnly, Map<Resource, InputFile> resources,
+			Map<InputFile, List<Map<String, Object>>> issuesByFile, Map<InputFile, String> fileStatus) {
+		{
+			// 1. Parse every file and index it before validating any, so imports
+			//    between files resolve regardless of order.
+			Set<org.eclipse.emf.common.util.URI> requestUris = new HashSet<>();
+			Set<Resource> clashing = new HashSet<>();
+			for (InputFile f : files) {
+				issuesByFile.put(f, new ArrayList<>());
+				try {
+					si.next(SysMLInteractive.SYSML_EXTENSION);
+					si.parse(f.content());
+					Resource r = si.getResource();
+					requestUris.add(r.getURI());
+					// A file whose top-level name is a standard library package's (a copy
+					// of a library file, or `package Connections`) would replace that
+					// package in the shared index, and removing it afterwards drops the
+					// library's entry: every later request then mis-resolves Parts,
+					// Allocations, … until a restart. Such a file is neither indexed nor
+					// validated; it is reported as failed.
+					Element clash = libraryNameClash(r, requestUris);
+					if (clash != null) {
+						String name = clash.getDeclaredName();
+						var node = org.eclipse.xtext.nodemodel.util.NodeModelUtils.getNode(clash);
+						issuesByFile.get(f).add(issue("error", node == null ? 1 : node.getStartLine(), 1,
+								"'" + name + "' is the name of a standard library package; the SysML Pilot does not load"
+										+ " a model element with that name. Rename it."));
+						fileStatus.put(f, "failed");
+						clashing.add(r);
+						resources.put(r, f);
+						continue;
+					}
+					// A file with syntax errors is not added to the shared index: its
+					// error-recovered parse can export names that collide with library
+					// packages (e.g. "ScalarValues" from a broken `import ScalarValues::*;`),
+					// and removing it from the index afterwards then drops the library's
+					// entry too, so every later request fails to resolve the library until
+					// the pilot restarts. It is still validated and its issues reported;
+					// only sibling files cannot import from it (they fail anyway).
+					if (r.getErrors().isEmpty()) si.addResourceToIndex(r);
+					resources.put(r, f);
+				} catch (Exception ex) {
+					issuesByFile.get(f).add(issue("error", 0, 0, "Parse failed: " + ex.getMessage()));
+					fileStatus.put(f, "failed");
+				}
+			}
+
+			// 2. Validate and transform (adds implicit elements).
+			for (Map.Entry<Resource, InputFile> en : resources.entrySet()) {
+				Resource r = en.getKey();
+				InputFile f = en.getValue();
+				if (clashing.contains(r)) continue; // reported as failed in step 1
+				boolean hasError = false;
+				try {
+					IResourceValidator validator = ((XtextResource) r).getResourceServiceProvider().getResourceValidator();
+					for (Issue i : validator.validate(r, CheckMode.ALL, CancelIndicator.NullImpl)) {
+						String sev = switch (i.getSeverity()) {
+							case ERROR -> "error";
+							case WARNING -> "warning";
+							default -> "info";
+						};
+						if ("error".equals(sev)) hasError = true;
+						Map<String, Object> issue = issue(sev,
+								i.getLineNumber() == null ? 0 : i.getLineNumber(),
+								i.getColumn() == null ? 0 : i.getColumn(),
+								i.getMessage());
+						if (i.getLineNumberEnd() != null && i.getColumnEnd() != null) {
+							issue.put("endLine", i.getLineNumberEnd());
+							issue.put("endColumn", i.getColumnEnd());
+						}
+						issuesByFile.get(f).add(issue);
+					}
+					if (!issuesOnly) ElementUtil.transformAll(r, true);
+				} catch (Exception ex) {
+					hasError = true;
+					issuesByFile.get(f).add(issue("error", 0, 0, "Validation failed: " + ex));
+				}
+				fileStatus.put(f, hasError ? "failed" : "ok");
+			}
 		}
 	}
 
