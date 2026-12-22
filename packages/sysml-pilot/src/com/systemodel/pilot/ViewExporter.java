@@ -290,6 +290,7 @@ final class ViewExporter {
 			vs.put("source", values.get("source"));
 			vs.put("sourceRef", values.get("sourceRef"));
 			vs.put("recordedAt", values.get("recordedAt"));
+			vs.put("ownerApp", values.get("ownerApp"));
 			m.put("valueSource", vs);
 		} else {
 			m.put("valueSource", null);

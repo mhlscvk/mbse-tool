@@ -30,6 +30,7 @@
       "partDefinitions.attributes.value",
       "partDefinitions.attributes.unit",
       "partDefinitions.attributes.valueSource",
+      "partDefinitions.attributes.valueSource.ownerApp",
       "partDefinitions.usages.name",
       "partDefinitions.usages.definition.name",
       "partDefinitions.usages.multiplicity", "partDefinitions.usages.loc.line", "partDefinitions.actions.id",
