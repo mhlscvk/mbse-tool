@@ -104,6 +104,12 @@
                     "string",
                     "null"
                   ]
+                },
+                "ownerApp": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
                 }
               }
             },

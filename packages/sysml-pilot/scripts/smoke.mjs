@@ -336,6 +336,20 @@ check((await waitReady()).status === 'ok', 'service healthy after library-name c
     && run.edges.length === 2, 'view: action flow has start and done');
   check(mach?.actions.find(a => a.name === 'run')?.actionDefinition?.name === 'Run'
     && mach?.actions.find(a => a.name === 'loose')?.actionDefinition?.name === 'Work', 'view: actionDefinition of an action is its type');
+
+  // @ValueSource.ownerApp (additive to v1): carried next to source/sourceRef/recordedAt, null when not written.
+  const own = await parse([{ name: 'Own.sysml', content: [
+    'package Own {',
+    '  private import ScalarValues::*;',
+    '  metadata def ValueSource { attribute source : String; attribute ownerApp : String[0..1]; }',
+    '  part def U {',
+    '    attribute m : Real = 1.0 { @ValueSource { source = "computed"; ownerApp = "cad"; } }',
+    '    attribute n : Real = 2.0 { @ValueSource { source = "budget"; } }',
+    '  }',
+    '}'].join('\n') }], { view: true });
+  const u = own.partDefinitions?.find(p => p.name === 'U');
+  check(own.status === 'ok' && u?.attributes.find(a => a.name === 'm')?.valueSource?.ownerApp === 'cad'
+    && u?.attributes.find(a => a.name === 'n')?.valueSource?.ownerApp === null, 'view: @ValueSource.ownerApp is carried, null when absent');
 }
 
 console.log(failed ?`\n${failed} check(s) FAILED` : '\nALL SMOKE CHECKS PASSED');
