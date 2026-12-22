@@ -102,7 +102,7 @@ export interface ViewCriterion { feature: string; op: '<=' | '>=' | '<' | '>' | 
 export interface ViewVerification {
   id: string;
   name: string;
-  shortName: string;
+  shortName: string | null;
   subject?: ViewRef | null;
   verifies: ViewRef[];
   doc?: string | null;
