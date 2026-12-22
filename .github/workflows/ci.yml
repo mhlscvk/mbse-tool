@@ -10,13 +10,41 @@ on:
 
 permissions:
   contents: read
+  actions: read     # karar job: looks for the proof (artifact) that this tree passed in the PR
 
 concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  # Push to master: if the merged tree already passed test, build and pilot in the PR (the
+  # `kanit` job leaves an artifact named after the tree), those three are skipped and the deploy
+  # goes ahead. If another PR landed in between the tree differs and everything runs again.
+  # On PRs everything always runs: the PR is the single gate. docs/test-split.md
+  karar:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      atla: ${{ steps.k.outputs.atla }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: k
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          atla=false
+          if [ "$GITHUB_EVENT_NAME" = push ]; then
+            tree=$(git rev-parse 'HEAD^{tree}')
+            n=$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts?name=ci-tree-$tree&per_page=5" \
+                  --jq '[.artifacts[] | select(.expired == false)] | length' 2>/dev/null || echo 0)
+            echo "tree $tree, proofs from PR runs: $n"
+            if [ "${n:-0}" -ge 1 ]; then atla=true; fi
+          fi
+          echo "atla=$atla" >> "$GITHUB_OUTPUT"
+
   test:
+    needs: [karar]
+    if: needs.karar.outputs.atla != 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -49,6 +77,8 @@ jobs:
           fi
 
   build:
+    needs: [karar]
+    if: needs.karar.outputs.atla != 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -74,6 +104,8 @@ jobs:
         run: bash -n scripts/ci/server-deploy.sh scripts/ci/systemodel-deploy scripts/health-check.sh scripts/dev-setup.sh
 
   pilot:
+    needs: [karar]
+    if: needs.karar.outputs.atla != 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -109,9 +141,28 @@ jobs:
           done
           node scripts/smoke.mjs --token-file /dev/null || { cat pilot.log; exit 1; }
 
-  deploy:
-    if: github.event_name == 'push' && github.ref == 'refs/heads/master'
+  # On a PR that passed everything, leaves the proof the karar job reads after the merge.
+  kanit:
+    if: github.event_name == 'pull_request'
     needs: [test, build, pilot, secrets]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - id: t
+        run: echo "tree=$(git rev-parse 'HEAD^{tree}')" >> "$GITHUB_OUTPUT"
+      - run: echo "${{ steps.t.outputs.tree }}" > tree.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ci-tree-${{ steps.t.outputs.tree }}
+          path: tree.txt
+          retention-days: 14
+          overwrite: true
+
+  deploy:
+    # test/build/pilot may be skipped (tree already passed in the PR); only a failure or cancel stops it.
+    if: ${{ !cancelled() && github.event_name == 'push' && github.ref == 'refs/heads/master' && needs.karar.result == 'success' && !contains(needs.*.result, 'failure') }}
+    needs: [karar, test, build, pilot, secrets]
     runs-on: ubuntu-latest
     environment: production
     concurrency:

@@ -23,9 +23,10 @@ Systemodel is a web-based SysML v2 modeling platform. It parses SysML v2 text, g
 **Tests and typecheck:**
 - Tests: `pnpm --filter @systemodel/api-server test`, `pnpm --filter @systemodel/diagram-service test`, `pnpm --filter @systemodel/web-client test`.
 - Typecheck: `cd packages/<pkg> && npx tsc --noEmit -p .` for api-server, diagram-service, lsp-server, web-client.
-- The husky pre-commit hook runs the three test suites on every commit.
+- The husky pre-commit hook runs only the suites of the packages the commit touches (`scripts/test-touched.sh`); the full suite runs once before a release (`bash scripts/dev-setup.sh --check`) and in the PR's CI.
 
 **Git and PR rules:**
+- Test split (2026-12-22, `docs/test-split.md`): day to day only the touched packages' tests, the full suite before a release, the PR's CI is the single gate, and on master `test`/`build`/`pilot` are skipped when the merged tree is the tree that passed in the PR (another PR in between: they run again). Collect fixes from live into as few PRs as possible.
 - Work on a branch and open a PR to `master`. Never push to `master`. Merge your own PR yourself once the required checks (`test`, `build`, `pilot`) are green without waiting for the owner's approval; the merge deploys to production automatically (owner's standing decision, 2026-12-13, reaffirmed 2026-12-18 for every Claude surface). If a check is red, fix it; never bypass.
 - `master` is protected: PR required, `test`/`build`/`pilot` must be green, no force push, admins included.
 - A merge deploys to production automatically and rolls back on a failed health check (see Deployment → CI/CD).
