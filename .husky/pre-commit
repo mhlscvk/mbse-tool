@@ -3,11 +3,6 @@
 echo "Scanning staged changes for secrets..."
 node scripts/secret-scan.mjs --staged || exit 1
 
-echo "Running tests before commit..."
-
-# Run tests for all packages that have them
-pnpm --filter @systemodel/api-server test || exit 1
-pnpm --filter @systemodel/diagram-service test || exit 1
-pnpm --filter @systemodel/web-client test || exit 1
-
-echo "All tests passed."
+# Day-to-day: only the packages this commit touches. The full suite runs once before a release
+# (bash scripts/dev-setup.sh --check) and in the PR's CI, the single gate. docs/test-split.md
+sh scripts/test-touched.sh --staged || exit 1
