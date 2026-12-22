@@ -1,0 +1,239 @@
+{
+  "viewVersion": "1",
+  "projectId": "00000000-0000-4000-8000-000000000001",
+  "commitId": "00000000-0000-4000-8000-000000000002",
+  "pilotVersion": "ornek",
+  "packages": [
+    "Ornek"
+  ],
+  "requirementDefinitions": [
+    {
+      "id": "rd1",
+      "name": "KutleSiniri",
+      "shortName": null,
+      "doc": "Kütle sınırı"
+    }
+  ],
+  "requirements": [
+    {
+      "id": "r1",
+      "name": "kutle",
+      "qualifiedName": "Ornek::kutle",
+      "shortName": "ORN-001",
+      "definition": {
+        "id": "rd1",
+        "name": "KutleSiniri"
+      },
+      "owner": null
+    }
+  ],
+  "partDefinitions": [
+    {
+      "id": "d1",
+      "name": "Govde",
+      "qualifiedName": "Ornek::Govde",
+      "specializes": [
+        "MekanikParca"
+      ],
+      "discipline": "mechanical",
+      "isMechanism": false,
+      "payandaItem": {
+        "id": "m1",
+        "values": {
+          "partNumber": "PYD-000001",
+          "revision": "A",
+          "lifecycle": "draft"
+        }
+      },
+      "attributes": [
+        {
+          "name": "massBudget",
+          "value": 0.5,
+          "unit": "kg"
+        },
+        {
+          "name": "material",
+          "value": "Aluminum",
+          "unit": null
+        }
+      ],
+      "usages": [
+        {
+          "id": "u1",
+          "name": "kapak",
+          "definition": {
+            "id": "d2",
+            "name": "Kapak"
+          },
+          "multiplicity": 1
+        }
+      ],
+      "flows": [
+        {
+          "name": "durum",
+          "kind": "state",
+          "definition": null,
+          "doc": null,
+          "initial": "bosta",
+          "parallel": false,
+          "nodes": [
+            {
+              "id": "bosta",
+              "name": "bosta",
+              "kind": "state",
+              "type": null,
+              "parent": null
+            },
+            {
+              "id": "calisiyor",
+              "name": "calisiyor",
+              "kind": "state",
+              "type": null,
+              "parent": null,
+              "entry": "baslat"
+            }
+          ],
+          "edges": [
+            {
+              "id": "e1",
+              "name": "basla",
+              "from": "bosta",
+              "to": "calisiyor",
+              "trigger": "Komut",
+              "guard": null,
+              "effect": null
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "d2",
+      "name": "Kapak",
+      "qualifiedName": "Ornek::Kapak",
+      "specializes": [],
+      "discipline": null,
+      "attributes": [],
+      "usages": [],
+      "flows": []
+    }
+  ],
+  "usages": [],
+  "actionDefinitions": [
+    {
+      "id": "a1",
+      "name": "Koru",
+      "qualifiedName": "Ornek::Koru"
+    }
+  ],
+  "actions": [
+    {
+      "id": "a2",
+      "name": "koru",
+      "definition": {
+        "id": "a1",
+        "name": "Koru"
+      }
+    }
+  ],
+  "relations": [
+    {
+      "id": "s1",
+      "kind": "satisfy",
+      "source": {
+        "element": {
+          "id": "d1",
+          "name": "Govde",
+          "qualifiedName": "Ornek::Govde"
+        },
+        "definition": {
+          "id": "d1",
+          "name": "Govde",
+          "qualifiedName": "Ornek::Govde"
+        },
+        "path": []
+      },
+      "target": {
+        "element": {
+          "id": "r1",
+          "name": "kutle",
+          "qualifiedName": "Ornek::kutle"
+        },
+        "path": []
+      }
+    },
+    {
+      "id": "al1",
+      "kind": "allocate",
+      "source": {
+        "element": {
+          "id": "a2",
+          "name": "koru"
+        },
+        "path": [
+          "koru"
+        ]
+      },
+      "target": {
+        "element": {
+          "id": "d1",
+          "name": "Govde",
+          "qualifiedName": "Ornek::Govde"
+        },
+        "definition": {
+          "id": "d1",
+          "name": "Govde",
+          "qualifiedName": "Ornek::Govde"
+        },
+        "path": []
+      }
+    }
+  ],
+  "verifications": [
+    {
+      "id": "v1",
+      "name": "KutleOlcumu",
+      "shortName": "ORN-VC-001",
+      "subject": {
+        "id": "d1",
+        "name": "Govde",
+        "qualifiedName": "Ornek::Govde"
+      },
+      "verifies": [
+        {
+          "id": "r1",
+          "name": "kutle",
+          "qualifiedName": "Ornek::kutle"
+        }
+      ],
+      "criteria": [
+        {
+          "feature": "massBudget",
+          "op": "<=",
+          "value": 0.5,
+          "unit": "kg"
+        }
+      ]
+    }
+  ],
+  "evidence": [],
+  "unmapped": [
+    {
+      "id": "x1",
+      "kind": "CalculationUsage",
+      "reason": "unsupported-kind",
+      "owner": "Ornek::Govde",
+      "name": "hacim"
+    }
+  ],
+  "parse": {
+    "status": "ok",
+    "files": [
+      {
+        "name": "Ornek.sysml",
+        "status": "ok"
+      }
+    ],
+    "issues": []
+  }
+}

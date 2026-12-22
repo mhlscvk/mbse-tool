@@ -34,6 +34,8 @@ import {
   payandaChecks, payandaItemChanges, newPartNumbers, PAYANDA_SOURCE, type PayandaDiagnostic,
 } from './payanda-checks.js';
 import { checkPartNumbers } from './payanda-numbers.js';
+import { newUnmapped, viewWarningNote, type ViewWarning, type UnmappedEntry } from './view-warnings.js';
+import { storedUnmappedFor } from './engineering-view.js';
 
 /** Key of a file that doesn't exist yet (create_file). */
 export const NEW_FILE_KEY = '__new_file__';
@@ -56,6 +58,10 @@ export interface GateResult {
   reason?: string;
   /** Linked projects only: whether the new part numbers were checked with Payanda. */
   payandaNumbers?: 'ok' | { unavailable: string };
+  /** Warnings only (never block): constructs the write adds that Payanda's engineering view cannot read, by file. */
+  viewWarnings?: Map<string, ViewWarning[]>;
+  /** Set when the candidate has unreadable constructs but the saved project's view could not be had to tell which are new. */
+  viewCompare?: { unavailable: string };
 }
 
 interface WireFile { name: string; content: string }
@@ -63,10 +69,10 @@ interface WireFile { name: string; content: string }
 const isError = (d: DiagramDiagnostic) => d.severity === 'error';
 const errorKey = (file: string, d: SourcedDiagnostic) => `${file}|${d.source ?? DIAGNOSTICS_SOURCE}|${d.message}`;
 
-async function errorsOf(wire: WireFile[], withPilot: boolean): Promise<{ byFile: Map<string, SourcedDiagnostic[]>; pilot: PilotCheck | null }> {
+async function errorsOf(wire: WireFile[], withPilot: boolean, view = false): Promise<{ byFile: Map<string, SourcedDiagnostic[]>; pilot: PilotCheck | null }> {
   const [systemodel, pilot] = await Promise.all([
     requestDiagnostics(wire),
-    withPilot ? pilotIssues(wire) : Promise.resolve(null),
+    withPilot ? pilotIssues(wire, { view }) : Promise.resolve(null),
   ]);
   const merged = mergeSources(systemodel, pilot);
   const byFile = new Map<string, SourcedDiagnostic[]>();
@@ -124,6 +130,27 @@ async function payandaGate(
   return { next, base, numbers };
 }
 
+/**
+ * Unmapped constructs of the candidate that the project as saved does not have. The saved project's
+ * view comes from the database (the newest commit's stored view, if that commit holds exactly the saved
+ * files); otherwise the pilot is asked once; if that fails too the response says it could not compare.
+ */
+async function newViewWarnings(
+  projectId: string, candidate: PilotCheck | null, before: WireFile[],
+): Promise<{ warnings: Map<string, ViewWarning[]>; compare?: { unavailable: string } }> {
+  if (candidate?.status !== 'ok' || !candidate.unmapped?.length) return { warnings: new Map() };
+  let saved: UnmappedEntry[] | null = null;
+  try {
+    saved = await storedUnmappedFor(projectId, before) as UnmappedEntry[] | null;
+  } catch { /* no stored view to use: ask the pilot */ }
+  if (!saved) {
+    const base = await pilotIssues(before, { view: true });
+    if (base.status === 'ok' && base.unmapped) saved = base.unmapped;
+    else return { warnings: new Map(), compare: { unavailable: base.status === 'unavailable' ? base.message : 'no view of the saved project' } };
+  }
+  return { warnings: newUnmapped(candidate.unmapped, saved) };
+}
+
 export interface WriteChange { fileId: string | null; fileName: string; content: string }
 
 /**
@@ -157,7 +184,7 @@ export async function checkWrites(projectId: string, changes: readonly WriteChan
 
   let next: Awaited<ReturnType<typeof errorsOf>>;
   try {
-    next = await errorsOf(after, true);
+    next = await errorsOf(after, true, true);
   } catch (err) {
     return {
       ok: true, introduced: [], introducedCount: 0, preexistingCount: 0, checked: false,
@@ -169,6 +196,12 @@ export async function checkWrites(projectId: string, changes: readonly WriteChan
   const pilotState = (check: PilotCheck | null): GateResult['pilot'] =>
     check?.status === 'ok' ? 'ok' : { unavailable: check?.status === 'unavailable' ? check.message : 'not asked' };
   let pilot = pilotState(next.pilot);
+
+  const view = await newViewWarnings(projectId, next.pilot, before);
+  const withViewWarnings = {
+    ...(view.warnings.size ? { viewWarnings: view.warnings } : {}),
+    ...(view.compare ? { viewCompare: view.compare } : {}),
+  };
 
   let linked = false;
   try {
@@ -184,7 +217,7 @@ export async function checkWrites(projectId: string, changes: readonly WriteChan
 
   const total = [...next.byFile.values()].reduce((n, l) => n + l.length, 0);
   if (total === 0) {
-    return { ok: true, introduced: [], introducedCount: 0, preexistingCount: 0, pilot, checked: true, ...payandaNumbers };
+    return { ok: true, introduced: [], introducedCount: 0, preexistingCount: 0, pilot, checked: true, ...payandaNumbers, ...withViewWarnings };
   }
 
   // Some errors: compare with the project as saved.
@@ -241,7 +274,7 @@ export async function checkWrites(projectId: string, changes: readonly WriteChan
     }
   }
 
-  return { ok: introducedCount === 0, introduced, introducedCount, preexistingCount, pilot, checked: true, ...payandaNumbers };
+  return { ok: introducedCount === 0, introduced, introducedCount, preexistingCount, pilot, checked: true, ...payandaNumbers, ...withViewWarnings };
 }
 
 /** One line for a saved write's response. */
@@ -253,6 +286,10 @@ export function gateNote(g: GateResult): string {
     + (g.preexistingCount ? ` ${g.preexistingCount} error(s) the project already had remain.` : '')
     + (g.payandaNumbers && g.payandaNumbers !== 'ok'
       ? ` New part numbers were not checked with Payanda (${g.payandaNumbers.unavailable}); check them with get_diagnostics later.`
+      : '')
+    + viewWarningNote(g.viewWarnings ?? new Map())
+    + (g.viewCompare
+      ? `\nWarning (source "Görünüm"): this write adds constructs that Payanda's engineering view cannot read, but which of them are new could not be told (${g.viewCompare.unavailable}); run get_diagnostics on the file to see them.`
       : '');
 }
 

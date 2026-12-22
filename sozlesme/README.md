@@ -1,0 +1,11 @@
+# Systemodel'in arayüz sözleşmeleri
+
+| Yol | İçerik |
+| --- | --- |
+| `gorunum/v1/sema.json` | Mühendislik görünümü: uçlar ve yanıt tipleri (JSON Schema 2020-12) |
+| `gorunum/v1/ornek.json` | Elle yazılmış örnek yanıt |
+| `gorunum/v1/kullananlar/<platform>.json` | O platformun okuduğu alanlar |
+
+Kurallar: yanıt gönderilmeden önce şemaya izdüşürülür; v1 içinde yalnızca ekleme yapılır (silme ya da anlam
+değişikliği v2'dir); kullanan bilmediği alanı yok sayar; kullananlar dosyasındaki bir alanı şemadan kaldıran
+değişiklik testte kırılır. TypeScript tipleri: `packages/shared-types/src/engineering-view.ts`.

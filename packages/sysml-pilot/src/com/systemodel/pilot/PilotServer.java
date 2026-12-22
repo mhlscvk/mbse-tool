@@ -6,7 +6,9 @@
  *   GET  /health  -> {status: loading|ok, pilotVersion, idScheme, heapUsedMb, requests}
  *   POST /parse   -> body {namespace: uuid, files: [{name, content}], issuesOnly?: boolean, locate?: [id]}
  *                    response: see ModelExporter.run (issuesOnly: diagnostics only, no elements;
- *                    locate: the source ranges of those elements instead of the elements)
+ *                    locate: the source ranges of those elements instead of the elements;
+ *                    view: true | {projectId, commitId}: the engineering view instead (ViewExporter,
+ *                    sozlesme/gorunum/v1), plus status, files, issues)
  *   POST /library/elements -> body {ids: [uuid, ...]} (at most MAX_LIBRARY_IDS)
  *                    response {pilotVersion, elements: [LibraryIndex.summary], missing: [id]}:
  *                    standard library elements referenced from commits (see LibraryIndex)
@@ -65,7 +67,36 @@ public final class PilotServer {
 	private static volatile boolean libraryLost;
 	/** Library elements by id; built from the resources present right after the library load. */
 	private static volatile LibraryIndex libraryIndex;
-	private static final Object PARSE_LOCK = new Object();
+	/**
+	 * The pilot is not thread-safe: one request at a time. A fast request (engineering view, library
+	 * lookup) goes before the full exports that are waiting, so a view never queues behind a long
+	 * export that has not started yet; it only waits for the one that is running.
+	 */
+	static final class Gate {
+		private boolean busy;
+		private int fastWaiting;
+
+		synchronized void enter(boolean fast) {
+			if (fast) fastWaiting++;
+			boolean interrupted = false;
+			try {
+				while (busy || (!fast && fastWaiting > 0)) {
+					try { wait(); } catch (InterruptedException e) { interrupted = true; }
+				}
+				busy = true;
+			} finally {
+				if (fast) fastWaiting--;
+				if (interrupted) Thread.currentThread().interrupt();
+			}
+		}
+
+		synchronized void leave() {
+			busy = false;
+			notifyAll();
+		}
+	}
+
+	private static final Gate PARSE_GATE = new Gate();
 	private static final AtomicLong requests = new AtomicLong();
 	private static final Gson gson = new Gson();
 	private static final Gson gsonNulls = new com.google.gson.GsonBuilder().serializeNulls().create();
@@ -99,10 +130,13 @@ public final class PilotServer {
 			// Warm the library index (~15 s) in the background, so the first lookup does not wait.
 			Thread warm = new Thread(() -> {
 				long t1 = System.nanoTime();
-				synchronized (PARSE_LOCK) {
+				PARSE_GATE.enter(false);
+				try {
 					int n = index.size();
 					System.out.println("[sysml-pilot] library index: " + n + " elements in "
 							+ (System.nanoTime() - t1) / 1_000_000 + " ms");
+				} finally {
+					PARSE_GATE.leave();
 				}
 			}, "library-index");
 			warm.setDaemon(true);
@@ -150,12 +184,27 @@ public final class PilotServer {
 
 			UUID namespace;
 			boolean issuesOnly;
+			boolean view = false;
+			String viewProject = "", viewCommit = "";
 			Set<String> locate = null;
 			List<ModelExporter.InputFile> files = new ArrayList<>();
 			try {
 				JsonObject req = gson.fromJson(new String(body, StandardCharsets.UTF_8), JsonObject.class);
 				namespace = UUID.fromString(req.get("namespace").getAsString());
 				issuesOnly = req.has("issuesOnly") && req.get("issuesOnly").getAsBoolean();
+				if (req.has("view") && !req.get("view").isJsonNull()) {
+					// view: true, or {projectId, commitId} echoed into the view (see ViewExporter)
+					JsonElement v = req.get("view");
+					if (v.isJsonObject()) {
+						JsonObject vo = v.getAsJsonObject();
+						if (vo.has("projectId")) viewProject = vo.get("projectId").getAsString();
+						if (vo.has("commitId")) viewCommit = vo.get("commitId").getAsString();
+						view = true;
+					} else {
+						view = v.getAsBoolean();
+					}
+					if (view && (issuesOnly || req.has("locate"))) throw new IllegalArgumentException("view");
+				}
 				if (req.has("locate")) {
 					JsonArray ids = req.getAsJsonArray("locate");
 					if (ids.size() > MAX_LOCATE_IDS || issuesOnly) throw new IllegalArgumentException("locate");
@@ -174,7 +223,33 @@ public final class PilotServer {
 			}
 
 			requests.incrementAndGet();
-			synchronized (PARSE_LOCK) { // the pilot is not thread-safe
+			if (view) {
+				byte[] bytes = null;
+				PARSE_GATE.enter(true); // the pilot is not thread-safe; a view goes before waiting exports
+				try {
+					try {
+						bytes = gsonNulls.toJson(new ModelExporter(si).view(namespace, files, PILOT_VERSION, viewProject, viewCommit))
+								.getBytes(StandardCharsets.UTF_8);
+					} catch (Throwable t) {
+						System.err.println("[sysml-pilot] view failed: " + t);
+					}
+					if (!ModelExporter.libraryIntact(si)) restartAfterLibraryLoss();
+				} finally {
+					PARSE_GATE.leave();
+				}
+				if (bytes == null) {
+					send(ex, 500, error("View failed"));
+					return;
+				}
+				ex.getResponseHeaders().set("content-type", "application/json; charset=utf-8");
+				ex.sendResponseHeaders(200, bytes.length);
+				try (OutputStream os = ex.getResponseBody()) {
+					os.write(bytes);
+				}
+				return;
+			}
+			PARSE_GATE.enter(false); // the pilot is not thread-safe
+			try {
 				ex.getResponseHeaders().set("content-type", "application/json; charset=utf-8");
 				ex.sendResponseHeaders(200, 0); // chunked: elements are streamed
 				try (Writer w = new OutputStreamWriter(ex.getResponseBody(), StandardCharsets.UTF_8);
@@ -184,19 +259,23 @@ public final class PilotServer {
 					// Headers are already sent: the truncated body is rejected by the client as invalid JSON.
 					System.err.println("[sysml-pilot] parse failed: " + t);
 				}
-				if (!ModelExporter.libraryIntact(si)) {
-					// Never answer later requests from a damaged index: exit, PM2 restarts us.
-					libraryLost = true;
-					System.err.println("[sysml-pilot] standard library missing from the index after a request; exiting for restart");
-					Thread t = new Thread(() -> {
-						try { Thread.sleep(200); } catch (InterruptedException ignored) { }
-						System.exit(70);
-					});
-					t.setDaemon(true);
-					t.start();
-				}
+				if (!ModelExporter.libraryIntact(si)) restartAfterLibraryLoss();
+			} finally {
+				PARSE_GATE.leave();
 			}
 		}
+	}
+
+	/** Never answer later requests from a damaged index: exit, PM2 restarts us. */
+	private static void restartAfterLibraryLoss() {
+		libraryLost = true;
+		System.err.println("[sysml-pilot] standard library missing from the index after a request; exiting for restart");
+		Thread t = new Thread(() -> {
+			try { Thread.sleep(200); } catch (InterruptedException ignored) { }
+			System.exit(70);
+		});
+		t.setDaemon(true);
+		t.start();
 	}
 
 	private static void libraryElements(HttpExchange ex) throws IOException {
@@ -226,12 +305,15 @@ public final class PilotServer {
 
 			JsonArray elements = new JsonArray();
 			JsonArray missing = new JsonArray();
-			synchronized (PARSE_LOCK) { // the pilot is not thread-safe
+			PARSE_GATE.enter(true); // the pilot is not thread-safe; a lookup is quick and goes first
+			try {
 				for (String id : ids) {
 					org.omg.sysml.lang.sysml.Element e = index.find(id);
 					if (e == null) missing.add(id);
 					else elements.add(gsonNulls.toJsonTree(LibraryIndex.summary(e)));
 				}
+			} finally {
+				PARSE_GATE.leave();
 			}
 			JsonObject o = new JsonObject();
 			o.addProperty("pilotVersion", PILOT_VERSION);

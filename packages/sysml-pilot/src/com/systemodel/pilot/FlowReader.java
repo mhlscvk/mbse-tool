@@ -1,0 +1,525 @@
+/*
+ * Systemodel: behavior flows of the engineering view (sozlesme/gorunum/v1 -> partDefinitions[].flows).
+ *
+ * A flow is a part definition's `exhibit state x : T;` or `perform action y : T;` usage. Its content
+ * (states and their entry/do/exit, transitions with accept/at/after/when, if and do; actions with
+ * first/then, start/done, decide/merge/fork/join) is read from the Systems Modeling API JSON of the
+ * elements, the shape Payanda read before the view existed (payanda_mvp/davranis.py, of which this
+ * is the port; the golden models pin the equality). An expression that cannot be resolved is not
+ * hidden: it shows as "…".
+ *
+ * The JSON of an element is made when a flow first needs it (serializing every element of a project is
+ * what a full export costs, and a view must not). Only the request's own files (and PayandaCore) are
+ * indexed; a library element is looked up by its element id, and only for the name of a reference.
+ */
+package com.systemodel.pilot;
+
+import java.math.BigDecimal;
+import java.math.MathContext;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+
+import org.eclipse.emf.ecore.resource.Resource;
+import org.omg.sysml.lang.sysml.Element;
+
+final class FlowReader {
+
+	private static final int MAX_DEPTH = 4;
+	private static final String UNKNOWN = "…";
+	private static final Map<String, String> CONTROL = Map.of("DecisionNode", "decide", "MergeNode", "merge",
+			"ForkNode", "fork", "JoinNode", "join");
+	private static final Set<String> ACTION_TYPES = Set.of("ActionUsage", "PerformActionUsage", "AcceptActionUsage",
+			"SendActionUsage", "AssignmentActionUsage", "IfActionUsage", "WhileLoopActionUsage", "ForLoopActionUsage",
+			"CalculationUsage");
+	private static final Set<String> STATE_TYPES = Set.of("StateUsage", "ExhibitStateUsage");
+	private static final Set<String> BODY_TYPES = new HashSet<>();
+	static {
+		BODY_TYPES.addAll(STATE_TYPES);
+		BODY_TYPES.addAll(ACTION_TYPES);
+		BODY_TYPES.addAll(CONTROL.keySet());
+		BODY_TYPES.add("TransitionUsage");
+		BODY_TYPES.add("SuccessionAsUsage");
+	}
+
+	private final ModelExporter.Serializer serializer = new ModelExporter.Serializer();
+	private final List<Resource> resources = new ArrayList<>();
+	private final Map<String, Element> elements = new HashMap<>();          // element id -> element (the request's files)
+	private final Map<String, Map<String, Object>> json = new HashMap<>();  // made on demand, kept
+	private boolean dirty = true;                                           // elements may have appeared since the map was made
+	private Map<String, Element> outside;                                   // everything else the resource set holds (library)
+
+	FlowReader(Iterable<Resource> resources) {
+		for (Resource r : resources) this.resources.add(r);
+	}
+
+	// ── index: an element's JSON is made when the flow first needs it ──────────
+
+	private void refresh() {
+		if (!dirty) return;
+		dirty = false;
+		for (Resource r : resources) {
+			for (var it = r.getAllContents(); it.hasNext();) {
+				if (it.next() instanceof Element e && e.getElementId() != null) elements.putIfAbsent(e.getElementId(), e);
+			}
+		}
+	}
+
+	/** The element's API JSON by id; null for an element outside the request's files (the library). */
+	private Map<String, Object> byId(String id) {
+		if (id == null) return null;
+		Map<String, Object> hit = json.get(id);
+		if (hit != null) return hit;
+		Element e = elements.get(id);
+		if (e == null) {
+			refresh();      // serializing creates implicit elements (derived properties): look again once
+			e = elements.get(id);
+			if (e == null) return null;
+		}
+		try {
+			hit = serializer.toApi(e);
+		} catch (RuntimeException ex) {
+			return null;
+		}
+		dirty = true;
+		json.put(id, hit);
+		return hit;
+	}
+
+	private Element library(String id) {
+		if (outside == null) {
+			outside = new HashMap<>();
+			for (Resource r : resources) {
+				if (r.getResourceSet() == null) continue;
+				for (Resource other : r.getResourceSet().getResources()) {
+					for (var it = other.getAllContents(); it.hasNext();) {
+						if (it.next() instanceof Element e && e.getElementId() != null) outside.putIfAbsent(e.getElementId(), e);
+					}
+				}
+				break;
+			}
+		}
+		return outside.get(id);
+	}
+
+	// ── JSON helpers (the Python `.get`, `first`, `ix.get`, `ix.all`) ────────────
+
+	@SuppressWarnings("unchecked")
+	private static Map<String, Object> asMap(Object o) {
+		return o instanceof Map<?, ?> m ? (Map<String, Object>) m : null;
+	}
+
+	private static List<?> asList(Object o) {
+		if (o == null) return List.of();
+		return o instanceof List<?> l ? l : List.of(o);
+	}
+
+	private static String str(Object o) {
+		return o == null ? null : o.toString();
+	}
+
+	private static String type(Map<String, Object> e) {
+		return str(e.get("@type"));
+	}
+
+	private static String nameOf(Map<String, Object> e) {
+		if (e == null) return null;
+		Object d = e.get("declaredName");
+		if (d != null && !d.toString().isEmpty()) return d.toString();
+		Object n = e.get("name");
+		return n == null || n.toString().isEmpty() ? null : n.toString();
+	}
+
+	/** A reference (map with @id, list of them, or an id) is resolved to the element's JSON, else null. */
+	private Map<String, Object> get(Object ref) {
+		if (ref instanceof List<?> l) ref = l.isEmpty() ? null : l.get(0);
+		if (ref == null) return null;
+		Map<String, Object> m = asMap(ref);
+		Object id = m != null ? m.get("@id") : ref;
+		return id == null ? null : byId(id.toString());
+	}
+
+	private Map<String, Object> first(Object v) {
+		return get(v);
+	}
+
+	/** The first reference of a list (or the single value) as it is, resolved later. */
+	private static Object firstRef(Object v) {
+		if (v instanceof List<?> l) return l.isEmpty() ? null : l.get(0);
+		return v;
+	}
+
+	private List<Map<String, Object>> all(Object refs) {
+		List<Map<String, Object>> out = new ArrayList<>();
+		for (Object r : asList(refs)) {
+			Map<String, Object> m = asMap(r);
+			Object id = m != null ? m.get("@id") : null;
+			Map<String, Object> el = id == null ? null : byId(id.toString());
+			if (el != null) out.add(el);
+		}
+		return out;
+	}
+
+	private String refName(Object ref) {
+		Map<String, Object> el = get(ref);
+		if (el != null) return nameOf(el);
+		Map<String, Object> m = asMap(ref);
+		Object id = m != null ? m.get("@id") : ref;
+		Element lib = id == null ? null : library(id.toString());
+		if (lib == null) return null;
+		return lib.getDeclaredName() != null ? lib.getDeclaredName() : lib.getName();
+	}
+
+	// ── expressions ──────────────────────────────────────────────────────────
+
+	private Map<String, Object> value(Map<String, Object> feature) {
+		if (feature == null) return null;
+		for (Map<String, Object> r : all(feature.get("ownedRelationship"))) {
+			if ("FeatureValue".equals(type(r))) return get(r.get("value"));
+		}
+		return null;
+	}
+
+	private String featurePath(Object ref) {
+		Map<String, Object> el = get(ref);
+		if (el == null) return ref != null ? refName(ref) : null;
+		List<?> chain = asList(el.get("chainingFeature"));
+		if (!chain.isEmpty()) {
+			List<String> parts = new ArrayList<>();
+			for (Object c : chain) {
+				String n = nameOf(get(c));
+				parts.add(n != null ? n : UNKNOWN);
+			}
+			return String.join(".", parts);
+		}
+		return nameOf(el);
+	}
+
+	private List<String> args(Map<String, Object> e) {
+		List<String> out = new ArrayList<>();
+		for (Map<String, Object> a : all(e.get("argument"))) out.add(expr(a, 0));
+		return out;
+	}
+
+	private static String number(Object v) {
+		if (v instanceof Number n) {
+			double d = n.doubleValue();
+			if (Double.isNaN(d) || Double.isInfinite(d)) return String.valueOf(d);
+			if (d == Math.rint(d) && Math.abs(d) < 1e6) return String.valueOf((long) d);
+			String s = new BigDecimal(d).round(new MathContext(6)).stripTrailingZeros().toPlainString();
+			return s;
+		}
+		return String.valueOf(v);
+	}
+
+	String expr(Map<String, Object> e, int depth) {
+		if (e == null || depth > 12) return UNKNOWN;
+		String t = type(e);
+		switch (t == null ? "" : t) {
+			case "LiteralBoolean":
+				return Boolean.TRUE.equals(e.get("value")) ? "true" : "false";
+			case "LiteralString":
+				return "\"" + e.get("value") + "\"";
+			case "LiteralInteger":
+			case "LiteralRational":
+				return number(e.get("value"));
+			case "LiteralInfinity":
+				return "*";
+			case "NullExpression":
+				return "null";
+			case "FeatureReferenceExpression": {
+				String p = featurePath(firstRef(e.get("referent")));
+				return p != null ? p : UNKNOWN;
+			}
+			case "FeatureChainExpression": {
+				List<Map<String, Object>> as = all(e.get("argument"));
+				String src = !as.isEmpty() ? expr(as.get(0), depth + 1) : operand(e, depth);
+				String tf = featurePath(firstRef(e.get("targetFeature")));
+				return src + "." + (tf != null ? tf : UNKNOWN);
+			}
+			case "ConstructorExpression": {
+				String p = featurePath(firstRef(e.get("instantiatedType")));
+				return p != null ? p : UNKNOWN;
+			}
+			case "TriggerInvocationExpression": {
+				List<String> a = args(e);
+				String kind = e.get("kind") == null ? "" : e.get("kind").toString();
+				return (kind + " " + (!a.isEmpty() ? a.get(0) : operand(e, depth))).strip();
+			}
+			case "OperatorExpression": {
+				String op = str(e.get("operator"));
+				List<String> a = new ArrayList<>();
+				for (Map<String, Object> x : all(e.get("argument"))) a.add(expr(x, depth + 1));
+				if ("[".equals(op) && a.size() == 2) return a.get(0) + " [" + a.get(1) + "]";
+				if (a.size() == 1) {
+					boolean alpha = op != null && !op.isEmpty() && op.chars().allMatch(Character::isLetter);
+					return alpha ? op + " " + a.get(0) : (op == null ? "None" : op) + a.get(0);
+				}
+				return a.isEmpty() ? UNKNOWN : String.join(" " + op + " ", a);
+			}
+			case "InvocationExpression": {
+				Object fnRef = e.get("function");
+				if (fnRef == null || (fnRef instanceof List<?> l && l.isEmpty())) fnRef = e.get("instantiatedType");
+				String fn = featurePath(firstRef(fnRef));
+				return (fn != null ? fn : UNKNOWN) + "(" + String.join(", ", args(e)) + ")";
+			}
+			default:
+				return e.get("declaredName") != null && !e.get("declaredName").toString().isEmpty()
+						? nameOf(e) : UNKNOWN;
+		}
+	}
+
+	/** Without `argument`: the expression bound to the first parameter (the source of a chain expression). */
+	private String operand(Map<String, Object> e, int depth) {
+		for (Map<String, Object> f : all(e.get("ownedFeature"))) {
+			Map<String, Object> v = value(f);
+			if (v != null) return expr(v, depth + 1);
+		}
+		return UNKNOWN;
+	}
+
+	// ── action and trigger text ──────────────────────────────────────────────
+
+	private String actionText(Map<String, Object> a) {
+		if (a == null) return null;
+		String t = type(a);
+		if ("SendActionUsage".equals(t)) {
+			Map<String, Object> payload = get(firstRef(a.get("payloadArgument")));
+			Map<String, Object> to = get(firstRef(a.get("receiverArgument")));
+			Map<String, Object> via = get(firstRef(a.get("senderArgument")));
+			String out = "send " + (payload != null ? expr(payload, 0) : UNKNOWN);
+			out += via != null ? " via " + expr(via, 0) : "";
+			return out + (to != null ? " to " + expr(to, 0) : "");
+		}
+		if ("AssignmentActionUsage".equals(t)) {
+			String target = featurePath(firstRef(a.get("referent")));
+			if (target == null) target = UNKNOWN;
+			Map<String, Object> owner = get(firstRef(a.get("targetArgument")));
+			if (owner != null && !target.contains(".")) target = expr(owner, 0) + "." + target;
+			Map<String, Object> v = get(firstRef(a.get("valueExpression")));
+			return "assign " + target + " := " + (v != null ? expr(v, 0) : UNKNOWN);
+		}
+		Map<String, Object> rs = get(firstRef(a.get("ownedReferenceSubsetting")));
+		if (rs != null) return featurePath(firstRef(rs.get("referencedFeature")));
+		Object dn = a.get("declaredName");
+		if (dn != null && !dn.toString().isEmpty()) return dn.toString();
+		List<String> nested = new ArrayList<>();
+		for (Map<String, Object> x : all(a.get("ownedFeature"))) {
+			if (ACTION_TYPES.contains(type(x))) {
+				String s = actionText(x);
+				if (s != null) nested.add(s);   // Python: any(nested) -> join of the truthy ones
+			}
+		}
+		nested.removeIf(String::isEmpty);
+		if (!nested.isEmpty()) return String.join("; ", nested);
+		for (Map<String, Object> d : all(a.get("actionDefinition"))) return nameOf(d);
+		return null;
+	}
+
+	private String triggerText(Map<String, Object> a) {
+		if (a == null) return null;
+		Map<String, Object> p = get(firstRef(a.get("payloadParameter")));
+		Map<String, Object> v = value(p);
+		if (v != null) return expr(v, 0);
+		String name;
+		List<Map<String, Object>> types = p != null && p.get("type") != null ? all(p.get("type")) : List.of();
+		if (!types.isEmpty()) name = nameOf(types.get(0));
+		else name = p == null ? null : (p.get("declaredName") != null ? p.get("declaredName").toString() : null);
+		Map<String, Object> port = get(firstRef(a.get("receiverArgument")));
+		if (name == null) return UNKNOWN;
+		return port != null ? name + " via " + expr(port, 0) : name;
+	}
+
+	// ── flow ─────────────────────────────────────────────────────────────────
+
+	private Map<String, Object> definitionOf(Map<String, Object> usage, String kind) {
+		String[] keys = "state".equals(kind) ? new String[] { "stateDefinition", "actionDefinition", "definition" }
+				: new String[] { "actionDefinition", "definition" };
+		String want = "state".equals(kind) ? "StateDefinition" : "ActionDefinition";
+		for (String k : keys) {
+			for (Map<String, Object> d : all(usage.get(k))) if (want.equals(type(d))) return d;
+		}
+		return null;
+	}
+
+	private boolean hasBody(Map<String, Object> el) {
+		for (Map<String, Object> m : all(el.get("ownedFeature"))) if (BODY_TYPES.contains(type(m))) return true;
+		return false;
+	}
+
+	/** The flow of an element of the model (null when its JSON could not be made). */
+	Map<String, Object> flow(Element usage) {
+		Map<String, Object> u = byId(usage.getElementId());
+		if (u == null) return null;
+		return flow(u);
+	}
+
+	private Map<String, Object> flow(Map<String, Object> usage) {
+		String kind = STATE_TYPES.contains(type(usage)) ? "state" : "action";
+		Map<String, Object> target = usage;
+		Map<String, Object> rs = get(firstRef(usage.get("ownedReferenceSubsetting")));
+		if (rs != null && !hasBody(usage)) {
+			Map<String, Object> t = get(firstRef(rs.get("referencedFeature")));
+			if (t != null) target = t;
+		}
+		Map<String, Object> d = definitionOf(target, kind);
+		Map<String, Object> body = hasBody(target) || d == null ? target : d;
+		String doc = null;
+		List<Map<String, Object>> docs = all(body.get("documentation"));
+		if (!docs.isEmpty() && docs.get(0).get("body") != null && !docs.get(0).get("body").toString().isEmpty()) {
+			doc = String.join(" ", docs.get(0).get("body").toString().strip().split("\\s+"));
+		}
+		Map<String, Object> out = new LinkedHashMap<>();
+		String n = nameOf(usage);
+		out.put("name", n != null ? n : nameOf(target));
+		out.put("kind", kind);
+		out.put("definition", nameOf(d));
+		out.put("doc", doc);
+		out.put("initial", null);
+		out.put("parallel", false);
+		List<Map<String, Object>> nodes = new ArrayList<>(), edges = new ArrayList<>();
+		out.put("nodes", nodes);
+		out.put("edges", edges);
+		Map<String, String> ids = new HashMap<>();
+		out.put("initial", read(body, kind, nodes, edges, ids, null, 0));
+		out.put("parallel", Boolean.TRUE.equals(body.get("isParallel")));
+		return out;
+	}
+
+	private String read(Map<String, Object> body, String kind, List<Map<String, Object>> nodes,
+			List<Map<String, Object>> edges, Map<String, String> ids, String parent, int depth) {
+		List<Map<String, Object>> members = all(body.get("ownedFeature"));
+		Set<String> special = new HashSet<>();
+		for (String k : new String[] { "entryAction", "doAction", "exitAction" }) {
+			Map<String, Object> x = get(firstRef(body.get(k)));
+			if (x != null) special.add(str(x.get("@id")));
+		}
+		String prefix = parent != null ? parent + "." : "";
+		for (Map<String, Object> m : members) {
+			String t = type(m);
+			if (special.contains(str(m.get("@id")))) continue;
+			String nk;
+			if (STATE_TYPES.contains(t)) nk = "state";
+			else if (CONTROL.containsKey(t)) nk = CONTROL.get(t);
+			else if (ACTION_TYPES.contains(t) && "action".equals(kind)) nk = "action";
+			else continue;
+			String nm = nameOf(m);
+			String base = prefix + (nm != null ? nm : nk + (nodes.size() + 1));
+			String nid = base;
+			int i = 2;
+			while (hasNode(nodes, nid)) {
+				nid = base + "~" + i;
+				i++;
+			}
+			ids.put(str(m.get("@id")), nid);
+			Map<String, Object> d = ("state".equals(nk) || "action".equals(nk)) ? definitionOf(m, nk) : null;
+			Map<String, Object> node = new LinkedHashMap<>();
+			node.put("id", nid);
+			String label = nm != null ? nm : actionText(m);
+			node.put("name", label != null && !label.isEmpty() ? label : nk);
+			node.put("kind", nk);
+			node.put("type", nameOf(d));
+			node.put("parent", parent);
+			if ("state".equals(nk)) {
+				String[][] parts = { { "entry", "entryAction" }, { "do", "doAction" }, { "exit", "exitAction" } };
+				for (String[] p : parts) {
+					String text = actionText(get(firstRef(m.get(p[1]))));
+					if (text != null && !text.isEmpty()) node.put(p[0], text);
+				}
+			}
+			nodes.add(node);
+			if ("state".equals(nk) && depth < MAX_DEPTH) {
+				Map<String, Object> inner = hasBody(m) ? m : d;
+				if (inner != null && inner != body && hasBody(inner)) {
+					String start = read(inner, kind, nodes, edges, ids, nid, depth + 1);
+					if (start != null) node.put("initial", start);
+					if (Boolean.TRUE.equals(inner.get("isParallel"))) node.put("parallel", true);
+				}
+			}
+		}
+		String initial = null;
+		for (Map<String, Object> m : members) {
+			String t = type(m);
+			if ("SuccessionAsUsage".equals(t)) {
+				String[] ends = ends(m);
+				if (ends[0] != null && special.contains(ends[0]) && "state".equals(kind)) {
+					if (ids.get(ends[1]) != null) initial = ids.get(ends[1]);
+					continue;
+				}
+				edge(nodes, edges, ids, prefix, parent, m, ends[0], ends[1], kind);
+			} else if ("TransitionUsage".equals(t)) {
+				String[] ends = ends(m);
+				edge(nodes, edges, ids, prefix, parent, m, ends[0], ends[1], kind);
+			}
+		}
+		if ("action".equals(kind)) {
+			List<String> own = new ArrayList<>();
+			for (Map<String, Object> n : nodes) if (Objects_equals(n.get("parent"), parent)) own.add(str(n.get("id")));
+			String start = prefix + "start";
+			if (own.contains(start)) return start;
+			Set<String> targets = new HashSet<>();
+			for (Map<String, Object> e : edges) targets.add(str(e.get("to")));
+			List<String> heads = new ArrayList<>();
+			for (String n : own) if (!targets.contains(n)) heads.add(n);
+			// Python: `heads[0] if heads and len(heads) < len(own) or len(own) == 1 else None`
+			boolean ok = (!heads.isEmpty() && heads.size() < own.size()) || own.size() == 1;
+			return ok ? (heads.isEmpty() ? null : heads.get(0)) : null;
+		}
+		return initial;
+	}
+
+	private static boolean Objects_equals(Object a, Object b) {
+		return a == null ? b == null : a.equals(b);
+	}
+
+	private static boolean hasNode(List<Map<String, Object>> nodes, String id) {
+		for (Map<String, Object> n : nodes) if (id.equals(n.get("id"))) return true;
+		return false;
+	}
+
+	private String[] ends(Map<String, Object> m) {
+		Map<String, Object> a = asMap(firstRef(m.get("source"))), b = asMap(firstRef(m.get("target")));
+		return new String[] { a == null ? null : str(a.get("@id")), b == null ? null : str(b.get("@id")) };
+	}
+
+	/** An end that is not in this flow means the library's `start` (source) or `done` (target) of an action. */
+	private void edge(List<Map<String, Object>> nodes, List<Map<String, Object>> edges, Map<String, String> ids,
+			String prefix, String parent, Map<String, Object> m, String src, String dst, String kind) {
+		String a = src == null ? null : ids.get(src), b = dst == null ? null : ids.get(dst);
+		if ("action".equals(kind)) {
+			if (a == null && src != null && byId(src) == null) a = virtual(nodes, prefix, parent, "start");
+			if (b == null && dst != null && byId(dst) == null) b = virtual(nodes, prefix, parent, "done");
+		}
+		if (a == null || b == null) return;
+		Map<String, Object> trig = get(firstRef(m.get("triggerAction")));
+		Map<String, Object> guard = get(firstRef(m.get("guardExpression")));
+		Map<String, Object> effect = get(firstRef(m.get("effectAction")));
+		Map<String, Object> e = new LinkedHashMap<>();
+		e.put("id", "e" + (edges.size() + 1));
+		e.put("name", m.get("declaredName"));
+		e.put("from", a);
+		e.put("to", b);
+		e.put("trigger", triggerText(trig));
+		e.put("guard", guard != null ? expr(guard, 0) : null);
+		e.put("effect", actionText(effect));
+		edges.add(e);
+	}
+
+	private static String virtual(List<Map<String, Object>> nodes, String prefix, String parent, String kind) {
+		String nid = prefix + kind;
+		if (!hasNode(nodes, nid)) {
+			Map<String, Object> n = new LinkedHashMap<>();
+			n.put("id", nid);
+			n.put("name", kind);
+			n.put("kind", kind);
+			n.put("type", null);
+			n.put("parent", parent);
+			nodes.add(n);
+		}
+		return nid;
+	}
+}

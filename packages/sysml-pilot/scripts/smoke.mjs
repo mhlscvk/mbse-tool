@@ -275,5 +275,68 @@ check((await waitReady()).status === 'ok', 'service healthy after library-name c
   check(dirs >= 10 && errors === 0, `repo examples parse without pilot errors (${dirs} folders, ${errors} errors)`);
 }
 
+// Engineering view (view: true | {projectId, commitId}): ViewExporter, contract sozlesme/gorunum/v1.
+{
+  const v1 = await parse(files, { view: { projectId: 'p-1', commitId: 'c-1' } });
+  const v2 = await parse(files, { view: { projectId: 'p-1', commitId: 'c-1' } });
+  const strip = ({ ms, ...rest }) => JSON.stringify(rest);
+  check(v1.viewVersion === '1' && v1.projectId === 'p-1' && v1.commitId === 'c-1' && v1.pilotVersion === health.pilotVersion,
+    'view: version, project, commit and pilot version are echoed');
+  check(v1.elements === undefined && v1.status === 'ok' && Array.isArray(v1.issues), 'view: verdict next to the view, no elements');
+  check(strip(v1) === strip(v2), 'view: same input gives byte-identical output (deterministic)');
+  const pod1 = v1.partDefinitions.find(p => p.name === 'Pod');
+  check(!!pod1 && pod1.id === pod['@id'], 'view: Pod part definition carries the same @id as the element export');
+  check(pod1?.attributes.some(a => a.name === 'massBudget' && a.value === 4.5 && a.unit === 'kg'), 'view: attribute value 4.5 [kg] read as number and unit');
+  check(pod1?.usages.some(u => u.name === 'connector' && u.multiplicity === 3 && u.definition?.name === 'Plug'), 'view: usage connector[3] : Plug');
+  check(v1.relations.filter(r => r.kind === 'satisfy').length === 2 && v1.relations.filter(r => r.kind === 'allocate').length === 1,
+    'view: 2 satisfy and 1 allocate relations');
+  check(v1.requirementDefinitions.some(r => r.shortName === 'POD-001' && /4\.5 kg/.test(r.doc ?? '')), 'view: requirement definition short name and doc');
+  check(v1.actionDefinitions.some(a => a.name === 'ConditionPower') && v1.actions.some(a => a.name === 'conditionPower'), 'view: action definition and action');
+  const names = v1.partDefinitions.map(p => p.qualifiedName);
+  check(JSON.stringify(names) === JSON.stringify([...names].sort()), 'view: lists are sorted by qualified name');
+  // a file with errors is left out of the view and reported
+  const bad = await parse([...files, { name: 'Broken.sysml', content: 'package Broken { part def X : ; }' }], { view: true });
+  check(bad.status === 'partial' && bad.files.some(f => f.name === 'Broken.sysml' && f.status === 'failed')
+    && !bad.partDefinitions.some(p => p.qualifiedName.startsWith('Broken')), 'view: failed file is reported and left out');
+  const both = await fetch(`${url}/parse`, { method: 'POST',
+    headers: { 'content-type': 'application/json', ...(token ? { 'x-internal-token': token } : {}) },
+    body: JSON.stringify({ namespace: NS, files, view: true, issuesOnly: true }) });
+  check(both.status === 400, `view with issuesOnly is refused (HTTP ${both.status})`);
+  check((await (await fetch(`${url}/health`)).json()).status === 'ok', 'view: service still healthy');
+
+  // behavior flows (partDefinitions[].flows): state machine and action flow read as text
+  const beh = await parse([{ name: 'Beh.sysml', content: [
+    'package Beh {',
+    '  private import ScalarValues::*;',
+    '  action def Work; action def Stop;',
+    '  item def Cmd;',
+    '  state def Modes {',
+    '    entry; then off;',
+    '    state off;',
+    '    state on { entry action start : Work; exit action halt : Stop; }',
+    '    transition go first off accept Cmd if true then on;',
+    '    transition back first on accept Cmd then off;',
+    '  }',
+    '  action def Run { action w : Work; first start; then w; then done; }',
+    '  part def Machine {',
+    '    exhibit state modes : Modes;',
+    '    perform action run : Run;',
+    '    action loose : Work;',
+    '  }',
+    '}'].join('\n') }], { view: true });
+  const mach = beh.partDefinitions.find(p => p.name === 'Machine');
+  const modes = mach?.flows.find(f => f.name === 'modes');
+  check(beh.status === 'ok' && mach?.flows.length === 3, 'view: flows of a part definition (exhibit state, perform action, action) in declaration order');
+  check(modes?.kind === 'state' && modes.definition === 'Modes' && modes.initial === 'off'
+    && modes.nodes.length === 2 && modes.nodes.find(n => n.id === 'on')?.entry === 'start'
+    && modes.edges.some(e => e.name === 'go' && e.from === 'off' && e.to === 'on' && e.trigger === 'Cmd' && e.guard === 'true'),
+    'view: state flow has nodes, entry/exit, initial state, trigger and guard');
+  const run = mach?.flows.find(f => f.name === 'run');
+  check(run?.kind === 'action' && run.initial === 'start' && run.nodes.some(n => n.kind === 'done')
+    && run.edges.length === 2, 'view: action flow has start and done');
+  check(mach?.actions.find(a => a.name === 'run')?.actionDefinition?.name === 'Run'
+    && mach?.actions.find(a => a.name === 'loose')?.actionDefinition?.name === 'Work', 'view: actionDefinition of an action is its type');
+}
+
 console.log(failed ?`\n${failed} check(s) FAILED` : '\nALL SMOKE CHECKS PASSED');
 process.exit(failed ? 1 : 0);

@@ -7,14 +7,17 @@ vi.mock('../db.js', () => ({
   },
 }));
 vi.mock('../mcp/events.js', () => ({ mcpEvents: { emitFileChange: vi.fn() } }));
+vi.mock('./engineering-view.js', () => ({ storedUnmappedFor: vi.fn() }));
 vi.mock('./pilot-diagnostics.js', () => ({ PILOT_SOURCE: 'SysML Pilot', pilotIssues: vi.fn() }));
 
 import { prisma } from '../db.js';
 import { pilotIssues } from './pilot-diagnostics.js';
+import { storedUnmappedFor } from './engineering-view.js';
 import { checkWrite, checkWrites, gateNote, gateRefusal, NEW_FILE_KEY } from './write-gate.js';
 
 const mock = prisma as any;
 const mockPilot = pilotIssues as ReturnType<typeof vi.fn>;
+const mockStored = storedUnmappedFor as ReturnType<typeof vi.fn>;
 const fetchMock = vi.fn();
 
 const err = (line: number, message: string) => ({ severity: 'error', message, line, column: 3, endLine: line, endColumn: 9 });
@@ -42,6 +45,7 @@ const STORED = [
 
 beforeEach(() => {
   vi.clearAllMocks();
+  mockStored.mockResolvedValue(null);
   vi.stubGlobal('fetch', fetchMock);
   mock.sysMLFile.findMany.mockResolvedValue(STORED);
   serviceErrors(() => []);
@@ -227,3 +231,69 @@ describe('checkWrite in a project linked to Payanda', () => {
   });
 });
 
+describe('view warnings (engineering view, step 4)', () => {
+  const unmapped = (name: string, file: string) => ({ id: 'x', kind: 'PortDefinition', reason: 'unsupported-kind', owner: 'Device', name, loc: { file, line: 4, column: 3 } });
+  /** Pilot answers with `entries` when asked for the view (candidate: content contains PORT; saved project: none unless `saved`). */
+  function viewPilot(saved: ReturnType<typeof unmapped>[]) {
+    mockPilot.mockImplementation(async (files: { name: string; content: string }[], opts?: { view?: boolean }) => ({
+      status: 'ok', pilotVersion: '0.63.1', byFile: new Map(files.map(f => [f.name, []])),
+      ...(opts?.view ? { unmapped: files.some(f => f.content.includes('PORT'))
+        ? (saved.length ? saved : [unmapped('p1', 'f1')]) : saved } : {}),
+    }));
+  }
+  const withPort = STORED[0].content + '\n// PORT';
+
+  it('a write that adds an unreadable construct is saved, with a warning in the note', async () => {
+    viewPilot([]);
+    const g = await checkWrite('p1', { fileId: 'f1', fileName: 'Device.sysml', content: withPort });
+    expect(g.ok).toBe(true);
+    expect(g.viewWarnings?.get('f1')?.[0]).toMatchObject({ severity: 'warning', source: 'Görünüm', line: 4 });
+    expect(gateNote(g)).toContain('Warning (source "Görünüm"): 1 new construct');
+    expect(gateNote(g)).toContain('PortDefinition "p1" in Device');
+    // candidate asked with view, then the saved project to tell what is new
+    expect(mockPilot.mock.calls.map(c => c[1])).toEqual([{ view: true }, { view: true }]); // no stored view: the pilot is the fallback
+  });
+
+  it('constructs the project already had are not new', async () => {
+    viewPilot([unmapped('p1', 'f1')]);
+    const g = await checkWrite('p1', { fileId: 'f1', fileName: 'Device.sysml', content: withPort });
+    expect(g.viewWarnings).toBeUndefined();
+    expect(gateNote(g)).not.toContain('Görünüm');
+  });
+
+  it('a clean write asks the pilot once and adds no warning', async () => {
+    viewPilot([]);
+    const g = await checkWrite('p1', { fileId: 'f1', fileName: 'Device.sysml', content: STORED[0].content + '\n' });
+    expect(g.viewWarnings).toBeUndefined();
+    expect(mockPilot).toHaveBeenCalledTimes(1);
+  });
+
+  it('compares with the stored view of the newest commit and asks the pilot only once', async () => {
+    viewPilot([]);
+    mockStored.mockResolvedValue([]);
+    const g = await checkWrite('p1', { fileId: 'f1', fileName: 'Device.sysml', content: withPort });
+    expect(g.viewWarnings?.get('f1')).toHaveLength(1);
+    expect(mockPilot).toHaveBeenCalledTimes(1);
+    expect(mockStored).toHaveBeenCalledWith('p1', expect.arrayContaining([expect.objectContaining({ name: 'f1' })]));
+  });
+
+  it('a stored view that already has the construct leaves no warning', async () => {
+    viewPilot([]);
+    mockStored.mockResolvedValue([unmapped('p1', 'f1')]);
+    const g = await checkWrite('p1', { fileId: 'f1', fileName: 'Device.sysml', content: withPort });
+    expect(g.viewWarnings).toBeUndefined();
+    expect(g.viewCompare).toBeUndefined();
+  });
+
+  it('no stored view and no pilot: the response says the comparison could not be made, never silence', async () => {
+    let call = 0;
+    mockPilot.mockImplementation(async (files: { name: string; content: string }[]) => (++call === 1
+      ? { status: 'ok', pilotVersion: '0.63.1', byFile: new Map(files.map(f => [f.name, []])), unmapped: [unmapped('p1', 'f1')] }
+      : { status: 'unavailable', message: 'busy' }));
+    const g = await checkWrite('p1', { fileId: 'f1', fileName: 'Device.sysml', content: withPort });
+    expect(g.ok).toBe(true);
+    expect(g.viewWarnings).toBeUndefined();
+    expect(g.viewCompare).toEqual({ unavailable: 'busy' });
+    expect(gateNote(g)).toContain('could not be told (busy)');
+  });
+});

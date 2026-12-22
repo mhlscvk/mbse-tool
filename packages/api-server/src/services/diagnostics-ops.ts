@@ -29,6 +29,7 @@ import {
 import { NotFound, BadRequest, ServiceUnavailable } from '../lib/errors.js';
 import { readFileWithAccessCheck, sanitizeFileName, assertContentSize } from './file-ops.js';
 import { pilotIssues, PILOT_SOURCE, type PilotCheck } from './pilot-diagnostics.js';
+import { unmappedOfFile } from './view-warnings.js';
 import { payandaChecks, payandaChecksApply } from './payanda-checks.js';
 import { addHints } from './diagnostic-hints.js';
 
@@ -225,11 +226,12 @@ export async function diagnoseStoredFile(
   const wire = files.map(f => ({ name: f.id, content: f.content }));
   const [result, pilot, payanda] = await Promise.all([
     requestDiagnostics(wire, [fileId]),
-    opts.pilot ? pilotIssues(wire) : Promise.resolve(null),
+    opts.pilot ? pilotIssues(wire, { view: true }) : Promise.resolve(null),
     payandaFor(projectId, files.map(f => ({ key: f.id, name: f.name, content: f.content })), [fileId]),
   ]);
   const raw: SourcedDiagnostic[] = [
     ...(result.get(fileId) ?? []), ...pilotFor(pilot, fileId), ...(payanda.get(fileId) ?? []),
+    ...(pilot?.status === 'ok' ? unmappedOfFile(pilot.unmapped ?? [], fileId) : []),
   ];
   const formatted = formatDiagnostics(raw, fileId, fileName, limit);
   formatted.diagnostics = addHints(formatted.diagnostics, files.find(f => f.id === fileId)?.content ?? '');
@@ -301,11 +303,14 @@ export async function validateContent(
 
   const [systemodel, pilot, payanda] = await Promise.all([
     requestDiagnostics(wire),
-    pilotIssues(wire),
+    pilotIssues(wire, { view: true }),
     payandaFor(input.projectId, wire.map(f => ({ key: f.name, name: nameByKey.get(f.name)?.name ?? targetName, content: f.content })), [targetKey]),
   ]);
   const result = mergeSources(systemodel, pilot);
-  const formattedMain = formatDiagnostics([...(result.get(targetKey) ?? []), ...(payanda.get(targetKey) ?? [])], target?.id ?? null, targetName);
+  const formattedMain = formatDiagnostics([
+    ...(result.get(targetKey) ?? []), ...(payanda.get(targetKey) ?? []),
+    ...(pilot.status === 'ok' ? unmappedOfFile(pilot.unmapped ?? [], targetKey) : []),
+  ], target?.id ?? null, targetName);
   formattedMain.diagnostics = addHints(formattedMain.diagnostics, input.content);
   const main = { ...formattedMain, pilot: pilotStatus(pilot, targetKey) };
 

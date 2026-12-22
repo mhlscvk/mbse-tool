@@ -22,6 +22,7 @@ import elementLockRoutes from './routes/element-locks.js';
 import notificationRoutes from './routes/notifications.js';
 import healthRoutes from './routes/health.js';
 import sysmlApiRoutes from './routes/sysml-api.js';
+import gorunumRoutes from './routes/gorunum.js';
 import payandaRoutes from './routes/payanda.js';
 import diagramRoutes from './routes/diagram.js';
 import { setProjectChangeHandler } from './services/project-change.js';
@@ -192,6 +193,8 @@ app.use('/api/notifications', apiLimiter, notificationRoutes);
 app.use('/api/users', apiLimiter, userRoutes);
 // Standard SysML v2 API (read-only): OMG Systems Modeling API and Services 1.0
 app.use('/api/sysml/v2', apiLimiter, sysmlApiRoutes);
+// Engineering view of a commit (sozlesme/gorunum/v1), read by Payanda
+app.use('/api/gorunum/v1', apiLimiter, gorunumRoutes);
 // Payanda plm → model metadata write-back (payanda:metadata-write tokens only)
 app.use('/api/payanda/v1', apiLimiter, payandaRoutes);
 
