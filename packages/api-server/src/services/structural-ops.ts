@@ -29,6 +29,7 @@ import { similarNames } from './diagnostic-hints.js';
 import { issuePartNumber } from './payanda-numbers.js';
 import { checkWrites, type GateResult } from './write-gate.js';
 import { pilotIssues } from './pilot-diagnostics.js';
+import { savedViewFor } from './engineering-view.js';
 import { resolvedView, type ResolvedView, type ViewPartDef } from './view-model.js';
 import { updateFilesContent, assertContentSize } from './file-ops.js';
 
@@ -148,8 +149,13 @@ export function buildModel(projectId: string, files: readonly { id: string; name
 
 async function loadModel(projectId: string): Promise<Model> {
   const files = await loadProjectFiles(projectId);
-  const check = await pilotIssues(files.map(f => ({ name: f.id, content: f.content })), { view: true });
-  return { ...buildModel(projectId, files), resolved: resolvedView(check) };
+  const wire = files.map(f => ({ name: f.id, content: f.content }));
+  let resolved: ResolvedView | null = null;
+  try {
+    resolved = await savedViewFor(projectId, wire);
+  } catch { /* no stored view to use: ask the pilot */ }
+  resolved ??= resolvedView(await pilotIssues(wire, { view: true }));
+  return { ...buildModel(projectId, files), resolved };
 }
 
 /** Said in a change's summary when the names could not be resolved by the pilot. */

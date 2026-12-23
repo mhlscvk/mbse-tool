@@ -10,12 +10,14 @@ import { describe, it, expect, vi } from 'vitest';
 vi.mock('../db.js', () => ({ prisma: { user: { findUnique: vi.fn() } } }));
 vi.mock('./diagnostics-ops.js', () => ({ loadProjectFiles: vi.fn() }));
 vi.mock('./pilot-diagnostics.js', () => ({ pilotIssues: vi.fn() }));
+vi.mock('./engineering-view.js', () => ({ savedViewFor: vi.fn() }));
 vi.mock('./payanda-numbers.js', () => ({ issuePartNumber: vi.fn() }));
 vi.mock('./write-gate.js', () => ({ checkWrites: vi.fn() }));
 vi.mock('./file-ops.js', () => ({ updateFilesContent: vi.fn(), assertContentSize: vi.fn() }));
 
 import { loadProjectFiles } from './diagnostics-ops.js';
 import { pilotIssues } from './pilot-diagnostics.js';
+import { savedViewFor } from './engineering-view.js';
 import { planAllocateFunction, planAddPart } from './structural-ops.js';
 import { payandaChecks, payandaItemChanges, PAYANDA_SKIP_RULES } from './payanda-checks.js';
 import { VIEW_CONTRACT_DIR } from '../lib/view-contract.js';
@@ -141,5 +143,16 @@ describe('parity with Payanda', () => {
 
   it('every reason Payanda skips a construct for has a write-time rule', () => {
     expect(Object.keys(declared.atlama_nedenleri).sort()).toEqual(Object.keys(PAYANDA_SKIP_RULES).sort());
+  });
+});
+
+describe('the stored view of the saved project', () => {
+  it('is used instead of a pilot run when the structural tools have one', async () => {
+    vi.mocked(pilotIssues).mockClear();
+    vi.mocked(loadProjectFiles).mockResolvedValue([{ id: 'f', name: 'M.sysml', content: MODEL }]);
+    vi.mocked(savedViewFor).mockResolvedValueOnce(resolved());
+    const plan = await planAddPart('p', 'u', { parent: 'Cihaz', usage: 'ucuncu', type: 'M1' });
+    expect(plan.model.resolved).not.toBeNull();
+    expect(pilotIssues).not.toHaveBeenCalled();
   });
 });

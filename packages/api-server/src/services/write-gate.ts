@@ -35,7 +35,7 @@ import {
 } from './payanda-checks.js';
 import { checkPartNumbers } from './payanda-numbers.js';
 import { newUnmapped, viewWarningNote, type ViewWarning, type UnmappedEntry } from './view-warnings.js';
-import { storedUnmappedFor } from './engineering-view.js';
+import { savedViewFor, storedUnmappedFor } from './engineering-view.js';
 import { resolvedView, type ResolvedView } from './view-model.js';
 
 /** Key of a file that doesn't exist yet (create_file). */
@@ -240,7 +240,14 @@ export async function checkWrites(projectId: string, changes: readonly WriteChan
     const named = (files: WireFile[]) => files.map(f => ({ key: f.name, name: names.get(f.name) ?? f.name, content: f.content }));
     // Names resolved by the pilot's view of both sides; without both, the rules stay text-level.
     const candidate = resolvedView(next.pilot);
-    const stored = candidate ? resolvedView(await savedCheck()) : null;
+    // The saved side: the stored view of these very files when there is one, else one more pilot run.
+    let stored: ResolvedView | null = null;
+    if (candidate) {
+      try {
+        stored = await savedViewFor(projectId, before);
+      } catch { /* no stored view to use: ask the pilot */ }
+      stored ??= resolvedView(await savedCheck());
+    }
     payanda = await payandaGate(projectId, named(before), named(after),
       candidate && stored ? { before: stored, after: candidate } : null);
     for (const [file, list] of payanda.next) next.byFile.set(file, [...(next.byFile.get(file) ?? []), ...list]);
