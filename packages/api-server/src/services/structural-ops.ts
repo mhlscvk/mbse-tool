@@ -14,8 +14,11 @@
  * Part numbers come from Payanda itself (services/payanda-numbers.ts
  * issuePartNumber), reserved in the caller's name.
  *
- * Text-level, like services/payanda-checks.ts: comments are blanked, bodies
- * are split into top-level statements, nothing is resolved beyond names.
+ * The text is found and changed text-level (comments blanked, bodies split
+ * into top-level statements). What a usage's type names is taken from the
+ * engineering view (services/view-model.ts), so imports, qualified and short
+ * names resolve as the SysML Pilot resolves them; without a view (pilot down,
+ * a file with errors) types are matched by name, and the response says so.
  */
 import { declaresPayandaCore } from '@systemodel/shared-types';
 import { prisma } from '../db.js';
@@ -25,6 +28,8 @@ import { blankComments, NAME, QNAME, last, PART_NUMBER, DISCIPLINES } from './pa
 import { similarNames } from './diagnostic-hints.js';
 import { issuePartNumber } from './payanda-numbers.js';
 import { checkWrites, type GateResult } from './write-gate.js';
+import { pilotIssues } from './pilot-diagnostics.js';
+import { resolvedView, type ResolvedView, type ViewPartDef } from './view-model.js';
 import { updateFilesContent, assertContentSize } from './file-ops.js';
 
 // ── Reading the model ─────────────────────────────────────────────────────────
@@ -38,6 +43,8 @@ export interface Decl {
   defKind: string;
   raw: string;
   name: string;
+  /** The declared short name (`<'M1'>`), if any. */
+  shortName?: string;
   nameStart: number;
   nameEnd: number;
   /** Offset of the `{` or `;` that ends the header. */
@@ -48,7 +55,7 @@ export interface Decl {
 
 interface Stmt { start: number; end: number; text: string }
 
-export interface Model { projectId: string; files: SFile[] }
+export interface Model { projectId: string; files: SFile[]; resolved?: ResolvedView | null }
 
 const PLAIN = /^[A-Za-z_]\w*$/;
 
@@ -123,7 +130,7 @@ function declsOf(fileId: string, t: string): Decl[] {
     if (open !== null && close! < 0) throw BadRequest('A file of the project has an unclosed "{"; fix it with update_file first');
     out.push({
       fileId, kind: isPackage ? 'package' : 'def', defKind: isPackage ? '' : m[2],
-      raw: m[4], name: last(m[4]), nameStart, nameEnd: nameStart + m[4].length, headerEnd, open, close,
+      raw: m[4], name: last(m[4]), shortName: /<\s*'?([^'>]*?)'?\s*>/.exec(m[3])?.[1], nameStart, nameEnd: nameStart + m[4].length, headerEnd, open, close,
     });
   }
   return out;
@@ -140,7 +147,33 @@ export function buildModel(projectId: string, files: readonly { id: string; name
 }
 
 async function loadModel(projectId: string): Promise<Model> {
-  return buildModel(projectId, await loadProjectFiles(projectId));
+  const files = await loadProjectFiles(projectId);
+  const check = await pilotIssues(files.map(f => ({ name: f.id, content: f.content })), { view: true });
+  return { ...buildModel(projectId, files), resolved: resolvedView(check) };
+}
+
+/** Said in a change's summary when the names could not be resolved by the pilot. */
+export const TEXT_LEVEL_NOTE = 'The SysML Pilot gave no view of the project, so names were matched as text (imports and short names are not followed).';
+
+const lineAt = (content: string, offset: number) => content.slice(0, offset).split('\n').length;
+
+/** The view's part def for a text declaration, when the view covers its file. */
+function viewDef(model: Model, d: Decl): ViewPartDef | undefined {
+  const r = model.resolved;
+  if (!r?.covered.has(d.fileId)) return undefined;
+  const line = lineAt(fileOf(model, d).content, d.nameStart);
+  return r.view.partDefinitions.find(v => v.loc?.file === d.fileId && v.name === d.name && v.loc.line === line);
+}
+
+/** The part defs a usage of `owner` is typed by: the view's answer, else every part def with the written name. */
+function typeDecls(model: Model, owner: Decl, usage: PartUsage): Decl[] {
+  const id = viewDef(model, owner)?.usages.find(u => u.name === usage.name)?.definition?.id;
+  const target = id && model.resolved!.view.partDefinitions.find(v => v.id === id);
+  if (target) {
+    const hit = allDecls(model).filter(d => d.defKind === 'part' && d.name === target.name && viewDef(model, d)?.id === id);
+    if (hit.length === 1) return hit;
+  }
+  return usage.typeRaw ? findDecls(model, usage.typeRaw, 'part') : [];
 }
 
 const fileOf = (model: Model, d: Decl) => model.files.find(f => f.id === d.fileId)!;
@@ -175,7 +208,7 @@ function findDecls(model: Model, name: string, defKind?: string): Decl[] {
   const want = segs[segs.length - 1];
   const prefix = segs.slice(0, -1);
   return allDecls(model).filter(d => {
-    if (d.kind !== 'def' || d.name !== want) return false;
+    if (d.kind !== 'def' || (d.name !== want && d.shortName !== want)) return false;
     if (defKind && d.defKind !== defKind) return false;
     if (!prefix.length) return true;
     const chain = chainAt(fileOf(model, d), d.nameStart).map(x => x.name);
@@ -455,8 +488,11 @@ export async function planMovePart(projectId: string, args: { from: string; usag
   // The type, written as seen from the new parent.
   let stmtText = ffile.content.slice(u.start, u.end);
   if (u.typeRaw && !u.typeRaw.includes('::')) {
-    const types = findDecls(model, u.typeRaw, 'part');
-    if (types.length === 1) {
+    const types = typeDecls(model, from, u);
+    // In the same namespace the type is written as it was (a short or imported name stays).
+    const samePlace = tfile.id === ffile.id
+      && chainAt(tfile, to.nameStart).map(x => x.name).join() === chainAt(ffile, from.nameStart).map(x => x.name).join();
+    if (types.length === 1 && !samePlace) {
       const ref = refTo(model, types[0], tfile, to.open! + 1);
       if (ref !== u.typeRaw) {
         const m = PART_USAGE.exec(u.text)!;
@@ -514,7 +550,7 @@ export async function planAllocateFunction(projectId: string, args: {
     }
     if (i === segs.length - 1) break;
     if (!hit[0].typeRaw) throw BadRequest(`Part usage '${segs.slice(0, i + 1).join('.')}' has no type, so the path cannot go through it`);
-    const types = findDecls(model, hit[0].typeRaw, 'part').filter(d => d.open !== null);
+    const types = typeDecls(model, current, hit[0]).filter(d => d.open !== null);
     if (types.length !== 1) throw BadRequest(`Cannot follow '${segs.slice(0, i + 1).join('.')}': its type ${hit[0].typeRaw} is not one part def with a body in this project`);
     current = types[0];
   }

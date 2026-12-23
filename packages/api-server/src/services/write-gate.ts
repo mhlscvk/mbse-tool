@@ -36,6 +36,7 @@ import {
 import { checkPartNumbers } from './payanda-numbers.js';
 import { newUnmapped, viewWarningNote, type ViewWarning, type UnmappedEntry } from './view-warnings.js';
 import { storedUnmappedFor } from './engineering-view.js';
+import { resolvedView, type ResolvedView } from './view-model.js';
 
 /** Key of a file that doesn't exist yet (create_file). */
 export const NEW_FILE_KEY = '__new_file__';
@@ -60,6 +61,8 @@ export interface GateResult {
   payandaNumbers?: 'ok' | { unavailable: string };
   /** Warnings only (never block): constructs the write adds that Payanda's engineering view cannot read, by file. */
   viewWarnings?: Map<string, ViewWarning[]>;
+  /** Warnings only (never block): constructs the write adds that Payanda's reader would skip. */
+  payandaSkipped?: PayandaDiagnostic[];
   /** Set when the candidate has unreadable constructs but the saved project's view could not be had to tell which are new. */
   viewCompare?: { unavailable: string };
 }
@@ -84,6 +87,8 @@ interface PayandaGate {
   next: Map<string, PayandaDiagnostic[]>;
   base: Map<string, PayandaDiagnostic[]>;
   numbers: 'ok' | { unavailable: string };
+  /** Warnings the write adds: what Payanda's reader would skip (PAYANDA_SKIP_RULES). */
+  skipped: PayandaDiagnostic[];
 }
 
 function addTo(map: Map<string, PayandaDiagnostic[]>, from: Map<string, PayandaDiagnostic[]>) {
@@ -98,12 +103,33 @@ async function payandaGate(
   projectId: string,
   before: { key: string; name: string; content: string }[],
   after: { key: string; name: string; content: string }[],
+  views: { before: ResolvedView; after: ResolvedView } | null,
 ): Promise<PayandaGate> {
   const next = new Map<string, PayandaDiagnostic[]>();
   const base = new Map<string, PayandaDiagnostic[]>();
-  addTo(next, payandaChecks(after, undefined, { linked: true }));
-  addTo(next, payandaItemChanges(before, after));
-  addTo(base, payandaChecks(before, undefined, { linked: true }));
+  // Errors are compared by count, so both sides are read the same way: by view only for the files
+  // both views cover (a file the write adds has no saved side).
+  let pair = views;
+  if (views) {
+    const saved = new Set(before.map(f => f.key));
+    const covered = new Set([...views.after.covered].filter(k => !saved.has(k) || views.before.covered.has(k)));
+    pair = { before: { ...views.before, covered }, after: { ...views.after, covered } };
+  }
+  const errorsOnly = (m: Map<string, PayandaDiagnostic[]>) => new Map([...m].map(([k, l]) => [k, l.filter(d => d.severity === 'error')]));
+  const checkedAfter = payandaChecks(after, undefined, { linked: true, view: pair?.after });
+  const checkedBefore = payandaChecks(before, undefined, { linked: true, view: pair?.before });
+  addTo(next, errorsOnly(checkedAfter));
+  addTo(next, payandaItemChanges(before, after, pair));
+  addTo(base, errorsOnly(checkedBefore));
+
+  // By message, so a moved line doesn't make an old warning look new.
+  const skips = (m: Map<string, PayandaDiagnostic[]>) => [...m].flatMap(([file, l]) => l.filter(d => d.rule).map(d => ({ key: `${file}|${d.message}`, d })));
+  const had = skips(checkedBefore).map(x => x.key);
+  const skipped = skips(checkedAfter).filter(x => {
+    const at = had.indexOf(x.key);
+    if (at >= 0) had.splice(at, 1);
+    return at < 0;
+  }).map(x => x.d);
 
   const fresh = newPartNumbers(before, after);
   let numbers: PayandaGate['numbers'] = 'ok';
@@ -127,7 +153,7 @@ async function payandaGate(
       }
     }
   }
-  return { next, base, numbers };
+  return { next, base, numbers, skipped };
 }
 
 /**
@@ -136,7 +162,7 @@ async function payandaGate(
  * files); otherwise the pilot is asked once; if that fails too the response says it could not compare.
  */
 async function newViewWarnings(
-  projectId: string, candidate: PilotCheck | null, before: WireFile[],
+  projectId: string, candidate: PilotCheck | null, before: WireFile[], savedCheck: () => Promise<PilotCheck>,
 ): Promise<{ warnings: Map<string, ViewWarning[]>; compare?: { unavailable: string } }> {
   if (candidate?.status !== 'ok' || !candidate.unmapped?.length) return { warnings: new Map() };
   let saved: UnmappedEntry[] | null = null;
@@ -144,7 +170,7 @@ async function newViewWarnings(
     saved = await storedUnmappedFor(projectId, before) as UnmappedEntry[] | null;
   } catch { /* no stored view to use: ask the pilot */ }
   if (!saved) {
-    const base = await pilotIssues(before, { view: true });
+    const base = await savedCheck();
     if (base.status === 'ok' && base.unmapped) saved = base.unmapped;
     else return { warnings: new Map(), compare: { unavailable: base.status === 'unavailable' ? base.message : 'no view of the saved project' } };
   }
@@ -197,7 +223,9 @@ export async function checkWrites(projectId: string, changes: readonly WriteChan
     check?.status === 'ok' ? 'ok' : { unavailable: check?.status === 'unavailable' ? check.message : 'not asked' };
   let pilot = pilotState(next.pilot);
 
-  const view = await newViewWarnings(projectId, next.pilot, before);
+  let saved: Promise<PilotCheck> | undefined;
+  const savedCheck = () => (saved ??= pilotIssues(before, { view: true }));
+  const view = await newViewWarnings(projectId, next.pilot, before, savedCheck);
   const withViewWarnings = {
     ...(view.warnings.size ? { viewWarnings: view.warnings } : {}),
     ...(view.compare ? { viewCompare: view.compare } : {}),
@@ -210,10 +238,17 @@ export async function checkWrites(projectId: string, changes: readonly WriteChan
   let payanda: PayandaGate | null = null;
   if (linked) {
     const named = (files: WireFile[]) => files.map(f => ({ key: f.name, name: names.get(f.name) ?? f.name, content: f.content }));
-    payanda = await payandaGate(projectId, named(before), named(after));
+    // Names resolved by the pilot's view of both sides; without both, the rules stay text-level.
+    const candidate = resolvedView(next.pilot);
+    const stored = candidate ? resolvedView(await savedCheck()) : null;
+    payanda = await payandaGate(projectId, named(before), named(after),
+      candidate && stored ? { before: stored, after: candidate } : null);
     for (const [file, list] of payanda.next) next.byFile.set(file, [...(next.byFile.get(file) ?? []), ...list]);
   }
-  const payandaNumbers = payanda ? { payandaNumbers: payanda.numbers } : {};
+  const payandaNumbers = {
+    ...(payanda ? { payandaNumbers: payanda.numbers } : {}),
+    ...(payanda?.skipped.length ? { payandaSkipped: payanda.skipped } : {}),
+  };
 
   const total = [...next.byFile.values()].reduce((n, l) => n + l.length, 0);
   if (total === 0) {
@@ -288,6 +323,10 @@ export function gateNote(g: GateResult): string {
       ? ` New part numbers were not checked with Payanda (${g.payandaNumbers.unavailable}); check them with get_diagnostics later.`
       : '')
     + viewWarningNote(g.viewWarnings ?? new Map())
+    + (g.payandaSkipped?.length
+      ? `\nWarning (source "${PAYANDA_SOURCE}"): the write was saved, but Payanda will skip ${g.payandaSkipped.length} new construct(s):\n`
+        + g.payandaSkipped.slice(0, WRITE_DIAGNOSTICS_PREVIEW).map(d => `- line ${d.line}: ${d.message}`).join('\n')
+      : '')
     + (g.viewCompare
       ? `\nWarning (source "Görünüm"): this write adds constructs that Payanda's engineering view cannot read, but which of them are new could not be told (${g.viewCompare.unavailable}); run get_diagnostics on the file to see them.`
       : '');

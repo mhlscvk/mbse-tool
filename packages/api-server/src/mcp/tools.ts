@@ -387,7 +387,8 @@ export function registerTools(server: McpServer, userId: string, userRole?: stri
       : '';
     if (!out.saved) return mcpText(`${plan.summary.join(' ')}\n\n${gateRefusal(out.gate)}${reserved}`, true);
     const primary = out.files.find(f => f.id === plan.primaryFileId) ?? out.files[0];
-    return mcpText(`Saved. ${plan.summary.join(' ')} ${gateNote(out.gate)}`
+    const resolution = plan.model.resolved ? '' : ` ${structural.TEXT_LEVEL_NOTE}`;
+    return mcpText(`Saved. ${plan.summary.join(' ')} ${gateNote(out.gate)}${resolution}`
       + `\nFiles changed: ${out.files.map(f => f.name).join(', ')}.`
       + await diagnosticsBlock(primary.id, primary.name, projectId)
       + await commitBlock(out.commitId));

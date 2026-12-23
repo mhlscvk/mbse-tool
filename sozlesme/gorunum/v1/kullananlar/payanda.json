@@ -1,6 +1,14 @@
 {
   "kullanan": "payanda",
   "kaynak": "mvp/payanda_mvp/gorunum_okuyucu.py",
+  "atlama_nedenleri": {
+    "ad-cakismasi": "aynı adlı tanım: yalnızca ilki okunur",
+    "tipsiz-kullanim": "tipsiz parça kullanımı",
+    "satisfy-cozulemedi": "satisfy bir part def'e çözülemiyor",
+    "allocate-hedef": "allocate hedefi bir part def'e çözülemiyor",
+    "allocate-kaynak": "allocate kaynağı fonksiyon değil, iki uç da parça değil",
+    "vaka-eksik": "doğrulama tanımında kısa ad ya da konu yok"
+  },
   "kullanim": {
     "GET /projects/{proje}/commits/{commit}": [
       "viewVersion",
