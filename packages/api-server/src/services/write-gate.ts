@@ -320,11 +320,16 @@ export async function checkWrites(projectId: string, changes: readonly WriteChan
 }
 
 /** One line for a saved write's response. */
+/** Said when the pilot did not check a project linked to Payanda: its name-resolving rules ran on the text. */
+const PAYANDA_TEXT_LEVEL = ' Payanda rules were applied to the text only (imports and short names are not followed).';
+const payandaLevel = (g: GateResult) => (g.payandaNumbers && g.pilot && g.pilot !== 'ok' ? PAYANDA_TEXT_LEVEL : '');
+
 export function gateNote(g: GateResult): string {
   if (!g.checked) return `Not checked before saving: ${g.reason ?? 'diagnostics unavailable'}.`;
   const engines = g.pilot === 'ok' ? 'Systemodel parser and SysML Pilot' : 'Systemodel parser only';
   const pilotNote = g.pilot === 'ok' ? '' : ` (SysML Pilot did not check: ${g.pilot.unavailable})`;
   return `Checked before saving (${engines}${g.payandaNumbers ? ', Payanda rules' : ''}): no new errors${pilotNote}.`
+    + payandaLevel(g)
     + (g.preexistingCount ? ` ${g.preexistingCount} error(s) the project already had remain.` : '')
     + (g.payandaNumbers && g.payandaNumbers !== 'ok'
       ? ` New part numbers were not checked with Payanda (${g.payandaNumbers.unavailable}); check them with get_diagnostics later.`
@@ -345,7 +350,7 @@ export function gateRefusal(g: GateResult, positions: 'content' | 'edit' = 'cont
     ? 'Line/column positions refer to the file as it would be after your edit.'
     : 'Line/column positions refer to the content you sent.';
   return `Not saved: this write would add ${g.introducedCount} error(s) to the model, so nothing was changed. `
-    + `Fix them and write again (validate_content checks content without saving). ${where}\n\n`
+    + `Fix them and write again (validate_content checks content without saving). ${where}${payandaLevel(g)}\n\n`
     + JSON.stringify({
       introducedErrors: g.introduced,
       ...(g.introducedCount > g.introduced.length ? { notShown: g.introducedCount - g.introduced.length } : {}),
