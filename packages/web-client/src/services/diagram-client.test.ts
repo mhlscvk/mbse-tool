@@ -45,6 +45,7 @@ async function failWebSocketTwice() {
 }
 
 beforeEach(() => {
+  sessionStorage.clear();
   vi.useFakeTimers();
   FakeWebSocket.instances = [];
   vi.stubGlobal('WebSocket', FakeWebSocket);
@@ -102,12 +103,12 @@ describe('DiagramClient: HTTPS fallback', () => {
     expect(onModel).toHaveBeenCalledTimes(1);
   });
 
-  it('treats a WebSocket that hangs without opening as failed', async () => {
+  it('switches to HTTPS as soon as a WebSocket hangs without opening, and remembers it for the tab', async () => {
     client.connect();
-    await vi.advanceTimersByTimeAsync(WS_OPEN_TIMEOUT_MS); // first attempt times out
-    await vi.advanceTimersByTimeAsync(2000);               // reconnect
-    await vi.advanceTimersByTimeAsync(WS_OPEN_TIMEOUT_MS); // second attempt times out
+    await vi.advanceTimersByTimeAsync(WS_OPEN_TIMEOUT_MS);
     expect(client.getTransport()).toBe('http');
+    expect(FakeWebSocket.instances.length).toBe(1);
+    expect(new DiagramClient('ws://test/diagram').getTransport()).toBe('http');
   });
 
   it('debounces edits and sends only the latest text', async () => {

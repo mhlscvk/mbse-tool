@@ -8,6 +8,7 @@ import { useI18nStore } from '../store/i18n.js';
 import Header from '../components/Layout/Header.js';
 import ShareDialog from '../components/Projects/ShareDialog.js';
 import { plmProjectUrl } from '../config/payanda.js';
+import { loadEditor, preloadEditorWhenIdle } from './lazy-pages.js';
 import type { Project, SysMLFile, Startup, ProjectType, ProjectShareInvitation, ProjectShareAwaiting } from '@systemodel/shared-types';
 
 // ─── Context Menu ────────────────────────────────────────────────────────────
@@ -257,6 +258,9 @@ export default function ProjectsPage() {
   };
 
   const [dragOver, setDragOver] = useState(false);
+
+  // The list is on screen: fetch the editor before a file is clicked.
+  useEffect(() => (loading ? undefined : preloadEditorWhenIdle()), [loading]);
 
   const openFile = (file: SysMLFile) => {
     navigate(`/projects/${selectedProject!.id}/files/${file.id}`);
@@ -889,7 +893,7 @@ export default function ProjectsPage() {
                       padding: '14px 18px', cursor: 'pointer', minWidth: 160,
                       transition: 'border-color 0.15s',
                     }}
-                    onMouseEnter={(e) => (e.currentTarget.style.borderColor = t.info)}
+                    onMouseEnter={(e) => { e.currentTarget.style.borderColor = t.info; loadEditor().catch(() => {}); }}
                     onMouseLeave={(e) => (e.currentTarget.style.borderColor = t.border)}
                   >
                     <div style={{ color: t.success, fontSize: 13, marginBottom: 4 }}>{file.name}</div>

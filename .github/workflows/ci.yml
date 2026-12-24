@@ -100,6 +100,9 @@ jobs:
           pnpm --filter @systemodel/lsp-server build
           pnpm --filter @systemodel/web-client build
 
+      - name: Check the landing page's JavaScript size
+        run: node scripts/check-bundle-size.mjs
+
       - name: Check deploy scripts
         run: bash -n scripts/ci/server-deploy.sh scripts/ci/systemodel-deploy scripts/health-check.sh scripts/dev-setup.sh
 
