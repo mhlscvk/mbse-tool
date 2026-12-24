@@ -23,6 +23,6 @@
         "sozlesme": "mhlscvk/mbse-tool:sozlesme/gorunum/v1/sema.json"
       }
     ],
-    "olaylar": null
+    "olaylar": { "url": "https://systemodel.com/events/v1", "surum": "v1" }
   }
 }

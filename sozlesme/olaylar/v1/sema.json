@@ -1,0 +1,28 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/mhlscvk/mbse-tool/sozlesme/olaylar/v1/sema.json",
+  "title": "Systemodel olay akışı",
+  "description": "GET /events/v1?imlec=&adet=&bekle=. Bearer: mcp_ belirteci (sysml-api:read yeter) ya da oturum JWT'si. Olay zarfı platform protokolünündür. Yalnızca çağıranın okuyabildiği projelerin olayları döner; erişimini yitirdiği projenin olayları da dönmez (proje listesi ayrıca yoklanır). imlec boşsa saklanan en eski olaydan başlanır. bekle: olay yoksa en çok bu kadar saniye (25) beklenir. 410 imlec-eski: baştan okuyun.",
+  "type": "object",
+  "required": ["olaylar", "sonraki", "devami"],
+  "additionalProperties": false,
+  "properties": {
+    "olaylar": { "type": "array", "items": { "$ref": "#/$defs/olay" } },
+    "sonraki": { "type": "string", "description": "Bir sonraki isteğin imleci; her yanıtta saklayın" },
+    "devami": { "type": "boolean", "description": "Hemen okunacak olay kaldı" }
+  },
+  "$defs": {
+    "olay": {
+      "type": "object",
+      "required": ["imlec", "tur", "proje", "commit", "zaman"],
+      "additionalProperties": false,
+      "properties": {
+        "imlec": { "type": "string" },
+        "tur": { "enum": ["model.commit", "model.gorunum-hazir", "proje.erisim-degisti"] },
+        "proje": { "type": "string", "format": "uuid" },
+        "commit": { "type": ["string", "null"] },
+        "zaman": { "type": "string", "format": "date-time" }
+      }
+    }
+  }
+}

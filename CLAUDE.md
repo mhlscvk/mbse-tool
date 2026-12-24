@@ -310,6 +310,10 @@ PayandaCore (payanda-platform `ontoloji/PayandaCore.sysml`) is available to ever
 - Behavior (plan step 5, additive to v1): `partDefinitions[].flows` (the part definition's `exhibit state` / `perform action` usages with content as text; `FlowReader.java`, the port of Payanda's `davranis.py`, pinned by the golden models) and `actions[].actionDefinition`. A stored view without `flows` (made before this) is made again on the next request (`hasCurrentFormat`).
 - A view does not use the commit parse queue and is kept per commit. In the pilot `PARSE_GATE` lets views and library lookups go before waiting full exports.
 
+## Event stream (/events/v1)
+
+`GET /events/v1?imlec=&adet=&bekle=` (`routes/events.ts`, `services/events.ts`; contract `sozlesme/olaylar/v1`, envelope from `mhlscvk/platform-protokolu`). Events `model.commit`, `model.gorunum-hazir`, `proje.erisim-degisti` carry project and commit ids only. The table `platform_events` is written by **database triggers** (migration `20261224180000_add_platform_events`), so an event is in the transaction of the change whichever code made it; a new way to change access needs a trigger, not app code. Readers only get events of transactions older than every running one (`xid` < snapshot xmin), so nothing appears behind a cursor. Kept 30 days; an older cursor is 410. `sysml-api:read` tokens may read it. `EVENTS_API=off` closes the endpoint. nginx on systemodel.com needs `location /events/` to the api-server (3003).
+
 ## Payanda metadata write-back
 
 `POST /api/payanda/v1/projects/:projectId/metadata` (`routes/payanda.ts`, `services/payanda-writeback.ts`; docs: `docs/payanda-writeback.md`). Payanda plm writes the Item revision/lifecycle it owns back into `@PayandaItem`.
