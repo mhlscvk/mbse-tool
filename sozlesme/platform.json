@@ -1,0 +1,28 @@
+{
+  "protokol": "1",
+  "platform": "systemodel",
+  "baslik": "Systemodel",
+  "depo": "mhlscvk/mbse-tool",
+  "kaynakVeri": [
+    "SysML v2 modeli",
+    "kullanıcı hesabı"
+  ],
+  "kimlik": {
+    "saglayici": "systemodel",
+    "belirtec": "oauth2.1-pkce"
+  },
+  "yuzler": {
+    "mcp": {
+      "url": "https://systemodel.com/mcp"
+    },
+    "api": [
+      {
+        "ad": "gorunum",
+        "surum": "v1",
+        "taban": "https://systemodel.com/api/gorunum/v1",
+        "sozlesme": "mhlscvk/mbse-tool:sozlesme/gorunum/v1/sema.json"
+      }
+    ],
+    "olaylar": null
+  }
+}
