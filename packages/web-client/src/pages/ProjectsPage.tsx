@@ -5,6 +5,7 @@ import { api } from '../services/api-client.js';
 import { useAuthStore } from '../store/auth.js';
 import { useTheme } from '../store/theme.js';
 import { useI18nStore } from '../store/i18n.js';
+import { useIsMobile } from '../hooks/useIsMobile.js';
 import Header from '../components/Layout/Header.js';
 import ShareDialog from '../components/Projects/ShareDialog.js';
 import { plmProjectUrl } from '../config/payanda.js';
@@ -55,6 +56,32 @@ function ContextMenu({ menu, onClose }: { menu: ContextMenuState; onClose: () =>
 }
 
 // ─── Main Page ───────────────────────────────────────────────────────────────
+
+/** Opens the right-click menu of a row or card on phones, which have no right click. */
+function MoreButton({ label, color, onOpen, style }: {
+  label: string; color: string; onOpen: (e: React.MouseEvent) => void; style?: React.CSSProperties;
+}) {
+  return (
+    <button
+      type="button"
+      aria-label={label}
+      title={label}
+      onClick={(e) => {
+        const box = e.currentTarget.getBoundingClientRect();
+        // The menu opens at these coordinates: keep it inside the screen.
+        onOpen({
+          preventDefault: () => e.preventDefault(),
+          stopPropagation: () => e.stopPropagation(),
+          clientX: Math.max(8, box.right - 220),
+          clientY: box.bottom,
+        } as React.MouseEvent);
+      }}
+      style={{ background: 'none', border: 'none', color, fontSize: 20, width: 44, height: 44, flexShrink: 0, cursor: 'pointer', ...style }}
+    >
+      &#8943;
+    </button>
+  );
+}
 
 export default function ProjectsPage() {
   const navigate = useNavigate();
@@ -258,6 +285,7 @@ export default function ProjectsPage() {
   };
 
   const [dragOver, setDragOver] = useState(false);
+  const mobile = useIsMobile();
 
   // The list is on screen: fetch the editor before a file is clicked.
   useEffect(() => (loading ? undefined : preloadEditorWhenIdle()), [loading]);
@@ -593,13 +621,17 @@ export default function ProjectsPage() {
               {project._count!.files}
             </span>
           )}
+          {mobile && (
+            <MoreButton label={tr('projects.more_actions')} color={t.textSecondary} onOpen={(e) => onProjectContextMenu(e, project)}
+              style={{ marginLeft: (project._count?.files ?? 0) > 0 ? 0 : 'auto', marginTop: -8, marginBottom: -8, marginRight: -12 }} />
+          )}
         </div>
         {hasChildren && !isCollapsed && project.children!.map((child) => (
           <ProjectTreeItem key={child.id} project={child} depth={depth + 1} />
         ))}
       </>
     );
-  }, [collapsed, selectedProject, onProjectContextMenu, t]);
+  }, [collapsed, selectedProject, onProjectContextMenu, t, mobile]);
 
   // The selected project as the latest list has it (share count and Payanda id change after a share or a link).
   const findProject = (nodes: Project[], id: string): Project | null => {
@@ -621,11 +653,10 @@ export default function ProjectsPage() {
       {shareTarget && (
         <ShareDialog project={shareTarget} onClose={() => setShareTarget(null)} onChanged={() => { refreshProjects(); refreshInvitations(); }} />
       )}
-      <div style={{ flex: 1, display: 'flex', flexDirection: 'row', overflow: 'hidden' }}>
+      <div style={{ flex: 1, display: 'flex', flexDirection: mobile ? 'column' : 'row', overflow: 'hidden' }}>
         {/* Projects panel */}
         <div style={{
-          width: 280,
-          borderRight: `1px solid ${t.border}`,
+          ...(mobile ? { height: '45%', flexShrink: 0, borderBottom: `1px solid ${t.border}` } : { width: 280, borderRight: `1px solid ${t.border}` }),
           display: 'flex',
           flexDirection: 'column',
         }}>
@@ -892,12 +923,17 @@ export default function ProjectsPage() {
                       background: t.bgSecondary, border: `1px solid ${t.border}`, borderRadius: 6,
                       padding: '14px 18px', cursor: 'pointer', minWidth: 160,
                       transition: 'border-color 0.15s',
+                      ...(mobile ? { width: '100%', display: 'grid', gridTemplateColumns: '1fr auto', alignItems: 'center', padding: '8px 4px 8px 14px' } : {}),
                     }}
                     onMouseEnter={(e) => { e.currentTarget.style.borderColor = t.info; loadEditor().catch(() => {}); }}
                     onMouseLeave={(e) => (e.currentTarget.style.borderColor = t.border)}
                   >
                     <div style={{ color: t.success, fontSize: 13, marginBottom: 4 }}>{file.name}</div>
                     <div style={{ color: t.textMuted, fontSize: 11 }}>{(file.size / 1024).toFixed(1)} KB</div>
+                    {mobile && (
+                      <MoreButton label={tr('projects.more_actions')} color={t.textSecondary} onOpen={(e) => onFileContextMenu(e, file)}
+                        style={{ gridColumn: 2, gridRow: '1 / span 2' }} />
+                    )}
                   </div>
                 ))}
                 {files.length === 0 && (

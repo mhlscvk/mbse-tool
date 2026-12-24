@@ -1,4 +1,5 @@
 import React, { useEffect, useState, useCallback, useRef, useMemo } from 'react';
+import { useIsMobile } from '../hooks/useIsMobile.js';
 import { useNavigate } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { diagramClient } from '../services/diagram-client.js';
@@ -128,6 +129,7 @@ export default function TrainingPage() {
   const monacoRef = useRef<MonacoEditorHandle>(null);
   const t = useTheme();
   const { t: tr } = useTranslation();
+  const mobile = useIsMobile();
   const language = useI18nStore((s) => s.language);
   const TRAINING_TASKS = useMemo(() => getTrainingTasks(language), [language]);
 
@@ -382,6 +384,12 @@ export default function TrainingPage() {
       height: '100vh', display: 'flex', flexDirection: 'column',
       background: t.bg, overflow: 'hidden',
     }}>
+
+      {mobile && (
+        <div role="note" style={{ padding: '8px 12px', fontSize: 13, background: t.accentBg, borderBottom: `1px solid ${t.border}`, color: t.text }}>
+          {tr('training.use_computer')}
+        </div>
+      )}
 
       {/* ── Header ─────────────────────────────────────────────────────────── */}
       <header style={{

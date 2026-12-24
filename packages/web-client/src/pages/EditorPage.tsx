@@ -11,6 +11,7 @@ import ElementPanel from '../components/Diagram/ElementPanel.js';
 import AiAssistant from '../components/AI/AiAssistant.js';
 import Header from '../components/Layout/Header.js';
 import { useLocalStorage } from '../hooks/useLocalStorage.js';
+import { useIsMobile } from '../hooks/useIsMobile.js';
 import { useAuthStore } from '../store/auth.js';
 import { useTheme } from '../store/theme.js';
 import { useRecentFilesStore } from '../store/recent-files.js';
@@ -348,27 +349,33 @@ export default function EditorPage() {
   const lastSplitPct = useRef(50); // remember split before closing
 
   // Resizable split pane state
-  const [splitPct, setSplitPct] = useLocalStorage(`${lsPrefix}:splitPct`, 25); // editor % width
+  // Side by side on wide screens (editor % width); on phones the editor is on top (editor % height).
+  const mobile = useIsMobile();
+  const sideSplit = useLocalStorage(`${lsPrefix}:splitPct`, 25);
+  const stackedSplit = useLocalStorage(`${lsPrefix}:splitPctStacked`, 45);
+  const [splitPct, setSplitPct] = mobile ? stackedSplit : sideSplit;
   const isDragging = useRef(false);
   const containerRef = useRef<HTMLDivElement>(null);
 
   const dividerCleanupRef = useRef<(() => void) | null>(null);
 
-  const startDrag = useCallback((startX: number) => {
+  const startDrag = useCallback(() => {
     dividerCleanupRef.current?.();
     isDragging.current = true;
-    document.body.style.cursor = 'col-resize';
+    document.body.style.cursor = mobile ? 'row-resize' : 'col-resize';
     document.body.style.userSelect = 'none';
 
-    const onMove = (clientX: number) => {
+    const onMove = (point: { clientX: number; clientY: number }) => {
       if (!isDragging.current || !containerRef.current) return;
       const rect = containerRef.current.getBoundingClientRect();
-      const pct = ((clientX - rect.left) / rect.width) * 100;
+      const pct = mobile
+        ? ((point.clientY - rect.top) / rect.height) * 100
+        : ((point.clientX - rect.left) / rect.width) * 100;
       setSplitPct(Math.min(100 - MIN_PANE_PCT, Math.max(MIN_PANE_PCT, pct)));
     };
 
-    const onMouseMove = (ev: MouseEvent) => onMove(ev.clientX);
-    const onTouchMove = (ev: TouchEvent) => { ev.preventDefault(); onMove(ev.touches[0].clientX); };
+    const onMouseMove = (ev: MouseEvent) => onMove(ev);
+    const onTouchMove = (ev: TouchEvent) => { ev.preventDefault(); onMove(ev.touches[0]); };
 
     const cleanup = () => {
       isDragging.current = false;
@@ -386,16 +393,16 @@ export default function EditorPage() {
     window.addEventListener('mouseup', cleanup);
     window.addEventListener('touchmove', onTouchMove, { passive: false });
     window.addEventListener('touchend', cleanup);
-  }, []);
+  }, [mobile, setSplitPct]);
 
   const onDividerMouseDown = useCallback((e: React.MouseEvent) => {
     e.preventDefault();
-    startDrag(e.clientX);
+    startDrag();
   }, [startDrag]);
 
   const onDividerTouchStart = useCallback((e: React.TouchEvent) => {
     e.preventDefault();
-    startDrag(e.touches[0].clientX);
+    startDrag();
   }, [startDrag]);
 
   useEffect(() => {
@@ -942,13 +949,14 @@ export default function EditorPage() {
         );
       })()}
       {/* ── Main layout ─────────────────────────────────────────── */}
-      <div ref={containerRef} style={{ flex: 1, display: 'flex', overflow: 'hidden' }}>
+      <div ref={containerRef} style={{ flex: 1, display: 'flex', flexDirection: mobile ? 'column' : 'row', overflow: 'hidden' }}>
           {/* Editor pane */}
           <div style={{
-            width: editorOpen ? `${splitPct}%` : 0,
+            ...(mobile
+              ? { height: editorOpen ? `${splitPct}%` : 0, transition: 'height 0.2s ease' }
+              : { width: editorOpen ? `${splitPct}%` : 0, transition: 'width 0.2s ease' }),
             flexShrink: 0,
             overflow: 'hidden',
-            transition: 'width 0.2s ease',
             display: 'flex',
             flexDirection: 'column',
           }}>
@@ -1042,14 +1050,13 @@ export default function EditorPage() {
 
           {/* Divider with toggle button */}
           <div style={{
-            width: 22,
+            ...(mobile
+              ? { height: 30, flexDirection: 'row', justifyContent: 'center', borderTop: `1px solid ${t.border}`, borderBottom: `1px solid ${t.border}` }
+              : { width: 22, flexDirection: 'column', borderLeft: `1px solid ${t.border}`, borderRight: `1px solid ${t.border}` }),
             flexShrink: 0,
             display: 'flex',
-            flexDirection: 'column',
             alignItems: 'center',
             background: t.bgSecondary,
-            borderLeft: `1px solid ${t.border}`,
-            borderRight: `1px solid ${t.border}`,
             position: 'relative',
             zIndex: 1,
           }}>
@@ -1060,7 +1067,8 @@ export default function EditorPage() {
                 onTouchStart={onDividerTouchStart}
                 style={{
                   position: 'absolute', inset: 0,
-                  cursor: 'col-resize',
+                  cursor: mobile ? 'row-resize' : 'col-resize',
+                  touchAction: 'none',
                 }}
                 onMouseEnter={e => (e.currentTarget.style.background = '#007acc22')}
                 onMouseLeave={e => (e.currentTarget.style.background = 'transparent')}
@@ -1080,10 +1088,10 @@ export default function EditorPage() {
               title={editorOpen ? tr('editor.close_editor_title') : tr('editor.open_editor_title')}
               style={{
                 position: 'relative', zIndex: 2,
-                marginTop: 'auto', marginBottom: 'auto',
+                ...(mobile ? {} : { marginTop: 'auto', marginBottom: 'auto' }),
                 background: t.btnBg, border: 'none',
                 color: t.text, cursor: 'pointer',
-                width: 18, height: 32, borderRadius: 3,
+                width: mobile ? 64 : 18, height: mobile ? 26 : 32, borderRadius: 3,
                 fontSize: 12, display: 'flex', alignItems: 'center',
                 justifyContent: 'center', padding: 0,
                 lineHeight: 1,
@@ -1091,12 +1099,12 @@ export default function EditorPage() {
               onMouseEnter={e => (e.currentTarget.style.background = t.statusBar)}
               onMouseLeave={e => (e.currentTarget.style.background = t.btnBg)}
             >
-              {editorOpen ? '\u2039' : '\u203A'}
+              {mobile ? (editorOpen ? '\u25B2' : '\u25BC') : editorOpen ? '\u2039' : '\u203A'}
             </button>
           </div>
 
           {/* Diagram pane: element panel + viewer + AI panel */}
-          <div style={{ flex: 1, display: 'flex', flexDirection: 'column', overflow: 'hidden' }}>
+          <div style={{ flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column', overflow: 'hidden' }}>
             {/* Diagram toolbar */}
             <div style={{
               display: 'flex', alignItems: 'center', gap: 8, padding: '3px 10px',
@@ -1123,7 +1131,7 @@ export default function EditorPage() {
                 &#10022; AI
               </button>
             </div>
-            <div style={{ flex: 1, display: 'flex', overflow: 'hidden' }}>
+            <div style={{ flex: 1, minHeight: 0, display: 'flex', overflow: 'hidden', position: 'relative' }}>
               <ElementPanel
                 nodes={diagramNodes}
                 edges={diagramEdges}
@@ -1236,7 +1244,7 @@ export default function EditorPage() {
       {/* ── Status bar ───────────────────────────────────────────── */}
       <div style={{
         height: 24, background: t.statusBar, display: 'flex', alignItems: 'center',
-        padding: '0 12px', gap: 12, fontSize: 12, color: '#fff', flexShrink: 0,
+        padding: mobile ? '0 8px' : '0 12px', gap: mobile ? 6 : 12, fontSize: 12, color: '#fff', flexShrink: 0, whiteSpace: 'nowrap', overflow: 'hidden',
       }}>
         <span>SysML v2</span>
         <span style={{ opacity: 0.5 }}>|</span>

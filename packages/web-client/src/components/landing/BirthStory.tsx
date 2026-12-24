@@ -65,8 +65,9 @@ export default function BirthStory({ wrap, eyebrow, h2, lede }: {
         <h2 style={h2}>{tr('landing.birth_title')}</h2>
         <p style={lede}>{tr('landing.birth_lead')}</p>
 
+        <div style={{ overflowX: 'auto' }}>
         <svg viewBox="0 0 1000 340" role="img" aria-label={tr('landing.birth_aria')}
-          style={{ display: 'block', width: '100%', height: 'auto', margin: '8px 0 28px' }}>
+          style={{ display: 'block', width: '100%', minWidth: 720, height: 'auto', margin: '8px 0 28px' }}>
           {cols.map(([x, label]) => (
             <text key={label} x={x} y={18} textAnchor="middle" fontSize={11} letterSpacing="0.12em"
               fill={t.textMuted} style={{ textTransform: 'uppercase' }}>{label}</text>
@@ -104,6 +105,7 @@ export default function BirthStory({ wrap, eyebrow, h2, lede }: {
             </text>
           </g>
         </svg>
+        </div>
 
         <ol style={{ listStyle: 'none', padding: 0, margin: 0, display: 'grid', gap: 14, gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))' }}>
           {MOMENTS.map((n) => (

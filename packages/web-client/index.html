@@ -2,7 +2,7 @@
 <html lang="en">
   <head>
     <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>Systemodel — SysML v2 Modeling Platform</title>
     <style>
       *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
@@ -15,6 +15,11 @@
       .monaco-editor .cursors-layer .cursor.cursor-secondary {
         background: #000 !important;
         border-color: #000 !important;
+      }
+      /* Phones: 16px inputs (iOS zooms into smaller ones on focus) and finger-sized header controls */
+      @media (max-width: 767px) {
+        input:not([type="checkbox"]):not([type="radio"]), select, textarea:not(.monaco-editor textarea) { font-size: 16px !important; }
+        header button, header a { min-height: 44px; min-width: 44px; display: inline-flex; align-items: center; justify-content: center; }
       }
     </style>
   </head>

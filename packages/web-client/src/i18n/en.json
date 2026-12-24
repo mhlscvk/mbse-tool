@@ -612,6 +612,7 @@
     "alt_full_screenshot": "full screenshot"
   },
   "projects": {
+    "more_actions": "More actions",
     "menu_open_in_plm": "Open in plm",
     "open_in_plm": "Open in plm",
     "open_in_plm_title": "Opens this project's parts, product tree and project team in Payanda plm in a new tab",
@@ -703,6 +704,7 @@
     "locked_count_other": "{{count}} elements unlock in later levels"
   },
   "training": {
+    "use_computer": "Training is made for a wide screen. Open it on a computer.",
     "mode": "Training Mode",
     "exit": "Exit Training",
     "level_label": "Level {{level}}",
@@ -811,6 +813,7 @@
     "panel_editor": "Shared with you by {{owner}}, you can edit files"
   },
   "landing": {
+    "menu": "Menu",
     "meta_title": "Systemodel — AI-assisted digital engineering infrastructure",
     "nav_training": "Training",
     "nav_tools": "Payanda tools",

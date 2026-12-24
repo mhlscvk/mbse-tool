@@ -612,6 +612,7 @@
     "alt_full_screenshot": "tam ekran görüntüsü"
   },
   "projects": {
+    "more_actions": "Diğer işlemler",
     "menu_open_in_plm": "plm'de aç",
     "open_in_plm": "plm'de aç",
     "open_in_plm_title": "Bu projenin parçalarını, ürün ağacını ve proje ekibini Payanda plm'de yeni sekmede açar",
@@ -703,6 +704,7 @@
     "locked_count_other": "{{count}} eleman sonraki seviyelerde açılır"
   },
   "training": {
+    "use_computer": "Eğitim geniş ekran için hazırlandı. Bilgisayarda açın.",
     "mode": "Eğitim Modu",
     "exit": "Eğitimden çık",
     "level_label": "Seviye {{level}}",
@@ -811,6 +813,7 @@
     "panel_editor": "{{owner}} seninle paylaştı, dosyaları düzenleyebilirsin"
   },
   "landing": {
+    "menu": "Menü",
     "meta_title": "Systemodel — Yapay zeka destekli dijital mühendislik altyapısı",
     "nav_training": "Eğitim",
     "nav_tools": "Payanda araçları",
