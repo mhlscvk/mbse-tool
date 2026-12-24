@@ -7,6 +7,8 @@ import * as diagnosticsOps from '../services/diagnostics-ops.js';
 import { checkWrite, gateNote, gateRefusal } from '../services/write-gate.js';
 import * as structural from '../services/structural-ops.js';
 import { createUserProject } from '../services/project-ops.js';
+import { refusalText } from '../services/common-errors.js';
+import { resolveProjectRef } from '../services/project-ref.js';
 import { sharedProjectsFor } from '../services/project-share-ops.js';
 import { assertProjectAccess } from '../lib/auth-helpers.js';
 import * as sysmlApi from '../services/sysml-api.js';
@@ -27,6 +29,8 @@ function mcpJson(value: unknown) {
 function errorMessage(err: unknown): string {
   return err instanceof Error ? err.message : String(err);
 }
+
+const PROJECT_ID = 'The project: its id, its SysML v2 API id (sysmlProjectId) or its exact name';
 
 /** Appended to write-tool responses: the SysML v2 API commit this write produced. */
 async function commitBlock(commitId: string | null | undefined): Promise<string> {
@@ -126,10 +130,12 @@ export function registerTools(server: McpServer, userId: string, userRole?: stri
   server.tool(
     'list_files',
     'List all SysML files in a project',
-    { projectId: z.string().describe('The project ID') },
+    { projectId: z.string().describe(PROJECT_ID) },
     async ({ projectId }) => {
+
+      projectId = await resolveProjectRef(projectId, userId);
       const access = await assertProjectAccess(projectId, userId, userRole);
-      if (!access.allowed) return mcpText('Error: Project not found or access denied', true);
+      if (!access.allowed) return mcpText(refusalText('Project not found or access denied'), true);
       const files = await fileOps.listFiles(projectId);
       return mcpText(JSON.stringify(files.map((f: { id: string; name: string; size: number; updatedAt: Date }) => ({
         id: f.id, name: f.name, size: f.size, updatedAt: f.updatedAt.toISOString(),
@@ -177,7 +183,7 @@ export function registerTools(server: McpServer, userId: string, userRole?: stri
           + await diagnosticsBlock(updated.id, updated.name, updated.projectId)
           + await commitBlock(updated.commitId));
       } catch (err) {
-        return mcpText(`Error: ${errorMessage(err)}`, true);
+        return mcpText(refusalText(errorMessage(err)), true);
       }
     },
   );
@@ -202,18 +208,18 @@ export function registerTools(server: McpServer, userId: string, userRole?: stri
         await fileOps.assertOwnedPersonalFile(fileId, userId);
         current = file.content;
         const edited = fileOps.computeEdit(current, startLine, startColumn, endLine, endColumn, newText);
-        if ('error' in edited) return mcpText(edited.error, true);
+        if ('error' in edited) return mcpText(refusalText(edited.error), true);
         fileOps.assertContentSize(edited.content);
         gate = await checkWrite(file.projectId, { fileId: file.id, fileName: file.name, content: edited.content });
       } catch (err) {
         const msg = errorMessage(err);
-        return mcpText(msg.includes('not found') ? 'Error: File not found or access denied' : `Error: ${msg}`, true);
+        return mcpText(refusalText(msg.includes('not found') ? 'File not found or access denied' : msg), true);
       }
       if (!gate.ok) return mcpText(gateRefusal(gate, 'edit'), true);
       const { error, commitId } = await fileOps.applyEdit(
         fileId, startLine, startColumn, endLine, endColumn, newText, userId, 'mcp', userRole, { expectedContent: current },
       );
-      if (error) return mcpText(error, true);
+      if (error) return mcpText(refusalText(error.replace(/^Error: /, '')), true);
 
       // Show a few lines around the edit for context
       try {
@@ -238,12 +244,14 @@ export function registerTools(server: McpServer, userId: string, userRole?: stri
     'search_files',
     'Search for text across all SysML files in a project',
     {
-      projectId: z.string().describe('The project ID'),
+      projectId: z.string().describe(PROJECT_ID),
       query: z.string().min(1).max(500).describe('Text to search for (case-insensitive)'),
     },
     async ({ projectId, query }) => {
+
+      projectId = await resolveProjectRef(projectId, userId);
       const access = await assertProjectAccess(projectId, userId, userRole);
-      if (!access.allowed) return mcpText('Error: Project not found or access denied', true);
+      if (!access.allowed) return mcpText(refusalText('Project not found or access denied'), true);
 
       const matches = await fileOps.searchFiles(projectId, query);
       if (!matches.length) return mcpText(`No matches found for "${query}"`);
@@ -272,7 +280,7 @@ export function registerTools(server: McpServer, userId: string, userRole?: stri
         return mcpJson(await diagnosticsOps.getFileDiagnostics(fileId, userId, userRole));
       } catch (err) {
         const msg = errorMessage(err);
-        return mcpText(msg.includes('not found') ? 'Error: File not found or access denied' : `Error: ${msg}`, true);
+        return mcpText(refusalText(msg.includes('not found') ? 'File not found or access denied' : msg), true);
       }
     },
   );
@@ -315,7 +323,7 @@ export function registerTools(server: McpServer, userId: string, userRole?: stri
       + 'because of this substitution, compared with the saved project (cross-file breakage); each entry lists only '
       + 'the introduced diagnostics and a "preexisting" count. Optional "overrides" substitute more files in memory.',
     {
-      projectId: z.string().describe('The project ID'),
+      projectId: z.string().describe(PROJECT_ID),
       fileName: z.string().min(1).max(255).describe('File name, e.g. "Model.sysml"'),
       content: z.string().describe('SysML content to check'),
       overrides: z.array(z.object({
@@ -324,6 +332,8 @@ export function registerTools(server: McpServer, userId: string, userRole?: stri
       })).max(20).optional().describe('Optional: other project files to substitute in memory for this check'),
     },
     async ({ projectId, fileName, content, overrides }) => {
+
+      projectId = await resolveProjectRef(projectId, userId);
       try {
         return mcpJson(await diagnosticsOps.validateContent({ projectId, fileName, content, overrides }, userId, userRole));
       } catch (err) {
@@ -346,7 +356,7 @@ export function registerTools(server: McpServer, userId: string, userRole?: stri
         const project = await createUserProject(userId, name, description);
         return mcpJson({ id: project.id, displayId: project.displayId, name: project.name });
       } catch (err) {
-        return mcpText(`Error: ${errorMessage(err)}`, true);
+        return mcpText(refusalText(errorMessage(err)), true);
       }
     },
   );
@@ -358,11 +368,13 @@ export function registerTools(server: McpServer, userId: string, userRole?: stri
       + 'creating a file whose name already exists in the project is an error (nothing is overwritten). '
       + 'Returns the new file plus a diagnostics summary.' + WRITE_GATE_NOTE + PAYANDA_WRITE_HINT + STRUCTURAL_HINT,
     {
-      projectId: z.string().describe('The project ID (must be your own personal project)'),
+      projectId: z.string().describe(`${PROJECT_ID}; must be your own personal project`),
       name: z.string().min(1).max(255).regex(/\.sysml$/i, 'File name must end with .sysml').describe('File name ending in .sysml'),
       content: z.string().describe('SysML content'),
     },
     async ({ projectId, name, content }) => {
+
+      projectId = await resolveProjectRef(projectId, userId);
       try {
         await fileOps.assertOwnedPersonalProject(projectId, userId);
         fileOps.assertContentSize(content);
@@ -375,7 +387,7 @@ export function registerTools(server: McpServer, userId: string, userRole?: stri
           ...(file.commitId ? { commitId: file.commitId, parseStatus: await commitParseStatus(file.commitId) } : {}),
         });
       } catch (err) {
-        return mcpText(`Error: ${errorMessage(err)}`, true);
+        return mcpText(refusalText(errorMessage(err)), true);
       }
     },
   );
@@ -403,7 +415,7 @@ export function registerTools(server: McpServer, userId: string, userRole?: stri
       + 'reserves in Payanda in your name (revision "A", draft); `private import PayandaCore::*;` is added when the package lacks it. '
       + 'Use it for every new part instead of calling next_part_number and editing text.' + STRUCTURAL_NOTE,
     {
-      projectId: z.string().describe('The project ID'),
+      projectId: z.string().describe(PROJECT_ID),
       parent: z.string().min(1).max(500).describe('Part def that gets the usage, e.g. "ControlUnit" or "QueueCallerSystem::ControlUnit"'),
       usage: z.string().min(1).max(200).describe('Name of the new part usage, e.g. "display"'),
       multiplicity: z.union([z.string().max(20), z.number().int().positive()]).optional().describe('Optional, e.g. 4 or "0..*"'),
@@ -416,12 +428,14 @@ export function registerTools(server: McpServer, userId: string, userRole?: stri
       }).optional().describe('Create this part def and type the usage with it'),
     },
     async ({ projectId, parent, usage, multiplicity, type, newType }) => {
+
+      projectId = await resolveProjectRef(projectId, userId);
       try {
         await fileOps.assertOwnedPersonalProject(projectId, userId);
         const plan = await structural.planAddPart(projectId, userId, { parent, usage, multiplicity, type, newType });
         return await runStructural(projectId, plan, `add_part ${usage} to ${parent}`);
       } catch (err) {
-        return mcpText(`Error: ${errorMessage(err)}`, true);
+        return mcpText(refusalText(errorMessage(err)), true);
       }
     },
   );
@@ -434,18 +448,20 @@ export function registerTools(server: McpServer, userId: string, userRole?: stri
       + 'name when the new place needs it. Refused when other statements of the old parent refer to the usage '
       + '(allocate, connect …): move or rewrite those first.' + STRUCTURAL_NOTE,
     {
-      projectId: z.string().describe('The project ID'),
+      projectId: z.string().describe(PROJECT_ID),
       from: z.string().min(1).max(500).describe('Part def that holds the usage now'),
       usage: z.string().min(1).max(200).describe('Name of the part usage to move'),
       to: z.string().min(1).max(500).describe('Part def that gets it'),
     },
     async ({ projectId, from, usage, to }) => {
+
+      projectId = await resolveProjectRef(projectId, userId);
       try {
         await fileOps.assertOwnedPersonalProject(projectId, userId);
         const plan = await structural.planMovePart(projectId, { from, usage, to });
         return await runStructural(projectId, plan, `move_part ${usage} from ${from} to ${to}`);
       } catch (err) {
-        return mcpText(`Error: ${errorMessage(err)}`, true);
+        return mcpText(refusalText(errorMessage(err)), true);
       }
     },
   );
@@ -458,20 +474,22 @@ export function registerTools(server: McpServer, userId: string, userRole?: stri
       + 'the context through part usages, e.g. controlUnit.electronics.mcu; each step is checked, and a wrong step is refused '
       + 'with the usages that exist. An allocation that already exists is reported and nothing is written.' + STRUCTURAL_NOTE,
     {
-      projectId: z.string().describe('The project ID'),
+      projectId: z.string().describe(PROJECT_ID),
       context: z.string().min(1).max(500).describe('Part def that holds the allocation, usually the product or a subsystem'),
       function: z.string().min(1).max(500).describe('The action def to allocate, e.g. "DisplayRenderFunction"'),
       to: z.string().min(1).max(500).describe('Path of part usages from the context, e.g. "controlUnit.electronics.displayDriver"'),
       usage: z.string().min(1).max(200).optional().describe('Name of the perform usage (default: the function name in lowerCamelCase)'),
     },
     async ({ projectId, context, function: fn, to, usage }) => {
+
+      projectId = await resolveProjectRef(projectId, userId);
       try {
         await fileOps.assertOwnedPersonalProject(projectId, userId);
         const plan = await structural.planAllocateFunction(projectId, { context, function: fn, to, usage });
         if ('already' in plan) return mcpText(plan.already);
         return await runStructural(projectId, plan, `allocate_function ${fn} to ${to}`);
       } catch (err) {
-        return mcpText(`Error: ${errorMessage(err)}`, true);
+        return mcpText(refusalText(errorMessage(err)), true);
       }
     },
   );
@@ -484,18 +502,20 @@ export function registerTools(server: McpServer, userId: string, userRole?: stri
       + 'specialization when given, and `private import PayandaCore::*;` when the package lacks it. Refused for a part def '
       + 'that is already marked (a part keeps its number).' + STRUCTURAL_NOTE,
     {
-      projectId: z.string().describe('The project ID'),
+      projectId: z.string().describe(PROJECT_ID),
       partDef: z.string().min(1).max(500).describe('The part def to mark'),
       discipline: disciplineSchema.optional(),
       partNumber: z.string().max(40).optional().describe('Only when retrying with a number Payanda already gave you'),
     },
     async ({ projectId, partDef, discipline, partNumber }) => {
+
+      projectId = await resolveProjectRef(projectId, userId);
       try {
         await fileOps.assertOwnedPersonalProject(projectId, userId);
         const plan = await structural.planMarkPayandaItem(projectId, userId, { partDef, discipline, partNumber });
         return await runStructural(projectId, plan, `mark_payanda_item ${partDef}`);
       } catch (err) {
-        return mcpText(`Error: ${errorMessage(err)}`, true);
+        return mcpText(refusalText(errorMessage(err)), true);
       }
     },
   );

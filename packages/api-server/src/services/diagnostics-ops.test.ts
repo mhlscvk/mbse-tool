@@ -169,6 +169,9 @@ describe('getFileDiagnostics', () => {
     expect(r.diagnostics[0]).toEqual({
       severity: 'error', line: 2, column: 3, endLine: 2, endColumn: 9,
       message: "mismatched input 'import' expecting '}'", source: 'SysML Pilot',
+      // the shared error shape (platform-protokolu), next to the fields above
+      kaynak: 'SysML Pilot', onem: 'hata', kod: 'sozdizimi', ileti: "mismatched input 'import' expecting '}'",
+      ipucu: expect.any(String), arac: 'validate_content',
     });
     expect(r.diagnostics[1].source).toBe('Systemodel');
     expect(r.pilot).toEqual({ status: 'ok', pilotVersion: '0.63.1', errors: 1, warnings: 0, infos: 0 });

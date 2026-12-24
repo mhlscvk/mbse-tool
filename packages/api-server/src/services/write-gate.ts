@@ -29,6 +29,7 @@ import {
 } from './diagnostics-ops.js';
 import { pilotIssues, PILOT_SOURCE, type PilotCheck } from './pilot-diagnostics.js';
 import { addHints } from './diagnostic-hints.js';
+import { commonFields } from './common-errors.js';
 import { prisma } from '../db.js';
 import {
   payandaChecks, payandaItemChanges, newPartNumbers, PAYANDA_SOURCE, type PayandaDiagnostic,
@@ -312,7 +313,7 @@ export async function checkWrites(projectId: string, changes: readonly WriteChan
   for (const file of order) {
     const formatted = formatDiagnostics(introducedByFile.get(file)!, file === NEW_FILE_KEY ? null : file, names.get(file) ?? file);
     for (const d of addHints(formatted.diagnostics, contentOf.get(file) ?? '')) {
-      if (introduced.length < WRITE_DIAGNOSTICS_PREVIEW) introduced.push({ ...d, fileName: formatted.fileName });
+      if (introduced.length < WRITE_DIAGNOSTICS_PREVIEW) introduced.push({ ...commonFields(d), fileName: formatted.fileName });
     }
   }
 
