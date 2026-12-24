@@ -233,7 +233,9 @@ final class FlowReader {
 				return "null";
 			case "FeatureReferenceExpression": {
 				String p = featurePath(firstRef(e.get("referent")));
-				return p != null ? p : UNKNOWN;
+				if (p != null) return p;
+				Map<String, Object> inner = wrapped(e);
+				return inner != null ? expr(inner, depth + 1) : UNKNOWN;
 			}
 			case "FeatureChainExpression": {
 				List<Map<String, Object>> as = all(e.get("argument"));
@@ -273,6 +275,98 @@ final class FlowReader {
 		}
 	}
 
+	// ── structured expressions ───────────────────────────────────────────────
+
+	private static final Set<String> BINARY = Set.of("implies", "or", "xor", "and", "==", "!=", "===", "!==",
+			"<", ">", "<=", ">=", "+", "-", "*", "/", "%", "**");
+	private static final Set<String> UNARY = Set.of("not", "!", "-", "+");
+
+	private static Map<String, Object> branch(String k, Object... pairs) {
+		Map<String, Object> m = new LinkedHashMap<>();
+		m.put("k", k);
+		for (int i = 0; i + 1 < pairs.length; i += 2) m.put((String) pairs[i], pairs[i + 1]);
+		return m;
+	}
+
+	/**
+	 * The expression as a tree for consumers that evaluate it: {k:"sabit",v}, {k:"ad",ad}, {k:"tek",isl,a},
+	 * {k:"cift",isl,a,b}. Units are dropped. null when any part has no such form; the text stays.
+	 */
+	Map<String, Object> tree(Map<String, Object> e, int depth) {
+		if (e == null || depth > 12) return null;
+		String t = type(e);
+		switch (t == null ? "" : t) {
+			case "LiteralBoolean":
+				return branch("sabit", "v", Boolean.TRUE.equals(e.get("value")));
+			case "LiteralString":
+				return branch("sabit", "v", String.valueOf(e.get("value")));
+			case "LiteralInteger":
+			case "LiteralRational": {
+				Object v = e.get("value");
+				return v instanceof Number n && Double.isFinite(n.doubleValue()) ? branch("sabit", "v", n) : null;
+			}
+			case "FeatureReferenceExpression":
+			case "FeatureChainExpression": {
+				Map<String, Object> inner = wrapped(e);
+				if (inner != null) return tree(inner, depth + 1);
+				String path = expr(e, depth);
+				return path.contains(UNKNOWN) ? null : branch("ad", "ad", path);
+			}
+			case "OperatorExpression": {
+				String op = str(e.get("operator"));
+				List<Map<String, Object>> args = all(e.get("argument"));
+				if (op == null || args.isEmpty()) return null;
+				if ("[".equals(op)) return tree(args.get(0), depth + 1);
+				if (args.size() == 1) {
+					Map<String, Object> a = UNARY.contains(op) ? tree(args.get(0), depth + 1) : null;
+					return a == null ? null : branch("tek", "isl", "!".equals(op) ? "not" : op, "a", a);
+				}
+				if (!BINARY.contains(op)) return null;
+				Map<String, Object> left = tree(args.get(0), depth + 1);
+				for (int i = 1; i < args.size() && left != null; i++) {
+					Map<String, Object> right = tree(args.get(i), depth + 1);
+					left = right == null ? null : branch("cift", "isl", op, "a", left, "b", right);
+				}
+				return left;
+			}
+			default:
+				return null;
+		}
+	}
+
+	/** The assignments inside an action, in the order of its text: {target, value: tree or null}. */
+	private List<Map<String, Object>> assigns(Map<String, Object> a, int depth) {
+		List<Map<String, Object>> out = new ArrayList<>();
+		if (a == null || depth > 12) return out;
+		if ("AssignmentActionUsage".equals(type(a))) {
+			Map<String, Object> one = new LinkedHashMap<>();
+			one.put("target", assignTarget(a));
+			one.put("value", tree(get(firstRef(a.get("valueExpression"))), 0));
+			out.add(one);
+		} else if (a.get("ownedReferenceSubsetting") == null || firstRef(a.get("ownedReferenceSubsetting")) == null) {
+			for (Map<String, Object> x : all(a.get("ownedFeature"))) {
+				if (ACTION_TYPES.contains(type(x))) out.addAll(assigns(x, depth + 1));
+			}
+		}
+		return out;
+	}
+
+	private String assignTarget(Map<String, Object> a) {
+		String target = featurePath(firstRef(a.get("referent")));
+		if (target == null) target = UNKNOWN;
+		Map<String, Object> owner = get(firstRef(a.get("targetArgument")));
+		if (owner != null && !target.contains(".")) target = expr(owner, 0) + "." + target;
+		return target;
+	}
+
+	/** The right side of `and`, `or`, `implies`: a reference to an expression it owns itself. */
+	private Map<String, Object> wrapped(Map<String, Object> e) {
+		if (!"FeatureReferenceExpression".equals(type(e))) return null;
+		Map<String, Object> r = get(firstRef(e.get("referent")));
+		String t = r == null ? null : type(r);
+		return t != null && (t.endsWith("Expression") || t.startsWith("Literal")) ? r : null;
+	}
+
 	/** Without `argument`: the expression bound to the first parameter (the source of a chain expression). */
 	private String operand(Map<String, Object> e, int depth) {
 		for (Map<String, Object> f : all(e.get("ownedFeature"))) {
@@ -296,12 +390,8 @@ final class FlowReader {
 			return out + (to != null ? " to " + expr(to, 0) : "");
 		}
 		if ("AssignmentActionUsage".equals(t)) {
-			String target = featurePath(firstRef(a.get("referent")));
-			if (target == null) target = UNKNOWN;
-			Map<String, Object> owner = get(firstRef(a.get("targetArgument")));
-			if (owner != null && !target.contains(".")) target = expr(owner, 0) + "." + target;
 			Map<String, Object> v = get(firstRef(a.get("valueExpression")));
-			return "assign " + target + " := " + (v != null ? expr(v, 0) : UNKNOWN);
+			return "assign " + assignTarget(a) + " := " + (v != null ? expr(v, 0) : UNKNOWN);
 		}
 		Map<String, Object> rs = get(firstRef(a.get("ownedReferenceSubsetting")));
 		if (rs != null) return featurePath(firstRef(rs.get("referencedFeature")));
@@ -427,8 +517,11 @@ final class FlowReader {
 			if ("state".equals(nk)) {
 				String[][] parts = { { "entry", "entryAction" }, { "do", "doAction" }, { "exit", "exitAction" } };
 				for (String[] p : parts) {
-					String text = actionText(get(firstRef(m.get(p[1]))));
+					Map<String, Object> part = get(firstRef(m.get(p[1])));
+					String text = actionText(part);
 					if (text != null && !text.isEmpty()) node.put(p[0], text);
+					List<Map<String, Object>> set = assigns(part, 0);
+					if (!set.isEmpty()) node.put(p[0] + "Assigns", set);
 				}
 			}
 			nodes.add(node);
@@ -506,6 +599,10 @@ final class FlowReader {
 		e.put("trigger", triggerText(trig));
 		e.put("guard", guard != null ? expr(guard, 0) : null);
 		e.put("effect", actionText(effect));
+		Map<String, Object> guardTree = guard != null ? tree(guard, 0) : null;
+		if (guardTree != null) e.put("guardExpr", guardTree);
+		List<Map<String, Object>> set = assigns(effect, 0);
+		if (!set.isEmpty()) e.put("effectAssigns", set);
 		edges.add(e);
 	}
 
