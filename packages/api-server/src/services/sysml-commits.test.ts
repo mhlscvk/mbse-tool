@@ -11,6 +11,7 @@ vi.mock('../db.js', () => {
     sysmlElementData: { createMany: vi.fn() },
     sysmlCommitElement: { createMany: vi.fn() },
   };
+  prisma.$queryRaw = vi.fn();
   prisma.$transaction = vi.fn(async (fn: (tx: unknown) => Promise<unknown>) => fn(prisma));
   return { prisma };
 });
@@ -18,7 +19,7 @@ vi.mock('../db.js', () => {
 import { prisma } from '../db.js';
 import {
   createCommit, recordProjectChange, storeParseResult, enqueueParse, sha256, _resetForTests, type PilotResult,
-  requeueUnavailableCommits, commitParseStatus,
+  requeueUnavailableCommits, commitParseStatus, flushPendingCommits, commitUnsavedProjects,
 } from './sysml-commits.js';
 import { projectUuid } from '../lib/sysml-uuid.js';
 
@@ -133,6 +134,27 @@ describe('recordProjectChange', () => {
     const data = p.sysmlCommit.create.mock.calls[0][0].data;
     expect(data.source).toBe('web');
     expect(data.description).toBe('web: update A.sysml; update B.sysml');
+  });
+});
+
+describe('no save without a commit', () => {
+  it('writes a pending web commit at once on flush, and only once', async () => {
+    vi.useFakeTimers();
+    await recordProjectChange('proj1', { source: 'rest', note: 'update A.sysml' });
+    expect(await flushPendingCommits()).toBe(1);
+    expect(p.sysmlCommit.create).toHaveBeenCalledTimes(1);
+    expect(p.sysmlCommit.create.mock.calls[0][0].data.description).toBe('web: update A.sysml');
+    await vi.advanceTimersByTimeAsync(2500);
+    expect(p.sysmlCommit.create).toHaveBeenCalledTimes(1);
+  });
+
+  it('commits projects whose files differ from their head, leaving a pending debounce alone', async () => {
+    vi.useFakeTimers();
+    await recordProjectChange('proj2', { source: 'rest' });
+    p.$queryRaw.mockResolvedValue([{ id: 'proj1' }, { id: 'proj2' }]);
+    expect(await commitUnsavedProjects()).toBe(1);
+    expect(p.sysmlCommit.create).toHaveBeenCalledTimes(1);
+    expect(p.sysmlCommit.create.mock.calls[0][0].data).toMatchObject({ projectId: 'proj1', source: 'web' });
   });
 });
 
