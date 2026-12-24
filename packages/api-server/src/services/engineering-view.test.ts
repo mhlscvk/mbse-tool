@@ -21,6 +21,7 @@ vi.mock('./sysml-api.js', () => ({
 vi.mock('./sysml-commits.js', () => ({ ensureInitialCommit: vi.fn(async () => undefined), pilotUrl: () => 'http://pilot.test' }));
 
 import { getEngineeringView, ensureView, ViewPending, storedUnmappedFor, _resetViewCache } from './engineering-view.js';
+import { VIEW_EXPORTER_REVISION } from '../config/constants.js';
 
 const example = JSON.parse(readFileSync(new URL('../../../../sozlesme/gorunum/v1/ornek.json', import.meta.url), 'utf-8'));
 const { parse: _drop, ...exampleBody } = example;
@@ -114,7 +115,7 @@ describe('getEngineeringView', () => {
     await getEngineeringView(PROJECT_API, COMMIT, 'u1');
     const data = prismaMock.sysmlViewData.createMany.mock.calls[0][0].data[0];
     const link = prismaMock.sysmlCommitView.upsert.mock.calls[0][0].create;
-    expect(link).toMatchObject({ commitId: COMMIT, sha256: data.sha256, pilotVersion: 'ornek' });
+    expect(link).toMatchObject({ commitId: COMMIT, sha256: data.sha256, pilotVersion: 'ornek+r2' });
     expect(data.sha256).toMatch(/^[0-9a-f]{64}$/);
   });
 
@@ -180,7 +181,7 @@ describe('storedUnmappedFor', () => {
     { fileId: 'f2', name: 'b.sysml', sha256: over.f2 ?? sha('B') },
   ];
   beforeEach(() => {
-    prismaMock.sysmlCommitView.findUnique.mockResolvedValue({ sha256: 'v' });
+    prismaMock.sysmlCommitView.findUnique.mockResolvedValue({ sha256: 'v', pilotVersion: `0.63.1+r${VIEW_EXPORTER_REVISION}` });
     prismaMock.sysmlViewData.findUnique.mockResolvedValue({ data: { unmapped: [{ kind: 'X' }] } });
   });
 
@@ -200,6 +201,18 @@ describe('storedUnmappedFor', () => {
     prismaMock.sysmlCommit.findFirst.mockResolvedValue({ id: COMMIT, files: snapshot() });
     prismaMock.sysmlCommitView.findUnique.mockResolvedValue(null);
     await expect(storedUnmappedFor('proj1', files)).resolves.toBeNull();
+  });
+
+  it('gives null for a view made by an older exporter revision', async () => {
+    prismaMock.sysmlCommit.findFirst.mockResolvedValue({ id: COMMIT, files: snapshot() });
+    prismaMock.sysmlCommitView.findUnique.mockResolvedValue({ sha256: 'v', pilotVersion: '0.63.1' });
+    await expect(storedUnmappedFor('proj1', files)).resolves.toBeNull();
+  });
+
+  it('knows which ViewExporter.java the revision stands for (raise VIEW_EXPORTER_REVISION, then update the hash)', () => {
+    const source = readFileSync(new URL('../../../sysml-pilot/src/com/systemodel/pilot/ViewExporter.java', import.meta.url), 'utf-8');
+    expect([VIEW_EXPORTER_REVISION, sha(source.replace(/\r\n/g, '\n'))])
+      .toEqual([2, 'c42517975db7cd303ca09d40f9ccd4a931efe8ec8b15a650466a6bf6e31d438b']);
   });
 });
 

@@ -11,7 +11,7 @@
  */
 import { prisma } from '../db.js';
 import { withPayandaCore, PAYANDA_CORE_FILE_NAME } from '@systemodel/shared-types';
-import { SYSML_VIEW_TIMEOUT_MS, SYSML_VIEW_CACHE_MAX, SYSML_VIEW_WAIT_MS, SYSML_VIEW_RETRY_AFTER_S } from '../config/constants.js';
+import { SYSML_VIEW_TIMEOUT_MS, SYSML_VIEW_CACHE_MAX, SYSML_VIEW_WAIT_MS, SYSML_VIEW_RETRY_AFTER_S, VIEW_EXPORTER_REVISION } from '../config/constants.js';
 import { createHash } from 'node:crypto';
 import { UUID_RE, projectUuid } from '../lib/sysml-uuid.js';
 import { projectView, validateView } from '../lib/view-contract.js';
@@ -99,6 +99,9 @@ export function hasCurrentFormat(view: unknown): boolean {
   return Array.isArray(defs) && defs.every(d => Array.isArray((d as { flows?: unknown })?.flows));
 }
 
+/** The `pilotVersion` column of a commit view made now: the pilot's version and the exporter revision. */
+const storedVersion = (pilotVersion: string) => `${pilotVersion}+r${VIEW_EXPORTER_REVISION}`;
+
 /** The stored view of a commit, or null. */
 async function storedView(commitId: string): Promise<unknown | null> {
   const row = await prisma.sysmlCommitView.findUnique({ where: { commitId }, select: { sha256: true } });
@@ -122,7 +125,7 @@ export function ensureView(projectId: string, commitId: string, apiProjectId: st
       const view = await buildView(projectId, commitId, apiProjectId);
       const json = JSON.stringify(view);
       const sha = createHash('sha256').update(json).digest('hex');
-      const pilotVersion = String((view as { pilotVersion?: unknown }).pilotVersion ?? '');
+      const pilotVersion = storedVersion(String((view as { pilotVersion?: unknown }).pilotVersion ?? ''));
       await prisma.$transaction([
         prisma.sysmlViewData.createMany({ data: [{ sha256: sha, data: view as object }], skipDuplicates: true }),
         prisma.sysmlCommitView.upsert({
@@ -194,6 +197,9 @@ export async function storedUnmappedFor(projectId: string, files: { name: string
   const sha = (text: string) => createHash('sha256').update(text).digest('hex');
   const now = new Map(files.map(f => [f.name, sha(f.content)]));
   if (snapshot.length !== now.size || snapshot.some(f => now.get(f.fileId) !== f.sha256)) return null;
+  // A view of an older exporter revision may lack entries: the caller then asks the pilot about the saved files.
+  const made = await prisma.sysmlCommitView.findUnique({ where: { commitId: head.id }, select: { pilotVersion: true } });
+  if (!made?.pilotVersion?.endsWith(`+r${VIEW_EXPORTER_REVISION}`)) return null;
   const view = await storedView(head.id) as { unmapped?: unknown[] } | null;
   return Array.isArray(view?.unmapped) ? view.unmapped : null;
 }
