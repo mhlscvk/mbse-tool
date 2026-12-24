@@ -366,5 +366,15 @@ check((await waitReady()).status === 'ok', 'service healthy after library-name c
     'view: an unsupported verification criterion is listed under its case');
 }
 
+{
+  const nested = await parse([{ name: 'n.sysml', content: [
+    'package Nested {',
+    '  requirement def Standalone;',
+    "  part def Sistem { requirement <'REQ-01'> alone : Standalone; }",
+    '}'].join('\n') }], { view: true });
+  check(nested.requirements?.[0]?.owner?.name === 'Sistem' && (nested.unmapped ?? []).length === 0,
+    'view: a requirement inside a part def is listed, not reported as unmapped');
+}
+
 console.log(failed ?`\n${failed} check(s) FAILED` : '\nALL SMOKE CHECKS PASSED');
 process.exit(failed ? 1 : 0);

@@ -196,8 +196,8 @@ final class ViewExporter {
 		for (Feature f : d.getOwnedFeature()) if (f instanceof PartUsage && f.getName() != null) usageNames.add(f.getName());
 		for (Feature f : d.getOwnedFeature()) {
 			if (NodeModelUtils.getNode(f) == null) continue;
-			if (f instanceof AllocationUsage || f instanceof SatisfyRequirementUsage) {
-				// relations are listed at the top level
+			if (f instanceof AllocationUsage || f instanceof RequirementUsage) {
+				// relations (satisfy is a requirement usage) and requirements are listed at the top level
 			} else if (f instanceof Connector c) {
 				Map<String, Object> cm = connection(c, usageNames);
 				if (cm != null) conns.add(cm);
