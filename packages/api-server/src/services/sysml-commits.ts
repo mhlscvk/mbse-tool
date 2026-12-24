@@ -9,6 +9,9 @@
  * - MCP / AI chat writes: one commit per call, id returned to the caller.
  * - Web editor saves: debounced per project (SYSML_COMMIT_DEBOUNCE_MS).
  * - A save that leaves the snapshot unchanged returns the current head commit.
+ * - No save is left without a commit: pending web commits are written at
+ *   shutdown, and at startup and every few minutes a project whose files differ
+ *   from its head commit gets one.
  * - Parse failures never fail the save: the commit is stored with
  *   parseStatus failed/partial and the pilot's issues.
  */
@@ -17,6 +20,9 @@ import { prisma } from '../db.js';
 import { withPayandaCore, PAYANDA_CORE_FILE_NAME } from '@systemodel/shared-types';
 import {
   SYSML_COMMIT_DEBOUNCE_MS,
+  SYSML_COMMIT_SWEEP_MS,
+  SYSML_COMMIT_SWEEP_MIN_AGE_MS,
+  SYSML_COMMIT_SWEEP_BATCH,
   SYSML_PILOT_TIMEOUT_MS,
   SYSML_PILOT_RETRY_MS,
   SYSML_PILOT_MAX_RETRIES,
@@ -141,7 +147,8 @@ export async function createCommit(
 
 // ── Change hook (registered in index.ts) ───────────────────────────────────
 
-const debounceTimers = new Map<string, { timer: NodeJS.Timeout; userId?: string; notes: Set<string> }>();
+const debounceTimers = new Map<string, { timer: NodeJS.Timeout; commit: () => Promise<void> }>();
+const debounceNotes = new Map<string, Set<string>>();
 
 /**
  * Called after every file write. Immediate commit (returns its id) for MCP and
@@ -162,19 +169,84 @@ export async function recordProjectChange(
 
   const pending = debounceTimers.get(projectId);
   if (pending) clearTimeout(pending.timer);
-  const notes = pending?.notes ?? new Set<string>();
+  const notes = debounceNotes.get(projectId) ?? new Set<string>();
   if (change.note) notes.add(change.note);
-  const timer = setTimeout(() => {
+  debounceNotes.set(projectId, notes);
+  const commit = async () => {
     debounceTimers.delete(projectId);
-    createCommit(projectId, {
+    debounceNotes.delete(projectId);
+    await createCommit(projectId, {
       source: 'web',
       authorId: change.userId,
       description: notes.size ? `web: ${[...notes].slice(0, 5).join('; ')}` : 'Saved in the web editor',
     }).catch(err => console.error('[sysml-api] web commit failed:', err instanceof Error ? err.message : err));
-  }, SYSML_COMMIT_DEBOUNCE_MS);
+  };
+  const timer = setTimeout(() => { void commit(); }, SYSML_COMMIT_DEBOUNCE_MS);
   timer.unref?.();
-  debounceTimers.set(projectId, { timer, userId: change.userId, notes });
+  debounceTimers.set(projectId, { timer, commit });
   return null;
+}
+
+/** Write the web commits still waiting for their debounce. Called at shutdown. */
+export async function flushPendingCommits(): Promise<number> {
+  const pending = [...debounceTimers.values()];
+  pending.forEach(p => clearTimeout(p.timer));
+  await Promise.all(pending.map(p => p.commit()));
+  return pending.length;
+}
+
+/**
+ * Give a commit to every project whose saved files differ from its head commit
+ * (the process died before the debounced commit, or the commit failed).
+ * `minAgeMs` skips projects saved that recently. At most SYSML_COMMIT_SWEEP_BATCH
+ * projects per call; the next sweep takes the rest. Returns the number committed.
+ */
+export async function commitUnsavedProjects(minAgeMs = 0): Promise<number> {
+  const seconds = minAgeMs / 1000;
+  const behind = await prisma.$queryRaw<{ id: string }[]>`
+    SELECT p.id FROM projects p
+    LEFT JOIN LATERAL (
+      SELECT c.files FROM sysml_commits c WHERE c."projectId" = p.id ORDER BY c.seq DESC LIMIT 1
+    ) head ON true
+    WHERE NOT EXISTS (
+      SELECT 1 FROM sysml_files f WHERE f."projectId" = p.id
+        AND f."updatedAt" > (now() AT TIME ZONE 'utc') - make_interval(secs => ${seconds}::double precision)
+    )
+    AND ARRAY(
+      SELECT f.id || '|' || f.name || '|' || encode(sha256(convert_to(f.content, 'UTF8')), 'hex')
+      FROM sysml_files f WHERE f."projectId" = p.id ORDER BY 1
+    ) IS DISTINCT FROM ARRAY(
+      SELECT (e->>'fileId') || '|' || (e->>'name') || '|' || (e->>'sha256')
+      FROM jsonb_array_elements(COALESCE(head.files::jsonb, '[]'::jsonb)) e ORDER BY 1
+    )`;
+  if (behind.length > SYSML_COMMIT_SWEEP_BATCH) {
+    console.log(`[sysml-api] ${behind.length} projects saved without a commit; committing ${SYSML_COMMIT_SWEEP_BATCH} now`);
+  }
+  let done = 0;
+  for (const { id } of behind) {
+    if (done >= SYSML_COMMIT_SWEEP_BATCH) break;
+    if (debounceTimers.has(id)) continue;
+    try {
+      await createCommit(id, { source: 'web', description: 'Recovered: saved without a commit' });
+      done++;
+    } catch (err) {
+      console.error(`[sysml-api] recovery commit of project ${id} failed:`, err instanceof Error ? err.message : err);
+    }
+  }
+  return done;
+}
+
+let sweepTimer: NodeJS.Timeout | null = null;
+
+/** Recover commits lost before this start, then keep checking. Called once at startup. */
+export function startCommitSweep(intervalMs = SYSML_COMMIT_SWEEP_MS): void {
+  if (sweepTimer) return;
+  const run = (minAgeMs: number) => commitUnsavedProjects(minAgeMs)
+    .then(n => { if (n > 0) console.log(`[sysml-api] committed ${n} project(s) saved without a commit`); })
+    .catch(err => console.error('[sysml-api] commit sweep failed:', err instanceof Error ? err.message : err));
+  void run(0);
+  sweepTimer = setInterval(() => { void run(SYSML_COMMIT_SWEEP_MIN_AGE_MS); }, intervalMs);
+  sweepTimer.unref?.();
 }
 
 /**
@@ -438,6 +510,8 @@ export async function storeParseResult(commitId: string, result: PilotResult): P
 export function _resetForTests(): void {
   for (const { timer } of debounceTimers.values()) clearTimeout(timer);
   debounceTimers.clear();
+  debounceNotes.clear();
+  if (sweepTimer) { clearInterval(sweepTimer); sweepTimer = null; }
   queue.length = 0;
   retries.clear();
   projectLocks.clear();

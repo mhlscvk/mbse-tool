@@ -279,6 +279,7 @@ OMG Systems Modeling API and Services 1.0 at `/api/sysml/v2` (`routes/sysml-api.
 - **Commits** (`services/sysml-commits.ts`): any file write freezes all files of the project into an immutable commit.
   - `file-ops.ts` calls `projectChanged()` (`services/project-change.ts`); `index.ts` registers `recordProjectChange`.
   - MCP / AI chat writes commit immediately and return `commitId` (MCP write tools show it). Web saves are debounced 2 s per project. Unchanged snapshots reuse the head.
+  - No save is left without a commit: SIGINT/SIGTERM writes the pending web commits, and at startup and every 5 minutes `commitUnsavedProjects()` commits any project whose files differ from its head commit.
   - File contents (`sysml_blobs`) and element JSON (`sysml_element_data`) are content-addressed by sha256.
 - **Parsing:** an in-process queue posts snapshots to `packages/sysml-pilot` (Java, loopback :3004, `x-internal-token`).
   - Pilot is down or loading → the commit stays `pending` and is retried (30 × 10 s). After that it becomes `failed` with `parseResult.reason = 'pilot_unavailable'`; `requeueUnavailableCommits()` (every 60 s and after any successful parse) puts those back to `pending` once pilot `/health` is `ok`. Other failures are `reason: 'pilot_error'` and final. Pending commits resume at startup.

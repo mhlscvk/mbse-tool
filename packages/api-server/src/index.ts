@@ -3,7 +3,7 @@ import express from 'express';
 import cors from 'cors';
 import helmet from 'helmet';
 import rateLimit from 'express-rate-limit';
-import { RATE_LIMIT, OAUTH_CLEANUP_INTERVAL_MS, DIAGRAM_RENDER_MAX_BODY } from './config/constants.js';
+import { RATE_LIMIT, OAUTH_CLEANUP_INTERVAL_MS, DIAGRAM_RENDER_MAX_BODY, SYSML_COMMIT_FLUSH_TIMEOUT_MS } from './config/constants.js';
 import authRoutes from './routes/auth.js';
 import userRoutes from './routes/users.js';
 import projectRoutes from './routes/projects.js';
@@ -28,6 +28,7 @@ import diagramRoutes from './routes/diagram.js';
 import { setProjectChangeHandler } from './services/project-change.js';
 import {
   recordProjectChange, resumePendingCommits, requeueUnavailableCommits, startPilotRecoveryWatch,
+  startCommitSweep, flushPendingCommits,
 } from './services/sysml-commits.js';
 import { errorHandler } from './middleware/error.js';
 
@@ -231,9 +232,21 @@ app.listen(PORT, () => {
     .catch(err => console.error('[sysml-api] resume failed:', err instanceof Error ? err.message : err));
   // Commits that failed while the pilot was down are parsed again once it is back.
   startPilotRecoveryWatch();
+  // Saves that a restart left without a commit get one now.
+  startCommitSweep();
   // Expired OAuth requests and tokens are deleted a day after expiry.
   setInterval(() => {
     cleanupOAuth().catch(err => console.error('[oauth] cleanup failed:', err instanceof Error ? err.message : err));
   }, OAUTH_CLEANUP_INTERVAL_MS).unref();
   void requeueUnavailableCommits();
 });
+
+// A restart must not lose a web save that is still waiting for its commit.
+for (const signal of ['SIGINT', 'SIGTERM'] as const) {
+  process.once(signal, () => {
+    const timeout = new Promise<void>(resolve => setTimeout(resolve, SYSML_COMMIT_FLUSH_TIMEOUT_MS).unref());
+    void Promise.race([flushPendingCommits().then(() => undefined), timeout])
+      .catch(err => console.error('[sysml-api] flush failed:', err instanceof Error ? err.message : err))
+      .finally(() => process.exit(0));
+  });
+}
