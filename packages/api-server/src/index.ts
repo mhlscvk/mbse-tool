@@ -21,6 +21,7 @@ import projectShareRoutes from './routes/project-shares.js';
 import elementLockRoutes from './routes/element-locks.js';
 import notificationRoutes from './routes/notifications.js';
 import healthRoutes from './routes/health.js';
+import platformRoutes from './routes/platform.js';
 import sysmlApiRoutes from './routes/sysml-api.js';
 import gorunumRoutes from './routes/gorunum.js';
 import payandaRoutes from './routes/payanda.js';
@@ -164,6 +165,7 @@ app.use((req, res, next) => {
 
 // Health & readiness endpoints (no auth, no rate limit — for uptime probes)
 app.use(healthRoutes);
+app.use(platformRoutes);
 
 // Auth routes with rate limiting
 app.use('/api/auth/login', authLimiter);
