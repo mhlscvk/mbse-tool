@@ -156,6 +156,12 @@ describe('no save without a commit', () => {
     expect(p.sysmlCommit.create).toHaveBeenCalledTimes(1);
     expect(p.sysmlCommit.create.mock.calls[0][0].data).toMatchObject({ projectId: 'proj1', source: 'web' });
   });
+
+  it('commits a large backlog a batch at a time', async () => {
+    p.$queryRaw.mockResolvedValue(Array.from({ length: 25 }, (_, i) => ({ id: `proj${i}` })));
+    expect(await commitUnsavedProjects()).toBeLessThanOrEqual(10);
+    expect(p.sysmlCommit.create.mock.calls.length).toBeLessThanOrEqual(10);
+  });
 });
 
 describe('storeParseResult', () => {

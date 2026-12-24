@@ -85,6 +85,8 @@ export const SYSML_COMMIT_DEBOUNCE_MS = 2000;
 export const SYSML_COMMIT_SWEEP_MS = 5 * 60_000;
 /** The periodic sweep leaves a project alone this long after a save: the save's own commit is on its way. */
 export const SYSML_COMMIT_SWEEP_MIN_AGE_MS = 60_000;
+/** Projects one sweep commits at most: each commit is a full parse in the pilot, so a large backlog is spread out. */
+export const SYSML_COMMIT_SWEEP_BATCH = 10;
 /** Time given to write pending commits at shutdown (PM2 kills after 1.6 s). */
 export const SYSML_COMMIT_FLUSH_TIMEOUT_MS = 1_200;
 /** sysml-pilot parse request timeout. */

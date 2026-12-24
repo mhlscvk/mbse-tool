@@ -22,6 +22,7 @@ import {
   SYSML_COMMIT_DEBOUNCE_MS,
   SYSML_COMMIT_SWEEP_MS,
   SYSML_COMMIT_SWEEP_MIN_AGE_MS,
+  SYSML_COMMIT_SWEEP_BATCH,
   SYSML_PILOT_TIMEOUT_MS,
   SYSML_PILOT_RETRY_MS,
   SYSML_PILOT_MAX_RETRIES,
@@ -197,7 +198,8 @@ export async function flushPendingCommits(): Promise<number> {
 /**
  * Give a commit to every project whose saved files differ from its head commit
  * (the process died before the debounced commit, or the commit failed).
- * `minAgeMs` skips projects saved that recently. Returns the number of projects.
+ * `minAgeMs` skips projects saved that recently. At most SYSML_COMMIT_SWEEP_BATCH
+ * projects per call; the next sweep takes the rest. Returns the number committed.
  */
 export async function commitUnsavedProjects(minAgeMs = 0): Promise<number> {
   const seconds = minAgeMs / 1000;
@@ -217,8 +219,12 @@ export async function commitUnsavedProjects(minAgeMs = 0): Promise<number> {
       SELECT (e->>'fileId') || '|' || (e->>'name') || '|' || (e->>'sha256')
       FROM jsonb_array_elements(COALESCE(head.files::jsonb, '[]'::jsonb)) e ORDER BY 1
     )`;
+  if (behind.length > SYSML_COMMIT_SWEEP_BATCH) {
+    console.log(`[sysml-api] ${behind.length} projects saved without a commit; committing ${SYSML_COMMIT_SWEEP_BATCH} now`);
+  }
   let done = 0;
   for (const { id } of behind) {
+    if (done >= SYSML_COMMIT_SWEEP_BATCH) break;
     if (debounceTimers.has(id)) continue;
     try {
       await createCommit(id, { source: 'web', description: 'Recovered: saved without a commit' });
