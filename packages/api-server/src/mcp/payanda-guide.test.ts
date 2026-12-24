@@ -67,4 +67,9 @@ describe('Payanda guide for MCP clients', () => {
     expect(JSON.stringify(PAYANDA_METADATA_ALLOWLIST)).toMatch(/revision/);
     expect(PAYANDA_GUIDE).toMatch(/do not edit them afterwards/);
   });
+
+  it('tells the agent to read what it wrote with min_commit', () => {
+    expect(PAYANDA_GUIDE).toMatch(/min_commit/);
+    expect(PAYANDA_GUIDE).toMatch(/ready: false/);
+  });
 });
