@@ -15,8 +15,10 @@ export const DIAGRAM_HTTP_URL = '/api/diagram/render';
 
 /** WebSocket attempts that never open before switching to HTTPS. */
 export const WS_FAILURES_BEFORE_HTTP = 2;
-/** A WebSocket that hasn't opened by then counts as failed (some proxies hang the upgrade). */
-export const WS_OPEN_TIMEOUT_MS = 5000;
+/** A WebSocket that hasn't opened by then is hung (some proxies hang the upgrade): use HTTPS at once. */
+export const WS_OPEN_TIMEOUT_MS = 2000;
+/** Remembers for this tab that the network needs HTTPS, so a reload doesn't wait again. */
+export const TRANSPORT_KEY = 'systemodel.diagram-transport';
 /** In HTTPS mode, wait this long after the last edit before sending. */
 export const HTTP_DEBOUNCE_MS = 250;
 export const HTTP_RETRY_MIN_MS = 2000;
@@ -67,7 +69,11 @@ export class DiagramClient {
     private readonly wsUrl: string = getDiagramUrl(),
     private readonly httpUrl: string = DIAGRAM_HTTP_URL,
     private readonly fetchFn: (input: string, init: RequestInit) => Promise<Response> = (input, init) => fetch(input, init),
-  ) {}
+  ) {
+    try {
+      if (sessionStorage.getItem(TRANSPORT_KEY) === 'http') this.transport = 'http';
+    } catch { /* storage blocked: decide again */ }
+  }
 
   /** The transport in use: WebSocket, or the HTTPS fallback after the WebSocket kept failing. */
   getTransport(): DiagramTransport {
@@ -103,7 +109,7 @@ export class DiagramClient {
       if (opened || this.ws !== ws) return;
       console.warn(`[Diagram] WebSocket did not open within ${WS_OPEN_TIMEOUT_MS}ms`);
       this.dropSocket();
-      this.onSocketFailed();
+      if (!this.intentionalClose) this.useHttp();
     }, WS_OPEN_TIMEOUT_MS);
 
     ws.onopen = () => {
@@ -253,13 +259,18 @@ export class DiagramClient {
     if (this.intentionalClose) return;
     this.wsFailures++;
     if (this.wsFailures >= WS_FAILURES_BEFORE_HTTP) {
-      console.warn('[Diagram] WebSocket unavailable on this network — using HTTPS instead');
-      this.transport = 'http';
-      this.clearReconnect();
-      if (this.pendingText) this.scheduleHttp(0);
+      this.useHttp();
       return;
     }
     this.scheduleReconnect();
+  }
+
+  private useHttp(): void {
+    console.warn('[Diagram] WebSocket unavailable on this network — using HTTPS instead');
+    this.transport = 'http';
+    try { sessionStorage.setItem(TRANSPORT_KEY, 'http'); } catch { /* storage blocked */ }
+    this.clearReconnect();
+    if (this.pendingText) this.scheduleHttp(0);
   }
 
   private scheduleReconnect(): void {

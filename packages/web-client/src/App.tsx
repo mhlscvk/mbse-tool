@@ -1,4 +1,5 @@
-import React, { useEffect } from 'react';
+import React, { Suspense, lazy, useEffect } from 'react';
+import { useTranslation } from 'react-i18next';
 import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom';
 import { useAuthStore } from './store/auth.js';
 import { useI18nStore } from './store/i18n.js';
@@ -7,11 +8,18 @@ import ErrorBoundary from './components/ErrorBoundary.js';
 import BugReportButton from './components/BugReportButton.js';
 import LoginPage from './pages/LoginPage.js';
 import ProjectsPage from './pages/ProjectsPage.js';
-import EditorPage from './pages/EditorPage.js';
-import TrainingPage from './pages/TrainingPage.js';
-import SettingsPage from './pages/SettingsPage.js';
-import OAuthConsentPage from './pages/OAuthConsentPage.js';
 import LandingPage from './pages/LandingPage.js';
+import { loadEditor, loadOAuthConsent, loadSettings, loadTraining } from './pages/lazy-pages.js';
+
+const EditorPage = lazy(loadEditor);
+const TrainingPage = lazy(loadTraining);
+const SettingsPage = lazy(loadSettings);
+const OAuthConsentPage = lazy(loadOAuthConsent);
+
+function PageLoading() {
+  const { t } = useTranslation();
+  return <div role="status" style={{ padding: 16, color: '#6b6b6b', fontSize: 13 }}>{t('projects.loading')}</div>;
+}
 
 function ProtectedRoute({ children }: { children: React.ReactNode }) {
   const token = useAuthStore((s) => s.token);
@@ -40,6 +48,7 @@ export default function App() {
   return (
     <ErrorBoundary>
       <BrowserRouter>
+        <Suspense fallback={<PageLoading />}>
         <Routes>
           {/* Tanıtım sayfası: herkese açık; girişli kullanıcıya "Projelerim" düğmesi gösterir */}
           <Route path="/" element={<LandingPage />} />
@@ -52,6 +61,7 @@ export default function App() {
           <Route path="/oauth/consent" element={<OAuthConsentPage />} />
           <Route path="*" element={<Navigate to="/projects" replace />} />
         </Routes>
+        </Suspense>
         <AuthenticatedBugButton />
       </BrowserRouter>
     </ErrorBoundary>
