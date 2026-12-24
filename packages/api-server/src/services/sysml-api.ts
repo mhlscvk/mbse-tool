@@ -105,20 +105,28 @@ function storeSysmlUuid(r: ProjectRow): Promise<unknown> {
   }).catch(() => undefined);
 }
 
-export async function listProjects(userId: string, page: Page) {
+/** The projects the user can read: own, of their startups, and shared with them. */
+async function readableWhere(userId: string) {
   const memberships = await prisma.startupMember.findMany({ where: { userId }, select: { startupId: true } });
   const startupIds = memberships.map(m => m.startupId);
   const sharedIds = [...(await sharedProjectsFor(userId)).keys()];
-  const rows: ProjectRow[] = await prisma.project.findMany({
-    where: {
-      OR: [
-        { ownerId: userId },
-        ...(startupIds.length ? [{ projectType: 'STARTUP' as const, startupId: { in: startupIds } }] : []),
-        ...(sharedIds.length ? [{ projectType: 'USER' as const, id: { in: sharedIds } }] : []),
-      ],
-    },
-    select: PROJECT_SELECT,
-  });
+  return {
+    OR: [
+      { ownerId: userId },
+      ...(startupIds.length ? [{ projectType: 'STARTUP' as const, startupId: { in: startupIds } }] : []),
+      ...(sharedIds.length ? [{ projectType: 'USER' as const, id: { in: sharedIds } }] : []),
+    ],
+  };
+}
+
+/** Internal id → API project id, for every project the user can read. */
+export async function readableProjects(userId: string): Promise<Map<string, string>> {
+  const rows = await prisma.project.findMany({ where: await readableWhere(userId), select: { id: true, sysmlUuid: true } });
+  return new Map(rows.map(r => [r.id, r.sysmlUuid ?? projectUuid(r.id)]));
+}
+
+export async function listProjects(userId: string, page: Page) {
+  const rows: ProjectRow[] = await prisma.project.findMany({ where: await readableWhere(userId), select: PROJECT_SELECT });
 
   // Store the deterministic API id so it can be looked up later.
   const missing = rows.filter(r => !r.sysmlUuid);

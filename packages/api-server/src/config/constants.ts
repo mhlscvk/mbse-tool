@@ -87,6 +87,21 @@ export const SYSML_COMMIT_SWEEP_MS = 5 * 60_000;
 export const SYSML_COMMIT_SWEEP_MIN_AGE_MS = 60_000;
 /** Projects one sweep commits at most: each commit is a full parse in the pilot, so a large backlog is spread out. */
 export const SYSML_COMMIT_SWEEP_BATCH = 10;
+// ── Event stream (/events/v1, services/events.ts) ───────────────────────────
+/** Events kept this long; a cursor issued before that is refused ("start again"). */
+export const EVENTS_RETENTION_MS = 30 * 24 * 60 * 60 * 1000;
+export const EVENTS_PAGE_DEFAULT = 100;
+export const EVENTS_PAGE_MAX = 500;
+/** Longest a request may wait for an event (`bekle`), and how often the log is looked at meanwhile. */
+export const EVENTS_WAIT_MAX_MS = 25_000;
+export const EVENTS_WAIT_POLL_MS = 1_000;
+export const EVENTS_CLEANUP_INTERVAL_MS = 6 * 60 * 60 * 1000;
+/**
+ * Revision of what the pilot's view reads and reports (ViewExporter.java). Stored with each commit view: a view
+ * made by another revision is not compared against, or constructs a new rule finds would look newly written.
+ * Raise it with every change to ViewExporter.java (engineering-view.test.ts pins the file).
+ */
+export const VIEW_EXPORTER_REVISION = 2;
 /** Time given to write pending commits at shutdown (PM2 kills after 1.6 s). */
 export const SYSML_COMMIT_FLUSH_TIMEOUT_MS = 1_200;
 /** sysml-pilot parse request timeout. */

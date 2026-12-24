@@ -491,3 +491,17 @@ model OAuthToken {
   @@index([expiresAt])
   @@map("oauth_tokens")
 }
+
+/// The event log behind /events/v1 (services/events.ts). Written by database triggers only (see the migration).
+model PlatformEvent {
+  id        BigInt              @id @default(autoincrement())
+  xid       Unsupported("xid8") @default(dbgenerated("pg_current_xact_id()"))
+  type      String
+  projectId String
+  commitId  String?
+  createdAt DateTime            @default(dbgenerated("(now() AT TIME ZONE 'utc'::text)"))
+
+  @@index([xid, id])
+  @@index([createdAt])
+  @@map("platform_events")
+}

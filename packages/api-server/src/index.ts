@@ -3,7 +3,7 @@ import express from 'express';
 import cors from 'cors';
 import helmet from 'helmet';
 import rateLimit from 'express-rate-limit';
-import { RATE_LIMIT, OAUTH_CLEANUP_INTERVAL_MS, DIAGRAM_RENDER_MAX_BODY, SYSML_COMMIT_FLUSH_TIMEOUT_MS } from './config/constants.js';
+import { RATE_LIMIT, OAUTH_CLEANUP_INTERVAL_MS, DIAGRAM_RENDER_MAX_BODY, SYSML_COMMIT_FLUSH_TIMEOUT_MS, EVENTS_CLEANUP_INTERVAL_MS } from './config/constants.js';
 import authRoutes from './routes/auth.js';
 import userRoutes from './routes/users.js';
 import projectRoutes from './routes/projects.js';
@@ -22,6 +22,8 @@ import elementLockRoutes from './routes/element-locks.js';
 import notificationRoutes from './routes/notifications.js';
 import healthRoutes from './routes/health.js';
 import platformRoutes from './routes/platform.js';
+import eventRoutes from './routes/events.js';
+import { deleteExpiredEvents } from './services/events.js';
 import sysmlApiRoutes from './routes/sysml-api.js';
 import gorunumRoutes from './routes/gorunum.js';
 import payandaRoutes from './routes/payanda.js';
@@ -196,6 +198,8 @@ app.use('/api/notifications', apiLimiter, notificationRoutes);
 app.use('/api/users', apiLimiter, userRoutes);
 // Standard SysML v2 API (read-only): OMG Systems Modeling API and Services 1.0
 app.use('/api/sysml/v2', apiLimiter, sysmlApiRoutes);
+// Event stream for the other platforms (protocol: /events/v<n>); EVENTS_API=off closes it.
+if (process.env.EVENTS_API !== 'off') app.use('/events/v1', apiLimiter, eventRoutes);
 // Engineering view of a commit (sozlesme/gorunum/v1), read by Payanda
 app.use('/api/gorunum/v1', apiLimiter, gorunumRoutes);
 // Payanda plm → model metadata write-back (payanda:metadata-write tokens only)
@@ -241,6 +245,9 @@ app.listen(PORT, () => {
     cleanupOAuth().catch(err => console.error('[oauth] cleanup failed:', err instanceof Error ? err.message : err));
   }, OAUTH_CLEANUP_INTERVAL_MS).unref();
   void requeueUnavailableCommits();
+  setInterval(() => {
+    deleteExpiredEvents().catch(err => console.error('[events] cleanup failed:', err instanceof Error ? err.message : err));
+  }, EVENTS_CLEANUP_INTERVAL_MS).unref();
 });
 
 // A restart must not lose a web save that is still waiting for its commit.

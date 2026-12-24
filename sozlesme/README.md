@@ -3,6 +3,7 @@
 | Yol | İçerik |
 | --- | --- |
 | `platform.json` | Tanıtım belgesi (`/.well-known/platform.json`; protokol: `mhlscvk/platform-protokolu`). nginx'te `location = /.well-known/platform.json` api-server'a (3003) gitmeli |
+| `olaylar/v1/sema.json` | Olay akışı `GET /events/v1`: yanıt, hata ve sorgu (JSON Schema 2020-12). nginx'te `location /events/` api-server'a (3003) gitmeli |
 | `gorunum/v1/sema.json` | Mühendislik görünümü: uçlar ve yanıt tipleri (JSON Schema 2020-12) |
 | `gorunum/v1/ornek.json` | Elle yazılmış örnek yanıt |
 | `gorunum/v1/kullananlar/<platform>.json` | O platformun okuduğu alanlar |
