@@ -483,6 +483,15 @@ final class ViewExporter {
 			}
 		}
 		m.put("criteria", criteria);
+		// A constraint of the objective that is not of the supported form is not in `criteria`: say so.
+		if (objective != null) {
+			for (ConstraintUsage c : objective.getRequiredConstraint()) {
+				INode written = c.getOwningRelationship() == null ? null : NodeModelUtils.getNode(c.getOwningRelationship());
+				if (written != null && c.eResource() == v.eResource() && !CRITERION.matcher(written.getText()).find()) {
+					report(c, "unsupported-criterion", v, "A verification criterion not of the form `subject.attribute <op> value [unit]` is not read.");
+				}
+			}
+		}
 		m.put("loc", loc(v));
 		return m;
 	}
@@ -521,12 +530,16 @@ final class ViewExporter {
 	}
 
 	private void report(Element e, String reason, String message) {
+		report(e, reason, owner(e), message);
+	}
+
+	/** `o` is the element the entry is listed under. */
+	private void report(Element e, String reason, Element o, String message) {
 		if (!reported.add(e)) return;
 		Map<String, Object> m = new LinkedHashMap<>();
 		m.put("id", ids.get(e));
 		m.put("kind", e.eClass().getName());
 		m.put("reason", reason);
-		Element o = owner(e);
 		m.put("owner", o == null ? null : o.getQualifiedName());
 		m.put("name", e.getName());
 		m.put("message", message);

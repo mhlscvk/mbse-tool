@@ -350,6 +350,20 @@ check((await waitReady()).status === 'ok', 'service healthy after library-name c
   const u = own.partDefinitions?.find(p => p.name === 'U');
   check(own.status === 'ok' && u?.attributes.find(a => a.name === 'm')?.valueSource?.ownerApp === 'cad'
     && u?.attributes.find(a => a.name === 'n')?.valueSource?.ownerApp === null, 'view: @ValueSource.ownerApp is carried, null when absent');
+
+  // A criterion that is not `subject.attribute <op> value [unit]` is not in `criteria`: it is listed as unmapped.
+  const crit = await parse([{ name: 'Crit.sysml', content: [
+    'package Crit {',
+    '  private import ScalarValues::*;',
+    '  part def U { attribute m : Real; attribute limit : Real; }',
+    "  verification def <'V-1'> Check {",
+    '    subject u : U;',
+    '    objective { require constraint { u.m <= 5.0 } require constraint { u.m <= u.limit } }',
+    '  }',
+    '}'].join('\n') }], { view: true });
+  const missed = crit.unmapped?.filter(x => x.reason === 'unsupported-criterion') ?? [];
+  check(crit.verifications?.[0]?.criteria.length === 1 && missed.length === 1 && missed[0].owner === 'Crit::Check',
+    'view: an unsupported verification criterion is listed under its case');
 }
 
 console.log(failed ?`\n${failed} check(s) FAILED` : '\nALL SMOKE CHECKS PASSED');
