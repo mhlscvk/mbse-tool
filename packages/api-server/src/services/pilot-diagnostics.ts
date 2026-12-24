@@ -13,6 +13,7 @@ import { withPayandaCore } from '@systemodel/shared-types';
 import { PILOT_DIAGNOSTICS_TIMEOUT_MS } from '../config/constants.js';
 import { pilotUrl, type PilotIssue } from './sysml-commits.js';
 import type { UnmappedEntry } from './view-warnings.js';
+import { viewOfBody, type EngineeringViewData } from './view-model.js';
 
 export const PILOT_SOURCE = 'SysML Pilot';
 
@@ -20,7 +21,7 @@ export const PILOT_SOURCE = 'SysML Pilot';
 const NAMESPACE = '00000000-0000-5000-8000-000000000000';
 
 export type PilotCheck =
-  | { status: 'ok'; pilotVersion: string; byFile: Map<string, DiagramDiagnostic[]>; unmapped?: UnmappedEntry[] }
+  | { status: 'ok'; pilotVersion: string; byFile: Map<string, DiagramDiagnostic[]>; unmapped?: UnmappedEntry[]; view?: EngineeringViewData }
   | { status: 'unavailable'; message: string };
 
 interface WireFile { name: string; content: string }
@@ -69,7 +70,7 @@ export async function pilotIssues(files: WireFile[], opts: { view?: boolean } = 
   if (res.status === 503) return { status: 'unavailable', message: 'SysML pilot is loading' };
   if (!res.ok) return { status: 'unavailable', message: `SysML pilot returned HTTP ${res.status}` };
 
-  let body: { pilotVersion?: string; issues?: PilotIssue[]; unmapped?: UnmappedEntry[] };
+  let body: { pilotVersion?: string; issues?: PilotIssue[]; unmapped?: UnmappedEntry[] } & Record<string, unknown>;
   try {
     body = await res.json() as typeof body;
   } catch {
@@ -84,5 +85,6 @@ export async function pilotIssues(files: WireFile[], opts: { view?: boolean } = 
   return {
     status: 'ok', pilotVersion: body.pilotVersion ?? 'unknown', byFile,
     ...(opts.view && Array.isArray(body.unmapped) ? { unmapped: body.unmapped } : {}),
+    ...(opts.view && viewOfBody(body) ? { view: viewOfBody(body) } : {}),
   };
 }

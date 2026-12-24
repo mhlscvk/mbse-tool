@@ -29,6 +29,7 @@ import {
 import { NotFound, BadRequest, ServiceUnavailable } from '../lib/errors.js';
 import { readFileWithAccessCheck, sanitizeFileName, assertContentSize } from './file-ops.js';
 import { pilotIssues, PILOT_SOURCE, type PilotCheck } from './pilot-diagnostics.js';
+import { resolvedView, type ResolvedView } from './view-model.js';
 import { unmappedOfFile } from './view-warnings.js';
 import { payandaChecks, payandaChecksApply } from './payanda-checks.js';
 import { addHints } from './diagnostic-hints.js';
@@ -191,12 +192,13 @@ export async function loadProjectFiles(projectId: string) {
  */
 async function payandaFor(
   projectId: string, files: { key: string; name: string; content: string }[], targets: string[],
+  view: ResolvedView | null = null,
 ): Promise<Map<string, SourcedDiagnostic[]>> {
   try {
     const project = await prisma.project.findUnique({ where: { id: projectId }, select: { payandaLinked: true } });
     const linked = !!project?.payandaLinked;
     if (!payandaChecksApply(linked, files.map(f => f.content))) return new Map();
-    return payandaChecks(files, targets, { linked });
+    return payandaChecks(files, targets, { linked, view });
   } catch {
     return new Map();
   }
@@ -224,10 +226,12 @@ export async function diagnoseStoredFile(
     files.push(self);
   }
   const wire = files.map(f => ({ name: f.id, content: f.content }));
+  const pilotCheck = opts.pilot ? pilotIssues(wire, { view: true }) : Promise.resolve(null);
   const [result, pilot, payanda] = await Promise.all([
     requestDiagnostics(wire, [fileId]),
-    opts.pilot ? pilotIssues(wire, { view: true }) : Promise.resolve(null),
-    payandaFor(projectId, files.map(f => ({ key: f.id, name: f.name, content: f.content })), [fileId]),
+    pilotCheck,
+    pilotCheck.then(check => payandaFor(
+      projectId, files.map(f => ({ key: f.id, name: f.name, content: f.content })), [fileId], resolvedView(check))),
   ]);
   const raw: SourcedDiagnostic[] = [
     ...(result.get(fileId) ?? []), ...pilotFor(pilot, fileId), ...(payanda.get(fileId) ?? []),
@@ -301,10 +305,13 @@ export async function validateContent(
   }
   wire.push({ name: targetKey, content: input.content });
 
+  const pilotCheck = pilotIssues(wire, { view: true });
   const [systemodel, pilot, payanda] = await Promise.all([
     requestDiagnostics(wire),
-    pilotIssues(wire, { view: true }),
-    payandaFor(input.projectId, wire.map(f => ({ key: f.name, name: nameByKey.get(f.name)?.name ?? targetName, content: f.content })), [targetKey]),
+    pilotCheck,
+    pilotCheck.then(check => payandaFor(input.projectId,
+      wire.map(f => ({ key: f.name, name: nameByKey.get(f.name)?.name ?? targetName, content: f.content })), [targetKey],
+      resolvedView(check))),
   ]);
   const result = mergeSources(systemodel, pilot);
   const formattedMain = formatDiagnostics([

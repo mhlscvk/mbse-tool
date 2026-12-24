@@ -17,6 +17,7 @@ import { UUID_RE, projectUuid } from '../lib/sysml-uuid.js';
 import { projectView, validateView } from '../lib/view-contract.js';
 import { ApiError, resolveProject } from './sysml-api.js';
 import { ensureInitialCommit, pilotUrl } from './sysml-commits.js';
+import { viewOfBody, type ResolvedView } from './view-model.js';
 
 /** 503 while a view is still being made; the client asks again after `retryAfter` seconds. */
 export class ViewPending extends ApiError {
@@ -195,4 +196,39 @@ export async function storedUnmappedFor(projectId: string, files: { name: string
   if (snapshot.length !== now.size || snapshot.some(f => now.get(f.fileId) !== f.sha256)) return null;
   const view = await storedView(head.id) as { unmapped?: unknown[] } | null;
   return Array.isArray(view?.unmapped) ? view.unmapped : null;
+}
+
+/**
+ * The view of the project as saved, without another pilot run when it is there already: the view of the
+ * newest commit, only when that commit holds exactly `files` (keyed by file id in `name`), so a rule never
+ * decides on an older model. A view that is still being made is waited for (the call is shared). Files are
+ * renamed to their ids; files with errors are not covered. Null when there is no such commit or view.
+ */
+export async function savedViewFor(projectId: string, files: { name: string; content: string }[]): Promise<ResolvedView | null> {
+  const head = await prisma.sysmlCommit.findFirst({ where: { projectId }, orderBy: { seq: 'desc' }, select: { id: true, files: true } });
+  if (!head) return null;
+  const snapshot = (head.files ?? []) as { fileId: string; name: string; sha256: string }[];
+  const sha = (text: string) => createHash('sha256').update(text).digest('hex');
+  const now = new Map(files.map(f => [f.name, sha(f.content)]));
+  if (snapshot.length !== now.size || snapshot.some(f => now.get(f.fileId) !== f.sha256)) return null;
+  const idOf = new Map(snapshot.map(f => [f.name, f.fileId]));
+  if (idOf.size !== snapshot.length) return null; // two files of one name: the view could not tell them apart
+
+  const project = await prisma.project.findUnique({ where: { id: projectId }, select: { sysmlUuid: true } });
+  const made = await ensureView(projectId, head.id, project?.sysmlUuid ?? projectUuid(projectId)) as Record<string, unknown>;
+  const view = viewOfBody(made);
+  if (!view) return null;
+  const rename = (value: unknown): unknown => {
+    if (Array.isArray(value)) return value.map(rename);
+    if (!value || typeof value !== 'object') return value;
+    return Object.fromEntries(Object.entries(value).map(([k, v]) => [
+      k, k === 'loc' && v && typeof v === 'object' ? { ...v, file: idOf.get((v as { file: string }).file) ?? '' } : rename(v),
+    ]));
+  };
+  const issues = ((made.parse as { issues?: { file: string; severity: string }[] } | undefined)?.issues ?? []);
+  const broken = new Set(issues.filter(i => i.severity === 'error').map(i => i.file));
+  return {
+    view: rename(view) as ResolvedView['view'],
+    covered: new Set(snapshot.filter(f => !broken.has(f.name)).map(f => f.fileId)),
+  };
 }

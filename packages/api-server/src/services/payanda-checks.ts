@@ -19,15 +19,21 @@
  * or lifecycle of an existing part changed) and newPartNumbers (checked with
  * Payanda's registry, services/payanda-numbers.ts).
  *
- * Text-level only: comments are blanked first, names are matched by their
- * last segment and nothing is resolved.
+ * Names are resolved by the engineering view (services/view-model.ts) when the
+ * caller has one: the board-component rule and the part changes then follow
+ * imports, qualified and short names, and the constructs Payanda's reader would
+ * skip are reported (PAYANDA_SKIP_RULES). Without a view (pilot down, a file
+ * with errors) the rules are text-level: comments are blanked and names are
+ * matched by their last segment. The other rules are about the text as written
+ * and need no resolution.
  */
 import type { DiagramDiagnostic } from '@systemodel/shared-types';
 import { declaresPayandaCore } from '@systemodel/shared-types';
+import type { ResolvedView, ViewLoc, ViewPartDef, ViewRef } from './view-model.js';
 
 export const PAYANDA_SOURCE = 'Payanda';
 
-export type PayandaDiagnostic = DiagramDiagnostic & { source: string };
+export type PayandaDiagnostic = DiagramDiagnostic & { source: string; rule?: string };
 
 /** 'error' in a project linked to Payanda, 'warning' elsewhere. */
 export type PayandaLevel = 'error' | 'warning';
@@ -161,7 +167,7 @@ function scanFile(key: string, content: string, level: PayandaLevel): Found {
 export function payandaChecks(
   files: readonly { key: string; name?: string; content: string }[],
   targets?: readonly string[],
-  opts: { linked?: boolean } = {},
+  opts: { linked?: boolean; view?: ResolvedView | null } = {},
 ): Map<string, PayandaDiagnostic[]> {
   const level: PayandaLevel = opts.linked ? 'error' : 'warning';
   const scanned = new Map<string, Found & { content: string; name: string }>();
@@ -169,7 +175,11 @@ export function payandaChecks(
     if (declaresPayandaCore(f.content)) continue;
     scanned.set(f.key, { ...scanFile(f.key, f.content, level), content: f.content, name: f.name ?? f.key });
   }
-  const structural = structureChecks([...scanned].map(([key, s]) => ({ key, content: s.content })), level);
+  const plain = [...scanned].map(([key, s]) => ({ key, content: s.content }));
+  const structural = structureChecks(plain, level, opts.view);
+  if (opts.view) {
+    for (const [key, list] of skippedByPayanda(plain, opts.view)) structural.set(key, [...(structural.get(key) ?? []), ...list]);
+  }
 
   const byValue = new Map<string, Occurrence[]>();
   for (const s of scanned.values()) {
@@ -297,7 +307,9 @@ export function specializing(defs: PartDef[], roots: readonly string[]): Set<str
 }
 
 /** Untyped part usages in @PayandaItem part defs and board components used outside their board. */
-function structureChecks(files: { key: string; content: string }[], level: PayandaLevel): Map<string, PayandaDiagnostic[]> {
+function structureChecks(
+  files: { key: string; content: string }[], level: PayandaLevel, resolved?: ResolvedView | null,
+): Map<string, PayandaDiagnostic[]> {
   const defs = allPartDefs(files);
   const out = new Map<string, PayandaDiagnostic[]>();
   const add = (d: PartDef, start: number, end: number, message: string) => {
@@ -317,6 +329,8 @@ function structureChecks(files: { key: string; content: string }[], level: Payan
 
   // Board components: unspecialized part defs used in a board (MCU, display, button). A part with a
   // discipline (a mechanical screw, firmware, another board) may sit in several places.
+  const covered = (key: string) => !!resolved?.covered.has(key);
+  if (resolved) boardRuleFromView(files, resolved, add);
   const boards = specializing(defs, [BOARD]);
   const withDiscipline = specializing(defs, DISCIPLINES);
   const onBoard = new Map<string, string[]>();          // component type -> boards that contain it
@@ -329,17 +343,150 @@ function structureChecks(files: { key: string; content: string }[], level: Payan
     }
   }
   for (const d of defs) {
-    if (!d.item || boards.has(d.name)) continue;
+    if (!d.item || boards.has(d.name) || covered(d.key)) continue;
     for (const u of d.usages) {
       const owners = u.type ? onBoard.get(u.type) : undefined;
       if (!owners) continue;
-      const board = owners[0];
-      add(d, u.start, u.end,
-        `'${u.type}' is a component of the board '${board}', so using it in '${d.name}' too counts it twice in the product tree. `
-        + `Keep it only in '${board}' and refer to the board's usage instead (e.g. allocate x to <board usage>.<component usage>;).`);
+      add(d, u.start, u.end, boardMessage(u.type!, owners[0], d.name));
     }
   }
   return out;
+}
+
+// ── Rules over the engineering view (names resolved) ─────────────────────────
+
+const boardMessage = (component: string, board: string, user: string) =>
+  `'${component}' is a component of the board '${board}', so using it in '${user}' too counts it twice in the product tree. `
+  + `Keep it only in '${board}' and refer to the board's usage instead (e.g. allocate x to <board usage>.<component usage>;).`;
+
+/** Offsets of `name` on the line of `loc` (the whole line's start when it is not written there). */
+function spanAt(content: string, loc: ViewLoc, name: string): { start: number; end: number; line: string } {
+  const text = blankComments(content);
+  let start = 0;
+  for (let i = 1; i < loc.line; i++) {
+    const next = text.indexOf('\n', start);
+    if (next < 0) break;
+    start = next + 1;
+  }
+  const stop = text.indexOf('\n', start);
+  const line = text.slice(start, stop < 0 ? text.length : stop);
+  const at = name ? line.search(new RegExp(String.raw`(?<![\w'])'?${name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}'?(?![\w'])`)) : -1;
+  const from = start + (at >= 0 ? at : line.length - line.trimStart().length);
+  return { start: from, end: from + (at >= 0 ? name.length : 1), line };
+}
+
+const isRefUsage = (line: string, name: string) => new RegExp(String.raw`\bref\s+part\s+'?${name}\b`).test(line);
+
+function boardRuleFromView(
+  files: { key: string; content: string }[], { view, covered }: ResolvedView,
+  add: (d: PartDef, start: number, end: number, message: string) => void,
+): void {
+  const byKey = new Map(files.map(f => [f.key, f.content]));
+  const defs = new Map(view.partDefinitions.map(d => [d.id, d]));
+  const onBoard = new Map<string, string>();             // component def id -> the first board that holds it
+  for (const board of view.partDefinitions) {
+    if (board.discipline !== 'electronic') continue;
+    for (const u of board.usages) {
+      const type = u.definition && defs.get(u.definition.id);
+      if (type && !type.discipline && !onBoard.has(type.id)) onBoard.set(type.id, board.name);
+    }
+  }
+  for (const d of view.partDefinitions) {
+    if (!d.payandaItem || d.discipline === 'electronic' || !d.loc || !covered.has(d.loc.file)) continue;
+    const content = byKey.get(d.loc.file);
+    if (content === undefined) continue;
+    for (const u of d.usages) {
+      const board = u.definition && onBoard.get(u.definition.id);
+      if (!board || !u.loc) continue;
+      const at = spanAt(content, u.loc, u.name);
+      if (isRefUsage(at.line, u.name)) continue;
+      add({ key: d.loc.file, content } as PartDef, at.start, at.end, boardMessage(u.definition!.name, board, d.name));
+    }
+  }
+}
+
+/**
+ * The reasons Payanda's view reader (gorunum_okuyucu.ATLAMA_NEDENLERI, listed
+ * in sozlesme/gorunum/v1/kullananlar/payanda.json) skips a construct, each with
+ * the rule that reports it at write time. 'view' reasons are reported by
+ * services/view-warnings.ts.
+ */
+export const PAYANDA_SKIP_RULES: Record<string, string> = {
+  'tipsiz-kullanim': 'untyped-part-usage',
+  'satisfy-cozulemedi': 'satisfy-unresolved',
+  'allocate-hedef': 'allocate-target',
+  'allocate-kaynak': 'allocate-source',
+  'vaka-eksik': 'verification-incomplete',
+  'ad-cakismasi': 'duplicate-name',
+};
+
+/**
+ * Warnings (never errors: they don't block a write) for what Payanda's reader
+ * would skip. The same conditions as the reader's.
+ */
+function skippedByPayanda(files: { key: string; content: string }[], { view, covered }: ResolvedView): Map<string, PayandaDiagnostic[]> {
+  const byKey = new Map(files.map(f => [f.key, f.content]));
+  const out = new Map<string, PayandaDiagnostic[]>();
+  const add = (rule: string, loc: ViewLoc | null | undefined, name: string, message: string) => {
+    if (!loc || !covered.has(loc.file)) return;
+    const content = byKey.get(loc.file);
+    if (content === undefined) return;
+    const at = spanAt(content, loc, name);
+    out.set(loc.file, [...(out.get(loc.file) ?? []),
+      { ...diag('warning', blankComments(content), at.start, at.end, message), rule }]);
+  };
+
+  const partDefs = new Set(view.partDefinitions.map(d => d.id));
+  const isPartDef = (ref: ViewRef | null | undefined) => !!ref && partDefs.has(ref.id);
+  const functions = new Set([...view.actions.map(a => a.id), ...view.partDefinitions.flatMap(d => d.actions.map(a => a.id))]);
+  for (const r of view.relations) {
+    if (r.kind === 'satisfy') {
+      if (!isPartDef(r.source.definition)) {
+        add(PAYANDA_SKIP_RULES['satisfy-cozulemedi'], r.loc, 'satisfy',
+          `Payanda skips this satisfy of '${r.target.element.name}': what satisfies it does not resolve to a part def of this project. `
+          + 'Write it in (or "by") a part usage typed by such a part def.');
+      }
+      continue;
+    }
+    if (r.kind !== 'allocate') continue;
+    const fn = functions.has(r.source.element.id);
+    const target = isPartDef(r.target.definition);
+    if (!r.owner) {
+      if (fn && !target) {
+        add(PAYANDA_SKIP_RULES['allocate-hedef'], r.loc, 'allocate',
+          `Payanda skips this allocate of '${r.source.element.name}': its target does not resolve to a part def of this project.`);
+      } else if (!fn && !(isPartDef(r.source.definition) && target)) {
+        add(PAYANDA_SKIP_RULES['allocate-kaynak'], r.loc, 'allocate',
+          `Payanda skips this allocate: '${r.source.element.name}' is no function (perform action) and the two ends are not both `
+          + 'parts typed by part defs.');
+      }
+    }
+  }
+  for (const v of view.verifications) {
+    if (v.shortName && isPartDef(v.subject)) continue;
+    add(PAYANDA_SKIP_RULES['vaka-eksik'], v.loc, v.name,
+      `Payanda skips the verification def '${v.name}': it needs a short name (verification def <'ID'> ${v.name}) and a subject `
+      + 'typed by a part def of this project.');
+  }
+  const named: [string, { name: string; qualifiedName?: string; loc?: ViewLoc | null }[]][] = [
+    ['part def', view.partDefinitions], ['requirement def', view.requirementDefinitions], ['requirement', view.requirements],
+  ];
+  for (const [kind, list] of named) {
+    const first = new Map<string, string>();
+    for (const e of list) {
+      const other = first.get(e.name);
+      if (other === undefined) { first.set(e.name, e.qualifiedName ?? e.name); continue; }
+      add(PAYANDA_SKIP_RULES['ad-cakismasi'], e.loc, e.name,
+        `The ${kind} '${e.qualifiedName ?? e.name}' has the same name as '${other}'; Payanda keys these by name and reads only one. `
+        + 'Give it another name.');
+    }
+  }
+  return out;
+}
+
+/** Item fields of a part def as the view reads them, keyed by its qualified name. */
+function viewItems({ view, covered }: ResolvedView): Map<string, ViewPartDef> {
+  return new Map(view.partDefinitions.filter(d => d.loc && covered.has(d.loc.file)).map(d => [d.qualifiedName, d]));
 }
 
 // ── Rules that need the saved project (write gate) ───────────────────────────
@@ -347,20 +494,39 @@ function structureChecks(files: { key: string; content: string }[], level: Payan
 /**
  * Errors for changes to existing Payanda parts: a part keeps its number, and
  * Payanda plm owns its revision and lifecycle (it writes them back itself).
- * Parts are matched by part def name; a part def that is gone (deleted or
- * renamed to a new number) is not an error.
+ * Parts are matched by qualified name when both views are given (two packages
+ * may each have a `Cover`), else by part def name; a part def that is gone
+ * (deleted or renamed to a new number) is not an error.
  */
 export function payandaItemChanges(
   before: readonly { key: string; content: string }[],
   after: readonly { key: string; content: string }[],
+  views?: { before: ResolvedView; after: ResolvedView } | null,
 ): Map<string, PayandaDiagnostic[]> {
-  const old = new Map(allPartDefs(before).filter(d => d.item).map(d => [d.name, d]));
+  /** The qualified name the view gives the part def written here; undefined without a view of it. */
+  const qualifiedOf = (d: PartDef, r: ResolvedView | undefined) => r?.view.partDefinitions.find(v =>
+    v.name === d.name && v.loc?.file === d.key && v.loc.line === position(d.content, d.nameStart).line)?.qualifiedName;
+  const was_ = allPartDefs(before).filter(d => d.item);
+  const byQualified = new Map(was_.flatMap(d => {
+    const q = qualifiedOf(d, views?.before);
+    return q ? [[q, d] as const] : [];
+  }));
+  const byName = new Map(was_.map(d => [d.name, d]));
+  const now_ = allPartDefs(after);
+  const unique = (list: PartDef[], name: string) => list.filter(d => d.name === name).length === 1;
+  /** The saved part this part def was, if any. */
+  const savedPart = (d: PartDef) => {
+    const q = qualifiedOf(d, views?.after);
+    if (!q || !byQualified.size) return byName.get(d.name);
+    // Another package: a different part, unless the name is unique on both sides (the part def moved).
+    return byQualified.get(q) ?? (unique(was_, d.name) && unique(now_, d.name) ? byName.get(d.name) : undefined);
+  };
   const out = new Map<string, PayandaDiagnostic[]>();
   const add = (d: PartDef, start: number, end: number, message: string) => {
     out.set(d.key, [...(out.get(d.key) ?? []), diag('error', blankComments(d.content), start, end, message)]);
   };
-  for (const d of allPartDefs(after)) {
-    const was = old.get(d.name)?.item;
+  for (const d of now_) {
+    const was = savedPart(d)?.item;
     if (!was) continue;
     if (!d.item) {
       add(d, d.nameStart, d.nameEnd,

@@ -138,6 +138,7 @@ public final class PilotServer {
 				} finally {
 					PARSE_GATE.leave();
 				}
+				if (!"0".equals(env("PILOT_WARMUP", "1"))) warmUp(si);
 			}, "library-index");
 			warm.setDaemon(true);
 			warm.start();
@@ -145,6 +146,20 @@ public final class PilotServer {
 			loadError = t.toString();
 			System.err.println("[sysml-pilot] library load failed: " + t);
 		}
+	}
+
+	/** See {@link Warmup}. Same thread as the library index warm-up, after it. */
+	private static void warmUp(SysMLInteractive si) {
+		Warmup.run(si, () -> requests.get() > 0 || libraryLost, step -> {
+			PARSE_GATE.enter(false);
+			try {
+				if (requests.get() > 0) return;
+				step.run();
+				if (!ModelExporter.libraryIntact(si)) restartAfterLibraryLoss();
+			} finally {
+				PARSE_GATE.leave();
+			}
+		});
 	}
 
 	// ── Handlers ────────────────────────────────────────────────────────────
