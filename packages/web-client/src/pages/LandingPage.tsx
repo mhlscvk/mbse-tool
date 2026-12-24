@@ -1,10 +1,11 @@
-import React, { useEffect } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { useAuthStore } from '../store/auth.js';
 import { useTheme } from '../store/theme.js';
 import LanguageSwitcher from '../components/LanguageSwitcher.js';
 import BirthStory from '../components/landing/BirthStory.js';
+import { useIsMobile } from '../hooks/useIsMobile.js';
 
 // Tanıtım sayfası (systemodel.com/). Dijital mühendislik altyapısını (Systemodel, Payanda,
 // System2Product) ve kayıttan başlayan adımları anlatır. Aynı içerik payandalab.com ve
@@ -28,6 +29,8 @@ export default function LandingPage() {
   const { t: tr } = useTranslation();
   const t = useTheme();
   const token = useAuthStore((s) => s.token);
+  const mobile = useIsMobile();
+  const [menuOpen, setMenuOpen] = useState(false);
 
   useEffect(() => {
     document.title = tr('landing.meta_title');
@@ -58,23 +61,39 @@ export default function LandingPage() {
   });
   const section: React.CSSProperties = { padding: '56px 0', borderTop: `1px solid ${t.borderLight}` };
 
+  const navLinks = (
+    <>
+      <Link to="/training" style={{ color: t.textSecondary, fontSize: 14, textDecoration: 'none' }}>{tr('landing.nav_training')}</Link>
+      <a href="https://payandalab.com/araclar" style={{ color: t.textSecondary, fontSize: 14, textDecoration: 'none' }}>{tr('landing.nav_tools')}</a>
+      {token ? (
+        <Link to="/projects" style={primaryBtn}>{tr('landing.nav_projects')}</Link>
+      ) : (
+        <>
+          <Link to="/login" style={{ color: t.textSecondary, fontSize: 14, textDecoration: 'none' }}>{tr('landing.nav_login')}</Link>
+          <Link to="/login?mode=register" style={primaryBtn}>{tr('landing.nav_register')}</Link>
+        </>
+      )}
+    </>
+  );
+
   return (
     <div style={{ height: '100%', overflowY: 'auto', background: t.bg, color: t.text }}>
       <header style={{ borderBottom: `1px solid ${t.border}`, position: 'sticky', top: 0, background: t.bg, zIndex: 10 }}>
         <div style={{ ...wrap, display: 'flex', alignItems: 'center', gap: 18, height: 60 }}>
           <span style={{ color: BRAND, fontSize: 22, fontFamily: SERIF, fontStyle: 'italic', marginRight: 'auto' }}>SysteModel</span>
-          <Link to="/training" style={{ color: t.textSecondary, fontSize: 14, textDecoration: 'none' }}>{tr('landing.nav_training')}</Link>
-          <a href="https://payandalab.com/araclar" style={{ color: t.textSecondary, fontSize: 14, textDecoration: 'none' }}>{tr('landing.nav_tools')}</a>
-          {token ? (
-            <Link to="/projects" style={primaryBtn}>{tr('landing.nav_projects')}</Link>
-          ) : (
-            <>
-              <Link to="/login" style={{ color: t.textSecondary, fontSize: 14, textDecoration: 'none' }}>{tr('landing.nav_login')}</Link>
-              <Link to="/login?mode=register" style={primaryBtn}>{tr('landing.nav_register')}</Link>
-            </>
-          )}
+          {mobile ? (
+            <button type="button" aria-label={tr('landing.menu')} aria-expanded={menuOpen} onClick={() => setMenuOpen((v) => !v)}
+              style={{ background: 'none', border: `1px solid ${t.btnBorder}`, borderRadius: 4, color: t.text, fontSize: 20, width: 44, height: 44 }}>
+              &#9776;
+            </button>
+          ) : navLinks}
           <LanguageSwitcher />
         </div>
+        {mobile && menuOpen && (
+          <nav style={{ ...wrap, display: 'flex', flexDirection: 'column', gap: 4, paddingBottom: 12, alignItems: 'stretch', textAlign: 'center' }}>
+            {navLinks}
+          </nav>
+        )}
       </header>
 
       <main>

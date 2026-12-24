@@ -8,6 +8,7 @@ import { useI18nStore } from '../../store/i18n.js';
 import { api } from '../../services/api-client.js';
 import { formatRelative } from '../../utils/locale.js';
 import LanguageSwitcher from '../LanguageSwitcher.js';
+import { useIsMobile } from '../../hooks/useIsMobile.js';
 import type { LockNotification } from '@systemodel/shared-types';
 
 interface HeaderProps {
@@ -26,6 +27,7 @@ export default function Header({ title, titleExtra, showSave, onSave, saving }: 
   const onSettingsPage = location.pathname === '/settings';
   const t = useTheme();
   const { t: tr } = useTranslation();
+  const mobile = useIsMobile();
   // Subscribe so timeAgo re-renders when language changes
   useI18nStore((s) => s.language);
   const recentEntries = useRecentFilesStore((s) => s.entries);
@@ -112,13 +114,11 @@ export default function Header({ title, titleExtra, showSave, onSave, saving }: 
 
   return (
     <header style={{
-      height: 48,
+      ...(mobile ? { minHeight: 48, flexWrap: 'wrap', padding: '4px 8px', rowGap: 4, columnGap: 6 } : { height: 48, padding: '0 12px', gap: 12 }),
       background: t.bgSecondary,
       borderBottom: `1px solid ${t.border}`,
       display: 'flex',
       alignItems: 'center',
-      padding: '0 12px',
-      gap: 12,
       flexShrink: 0,
     }}>
       <span
@@ -305,7 +305,7 @@ export default function Header({ title, titleExtra, showSave, onSave, saving }: 
       <LanguageSwitcher />
       {user && (
         <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
-          <span style={{ color: t.textSecondary, fontSize: 13 }}>{user.email}</span>
+          {!mobile && <span style={{ color: t.textSecondary, fontSize: 13 }}>{user.email}</span>}
           <button
             onClick={handleLogout}
             style={{ background: 'transparent', color: t.textSecondary, border: `1px solid ${t.btnBorder}`, borderRadius: 4, padding: '3px 10px', cursor: 'pointer', fontSize: 12 }}

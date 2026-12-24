@@ -1,3 +1,4 @@
+import { useIsMobile } from '../../hooks/useIsMobile.js';
 import React, { useState, useRef, useEffect, useCallback } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
@@ -32,6 +33,7 @@ export default function AiAssistant({ onClose, projectId, fileId, fileContent, f
   const { provider, setProvider } = useAiSettings();
   const t = useTheme();
   const { t: tr } = useTranslation();
+  const mobile = useIsMobile();
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [input, setInput] = useState('');
   const [streaming, setStreaming] = useState(false);
@@ -226,7 +228,7 @@ export default function AiAssistant({ onClose, projectId, fileId, fileContent, f
 
   return (
     <div style={{
-      width: 320, flexShrink: 0,
+      ...(mobile ? { position: 'absolute', inset: 0, zIndex: 20 } : { width: 320, flexShrink: 0 }),
       display: 'flex', flexDirection: 'column',
       background: t.bg, borderLeft: `1px solid ${t.border}`,
       overflow: 'hidden',
