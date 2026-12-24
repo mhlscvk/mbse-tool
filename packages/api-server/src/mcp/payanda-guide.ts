@@ -75,7 +75,7 @@ A system matures through three levels, and Payanda follows the trace between the
 
 Payanda steers the work; you do the next step, not the whole plan.
 1. Call Payanda's MCP tool \`get_next_steps\` (project id from \`get_status\` → projects) before you write and after every write. Do only the first step it returns. Do not plan several steps ahead and do not batch them.
-2. After the write run \`get_diagnostics\`, then \`get_next_steps\` again. Each step names the tools to use (\`tools\`), why it is needed and how.
+2. After the write run \`get_diagnostics\`, then \`get_next_steps\` again, passing the \`commitId\` the write returned as \`min_commit\`. Payanda's read tools take it: while Payanda has not read that commit yet they answer \`ready: false\` instead of the old report. Wait about 10 seconds and ask again with the same value; with \`retry: false\` the commit could not be read, so fix the model first. Do not act on a report before it is ready. Each step names the tools to use (\`tools\`), why it is needed and how.
 3. If a step has \`ask_user\`, ask the user that question first and wait. Never guess what the system does, which part realizes which element or what a part is.
 4. Steps marked \`human_only\` (approving or applying an MDE, deciding a suspect link) belong to the user in plm: say what is left for them, do not claim to do it.
 5. Process rules are warnings and next steps, not locks. Only hard rules refuse a write: syntax errors, an invalid or not issued part number, a changed part number, revision or lifecycle, a board component used outside its board.`;
