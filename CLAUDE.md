@@ -46,6 +46,7 @@ Systemodel is a web-based SysML v2 modeling platform. It parses SysML v2 text, g
 - Errors are `AppError` factories, thrown as `throw NotFound('File')` (no `new`).
 - Every magic number goes in `config/constants.ts`.
 - MCP and AI tools follow the least-privilege policy below; do not widen tool permissions without an explicit decision.
+- MCP `projectId` arguments go through `services/project-ref.ts` (own id, SysML v2 API id or exact name), and refused writes and diagnostics carry the platforms' shared error fields (`services/common-errors.ts`: kaynak, onem, kod, ileti, ipucu, arac); a new tool or refusal does the same.
 - UI text needs both `en.json` and `tr.json`. The UI is light theme only (no dark mode).
 - SysML: stay within SysML v2 (no KerML-only keywords). The OMG SysML v2 Pilot is the reference; `get_diagnostics` shows its verdict as source "SysML Pilot".
 

@@ -626,7 +626,10 @@
           "type": "string"
         },
         "shortName": {
-          "type": ["string", "null"]
+          "type": [
+            "string",
+            "null"
+          ]
         },
         "subject": {
           "anyOf": [
@@ -996,6 +999,24 @@
         },
         "parallel": {
           "type": "boolean"
+        },
+        "entryAssigns": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Atama"
+          }
+        },
+        "doAssigns": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Atama"
+          }
+        },
+        "exitAssigns": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Atama"
+          }
         }
       }
     },
@@ -1055,6 +1076,15 @@
               "type": "null"
             }
           ]
+        },
+        "guardExpr": {
+          "$ref": "#/$defs/Ifade"
+        },
+        "effectAssigns": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Atama"
+          }
         }
       }
     },
@@ -1128,6 +1158,70 @@
           "items": {
             "$ref": "#/$defs/FlowEdge"
           }
+        }
+      }
+    },
+    "Ifade": {
+      "type": "object",
+      "description": "Koşul ya da hesap ifadesinin ağacı (birimler atılır).",
+      "required": [
+        "k"
+      ],
+      "properties": {
+        "k": {
+          "type": "string",
+          "enum": [
+            "sabit",
+            "ad",
+            "tek",
+            "cift"
+          ]
+        },
+        "v": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "string"
+            }
+          ]
+        },
+        "ad": {
+          "type": "string"
+        },
+        "isl": {
+          "type": "string"
+        },
+        "a": {
+          "$ref": "#/$defs/Ifade"
+        },
+        "b": {
+          "$ref": "#/$defs/Ifade"
+        }
+      }
+    },
+    "Atama": {
+      "type": "object",
+      "required": [
+        "target"
+      ],
+      "properties": {
+        "target": {
+          "type": "string"
+        },
+        "value": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Ifade"
+            },
+            {
+              "type": "null"
+            }
+          ]
         }
       }
     }

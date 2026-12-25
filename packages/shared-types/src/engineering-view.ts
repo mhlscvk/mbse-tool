@@ -32,6 +32,9 @@ export interface ViewFlowNode {
   exit?: string | null;
   initial?: string | null;
   parallel?: boolean;
+  entryAssigns?: ViewAssign[];
+  doAssigns?: ViewAssign[];
+  exitAssigns?: ViewAssign[];
 }
 export interface ViewFlowEdge {
   id: string;
@@ -41,7 +44,16 @@ export interface ViewFlowEdge {
   trigger?: string | null;
   guard?: string | null;
   effect?: string | null;
+  guardExpr?: ViewExpr;
+  effectAssigns?: ViewAssign[];
 }
+/** A guard or value expression as a tree (units dropped); absent when it has no such form. */
+export type ViewExpr =
+  | { k: 'sabit'; v: number | boolean | string }
+  | { k: 'ad'; ad: string }
+  | { k: 'tek'; isl: string; a: ViewExpr }
+  | { k: 'cift'; isl: string; a: ViewExpr; b: ViewExpr };
+export interface ViewAssign { target: string; value?: ViewExpr | null }
 /** A part definition's `exhibit state` / `perform action` usage with its content, expressions as readable text ("…" when unresolved). */
 export interface ViewFlow {
   name?: string | null;

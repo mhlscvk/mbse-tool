@@ -33,6 +33,7 @@ import { resolvedView, type ResolvedView } from './view-model.js';
 import { unmappedOfFile } from './view-warnings.js';
 import { payandaChecks, payandaChecksApply } from './payanda-checks.js';
 import { addHints } from './diagnostic-hints.js';
+import { commonFields } from './common-errors.js';
 
 export const DIAGNOSTICS_SOURCE = 'Systemodel';
 
@@ -238,7 +239,7 @@ export async function diagnoseStoredFile(
     ...(pilot?.status === 'ok' ? unmappedOfFile(pilot.unmapped ?? [], fileId) : []),
   ];
   const formatted = formatDiagnostics(raw, fileId, fileName, limit);
-  formatted.diagnostics = addHints(formatted.diagnostics, files.find(f => f.id === fileId)?.content ?? '');
+  formatted.diagnostics = addHints(formatted.diagnostics, files.find(f => f.id === fileId)?.content ?? '').map(commonFields);
   return {
     ...formatted,
     ...(pilot ? { pilot: pilotStatus(pilot, fileId) } : {}),
@@ -318,7 +319,7 @@ export async function validateContent(
     ...(result.get(targetKey) ?? []), ...(payanda.get(targetKey) ?? []),
     ...(pilot.status === 'ok' ? unmappedOfFile(pilot.unmapped ?? [], targetKey) : []),
   ], target?.id ?? null, targetName);
-  formattedMain.diagnostics = addHints(formattedMain.diagnostics, input.content);
+  formattedMain.diagnostics = addHints(formattedMain.diagnostics, input.content).map(commonFields);
   const main = { ...formattedMain, pilot: pilotStatus(pilot, targetKey) };
 
   // otherFiles = only diagnostics the substitution *introduces* in sibling
@@ -349,7 +350,7 @@ export async function validateContent(
       const introduced = raw.filter(d => !before.has(diagnosticKey(d)));
       if (!introduced.some(isProblem)) continue;
       const formatted = formatDiagnostics(introduced, meta.id, meta.name, WRITE_DIAGNOSTICS_PREVIEW);
-      formatted.diagnostics = addHints(formatted.diagnostics, wire.find(f => f.name === key)?.content ?? '');
+      formatted.diagnostics = addHints(formatted.diagnostics, wire.find(f => f.name === key)?.content ?? '').map(commonFields);
       otherFiles.push({ ...formatted, preexisting: raw.length - introduced.length });
     }
   }
