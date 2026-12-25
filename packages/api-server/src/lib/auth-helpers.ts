@@ -1,6 +1,7 @@
 import { prisma } from '../db.js';
 import { NotFound, Forbidden } from './errors.js';
 import { shareRoleFor, type ShareRole } from '../services/project-share-ops.js';
+import { isPayandaService } from '../services/service-identity.js';
 
 export interface ProjectAccess {
   allowed: boolean;
@@ -31,6 +32,11 @@ export async function assertProjectAccess(
   // System projects: readable by all authenticated users
   if (project.isSystem) {
     return { allowed: true, isSystem: true, isAdmin: admin };
+  }
+
+  // Projects linked to Payanda: its service identity reads them, and only reads (H8)
+  if (project.payandaLinked && await isPayandaService(userId)) {
+    return { allowed: true, isSystem: false, isAdmin: false, shareRole: 'VIEWER' };
   }
 
   // User projects: only owner

@@ -9,6 +9,7 @@
  * belong to (other users' projects are never listed). Single-project access =
  * the same role-based read rule as MCP read_file (assertProjectAccess).
  */
+import { isPayandaService } from './service-identity.js';
 import { prisma } from '../db.js';
 import { assertProjectAccess } from '../lib/auth-helpers.js';
 import { sharedProjectsFor } from './project-share-ops.js';
@@ -110,9 +111,11 @@ async function readableWhere(userId: string) {
   const memberships = await prisma.startupMember.findMany({ where: { userId }, select: { startupId: true } });
   const startupIds = memberships.map(m => m.startupId);
   const sharedIds = [...(await sharedProjectsFor(userId)).keys()];
+  const service = await isPayandaService(userId);
   return {
     OR: [
       { ownerId: userId },
+      ...(service ? [{ payandaLinked: true }] : []),
       ...(startupIds.length ? [{ projectType: 'STARTUP' as const, startupId: { in: startupIds } }] : []),
       ...(sharedIds.length ? [{ projectType: 'USER' as const, id: { in: sharedIds } }] : []),
     ],

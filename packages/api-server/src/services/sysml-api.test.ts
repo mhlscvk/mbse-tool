@@ -4,6 +4,7 @@ vi.mock('../db.js', () => ({
   prisma: {
     project: { findMany: vi.fn(), findUnique: vi.fn(), update: vi.fn() },
     startupMember: { findMany: vi.fn() },
+    user: { findUnique: vi.fn() },
     sysmlCommit: { findMany: vi.fn(), findFirst: vi.fn(), findUnique: vi.fn() },
     sysmlCommitElement: { findMany: vi.fn(), findUnique: vi.fn() },
     sysmlElementData: { findMany: vi.fn() },

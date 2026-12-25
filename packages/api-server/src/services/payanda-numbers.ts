@@ -14,8 +14,9 @@
  * `{ status: 'unavailable' }`; the gate then saves without the check and says
  * so. Never throws.
  */
+import { createHmac } from 'crypto';
 import {
-  PAYANDA_INTERNAL_URL_DEFAULT, PAYANDA_NUMBERS_TIMEOUT_MS, PAYANDA_NUMBERS_MAX,
+  PAYANDA_INTERNAL_URL_DEFAULT, PAYANDA_NUMBERS_TIMEOUT_MS, PAYANDA_NUMBERS_MAX, INTERNAL_TOKEN_TTL_S,
 } from '../config/constants.js';
 import { projectUuid } from '../lib/sysml-uuid.js';
 
@@ -31,6 +32,21 @@ export function payandaInternalUrl(): string {
   return (process.env.PAYANDA_INTERNAL_URL || PAYANDA_INTERNAL_URL_DEFAULT).replace(/\/+$/, '');
 }
 
+/**
+ * Headers for Payanda's loopback endpoints: a token valid for a minute, signed with the
+ * secret both services hold (PAYANDA_INTERNAL_SECRET); Payanda refuses a call without it.
+ */
+export function internalHeaders(now = Date.now()): Record<string, string> {
+  const headers: Record<string, string> = { 'content-type': 'application/json' };
+  const secret = process.env.PAYANDA_INTERNAL_SECRET;
+  if (secret) {
+    const exp = Math.floor(now / 1000) + INTERNAL_TOKEN_TTL_S;
+    const mac = createHmac('sha256', secret).update(`payanda-internal.${exp}`).digest('base64url');
+    headers.authorization = `Bearer ${exp}.${mac}`;
+  }
+  return headers;
+}
+
 export async function checkPartNumbers(projectId: string, numbers: readonly string[]): Promise<NumberCheck> {
   const unique = [...new Set(numbers)].slice(0, PAYANDA_NUMBERS_MAX);
   if (unique.length === 0) return { status: 'ok', results: new Map() };
@@ -38,7 +54,7 @@ export async function checkPartNumbers(projectId: string, numbers: readonly stri
   try {
     res = await fetch(`${payandaInternalUrl()}/internal/part-numbers/check`, {
       method: 'POST',
-      headers: { 'content-type': 'application/json' },
+      headers: internalHeaders(),
       body: JSON.stringify({ project: projectUuid(projectId), numbers: unique }),
       signal: AbortSignal.timeout(PAYANDA_NUMBERS_TIMEOUT_MS),
     });
@@ -81,7 +97,7 @@ export async function issuePartNumber(userEmail: string): Promise<NumberIssue> {
   try {
     res = await fetch(`${payandaInternalUrl()}/internal/part-numbers/issue`, {
       method: 'POST',
-      headers: { 'content-type': 'application/json' },
+      headers: internalHeaders(),
       body: JSON.stringify({ user: userEmail }),
       signal: AbortSignal.timeout(PAYANDA_NUMBERS_TIMEOUT_MS),
     });

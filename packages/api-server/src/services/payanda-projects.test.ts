@@ -4,7 +4,7 @@ vi.mock('../db.js', () => ({
   prisma: {
     project: { findUnique: vi.fn(), findMany: vi.fn(), update: vi.fn(async ({ data }) => ({ id: 'p', ...data })) },
     startupMember: { findUnique: vi.fn(), findMany: vi.fn() },
-    user: { findMany: vi.fn() },
+    user: { findMany: vi.fn(), findUnique: vi.fn() },
   },
 }));
 vi.mock('./project-share-ops.js', () => ({ shareReadersFor: vi.fn(async () => new Map()) }));

@@ -21,6 +21,7 @@ import { isAdmin } from '../lib/auth-helpers.js';
 import { NotFound, Forbidden } from '../lib/errors.js';
 import { projectUuid } from '../lib/sysml-uuid.js';
 import { shareReadersFor } from './project-share-ops.js';
+import { isPayandaService } from './service-identity.js';
 
 export type PayandaAccess = 'owner' | 'editor' | 'viewer' | 'startup_admin' | 'startup_user';
 export interface PayandaReader { id: string; email: string; access: PayandaAccess }
@@ -108,7 +109,7 @@ export async function listLinkedProjects(userId: string, userRole?: string): Pro
     return [...seen.values()].sort((a, b) => a.id.localeCompare(b.id));
   };
 
-  const callerAdmin = isAdmin(userRole);
+  const callerAdmin = isAdmin(userRole) || await isPayandaService(userId);   // the service reads every linked project
   const out: LinkedProject[] = [];
   for (const r of rows) {
     const readers = r.isSystem ? [] : readersOf(r);

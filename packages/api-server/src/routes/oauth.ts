@@ -29,6 +29,7 @@ import { metadataHandler } from '@modelcontextprotocol/sdk/server/auth/handlers/
 import { requireAuth, type AuthRequest } from '../middleware/auth.js';
 import { asyncHandler } from '../lib/errors.js';
 import * as oauth from '../services/oauth-ops.js';
+import { issueServiceToken } from '../services/service-identity.js';
 import rateLimit from 'express-rate-limit';
 import { OAUTH_SCOPES, OAUTH_SIGNIN_SCOPES, RATE_LIMIT } from '../config/constants.js';
 
@@ -116,6 +117,29 @@ function confidentialClientAuth(): RequestHandler[] {
   ];
 }
 
+/**
+ * grant_type=client_credentials for Payanda's service client (services/service-identity.ts);
+ * the SDK token handler does not know this grant. Every other grant passes through.
+ */
+function clientCredentialsGrant(): RequestHandler[] {
+  const limiter = rateLimit({ ...RATE_LIMIT.api, standardHeaders: true, legacyHeaders: false });
+  return [
+    express.urlencoded({ extended: false }),
+    (req, res, next) => {
+      const body = (req.body ?? {}) as Record<string, unknown>;
+      if (req.method !== 'POST' || body.grant_type !== 'client_credentials') { next(); return; }
+      limiter(req, res, () => {
+        const basic = basicCredentials(req.headers.authorization);
+        issueServiceToken(body.client_id ?? basic?.id, body.client_secret ?? basic?.secret, body.scope).then((r) => {
+          res.set('Cache-Control', 'no-store');
+          if (!r.ok) { res.status(r.status).json({ error: r.error, error_description: r.description }); return; }
+          res.json({ access_token: r.accessToken, token_type: 'Bearer', expires_in: r.expiresIn, scope: r.scope });
+        }).catch(next);
+      });
+    },
+  ];
+}
+
 /** GET /api/oauth/userinfo with a sign-in client's Bearer token. */
 const userinfoHandler: RequestHandler = (req, res, next) => {
   const h = req.headers.authorization;
@@ -138,7 +162,7 @@ export function oauthProtocolRouter(): IRouter {
   router.use('/.well-known/oauth-protected-resource/mcp', prMeta);
   router.use('/.well-known/oauth-protected-resource', prMeta);
   router.use('/api/oauth/authorize', authorizationHandler({ provider: oauth.oauthProvider }));
-  router.use('/api/oauth/token', confidentialClientAuth(), tokenHandler({ provider: oauth.oauthProvider }));
+  router.use('/api/oauth/token', clientCredentialsGrant(), confidentialClientAuth(), tokenHandler({ provider: oauth.oauthProvider }));
   router.use('/api/oauth/register', clientRegistrationHandler({ clientsStore: oauth.clientsStore }));
   router.use('/api/oauth/revoke', confidentialClientAuth(), revocationHandler({ provider: oauth.oauthProvider }));
   router.get('/api/oauth/userinfo',
