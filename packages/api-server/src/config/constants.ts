@@ -380,3 +380,9 @@ export const PAYANDA_WRITEBACK_MAX_EDITS = 200;
 export const PAYANDA_WRITEBACK_MAX_MESSAGE = 300;
 /** Locating elements parses the whole project in the pilot; same bound as a commit parse. */
 export const PAYANDA_WRITEBACK_LOCATE_TIMEOUT_MS = 60_000;
+
+// Payanda's modeling guide, read from Payanda plm (extensions/payanda/guide-source.ts).
+export const PAYANDA_GUIDE_REFRESH_MS = 5 * 60 * 1000;
+export const PAYANDA_GUIDE_TIMEOUT_MS = 3000;
+export const PAYANDA_GUIDE_MIN_CHARS = 200;
+export const PAYANDA_GUIDE_MAX_CHARS = 30_000;

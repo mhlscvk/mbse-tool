@@ -27,6 +27,7 @@ import { deleteExpiredEvents } from './services/events.js';
 import sysmlApiRoutes from './routes/sysml-api.js';
 import gorunumRoutes from './routes/gorunum.js';
 import { payandaRoutes } from './extensions/routes.js';
+import { startExtensionRefresh } from './extensions/mcp.js';
 import diagramRoutes from './routes/diagram.js';
 import { setProjectChangeHandler } from './services/project-change.js';
 import {
@@ -238,6 +239,7 @@ app.listen(PORT, () => {
     .catch(err => console.error('[sysml-api] resume failed:', err instanceof Error ? err.message : err));
   // Commits that failed while the pilot was down are parsed again once it is back.
   startPilotRecoveryWatch();
+  startExtensionRefresh();
   // Saves that a restart left without a commit get one now.
   startCommitSweep();
   // Expired OAuth requests and tokens are deleted a day after expiry.

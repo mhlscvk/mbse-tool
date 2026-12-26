@@ -13,7 +13,7 @@ import { sharedProjectsFor } from '../services/project-share-ops.js';
 import { assertProjectAccess } from '../lib/auth-helpers.js';
 import * as sysmlApi from '../services/sysml-api.js';
 import { commitParseStatus } from '../services/sysml-commits.js';
-import { EXTENSION_GUIDE, EXTENSION_WRITE_HINT } from '../extensions/mcp.js';
+import { extensionGuide, EXTENSION_WRITE_HINT } from '../extensions/mcp.js';
 import { SYSML_REFERENCE } from './resources.js';
 import { MCP_SYSML_API_DEFAULT_PAGE_SIZE, MCP_SYSML_API_MAX_CHARS } from '../config/constants.js';
 
@@ -123,7 +123,7 @@ export function registerTools(server: McpServer, userId: string, userRole?: stri
       + '@PayandaItem, part numbers, disciplines, architecture levels, decomposition, structural tools), "syntax" = SysML v2 '
       + 'syntax quick reference (sysml://reference/syntax). Read "payanda" before writing to a project that is payandaLinked.',
     { topic: z.enum(['payanda', 'syntax']).describe('Which reference text') },
-    async ({ topic }) => mcpText(topic === 'payanda' ? EXTENSION_GUIDE : SYSML_REFERENCE),
+    async ({ topic }) => mcpText(topic === 'payanda' ? extensionGuide() : SYSML_REFERENCE),
   );
 
   // ─── list_files ─────────────────────────────────────────────────────────────
