@@ -17,7 +17,7 @@ vi.mock('../db.js', () => ({
   },
 }));
 vi.mock('../services/oauth-ops.js', () => ({ ACCESS_PREFIX: 'smo_at_', verifyAccessToken: vi.fn(async () => null) }));
-vi.mock('../services/payanda-writeback.js', () => ({
+vi.mock('../extensions/payanda/writeback.js', () => ({
   WritebackError: class extends Error { status = 422; },
   writeMetadata: vi.fn(async () => ({ commitId: null, changed: [] })),
 }));
@@ -31,7 +31,7 @@ import type { AddressInfo } from 'net';
 import type { Server } from 'http';
 import { authenticateBearer } from './request-auth.js';
 import sysmlRoutes from '../routes/sysml-api.js';
-import payandaRoutes from '../routes/payanda.js';
+import payandaRoutes from '../extensions/payanda/routes.js';
 import { TOKEN_SCOPE_SYSML_API_READ, TOKEN_SCOPE_PAYANDA_METADATA_WRITE } from '../config/constants.js';
 
 const READ = 'mcp_read-only-test-token';   // secret-scan:allow (fake token fixture)

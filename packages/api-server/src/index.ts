@@ -26,7 +26,7 @@ import eventRoutes from './routes/events.js';
 import { deleteExpiredEvents } from './services/events.js';
 import sysmlApiRoutes from './routes/sysml-api.js';
 import gorunumRoutes from './routes/gorunum.js';
-import payandaRoutes from './routes/payanda.js';
+import { payandaRoutes } from './extensions/routes.js';
 import diagramRoutes from './routes/diagram.js';
 import { setProjectChangeHandler } from './services/project-change.js';
 import {

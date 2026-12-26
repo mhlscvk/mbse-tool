@@ -32,7 +32,7 @@ import {
 import { projectUuid } from '../lib/sysml-uuid.js';
 import type { ChangeSource } from './project-change.js';
 
-/** `payanda-writeback`: Payanda plm's metadata write-back (services/payanda-writeback.ts). */
+/** `payanda-writeback`: Payanda plm's metadata write-back (extensions/payanda/writeback.ts). */
 export type CommitSource = 'web' | 'mcp' | 'ai_chat' | 'api' | 'payanda-writeback';
 
 export interface PilotIssue {

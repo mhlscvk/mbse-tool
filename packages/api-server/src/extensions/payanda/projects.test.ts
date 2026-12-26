@@ -1,17 +1,17 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 
-vi.mock('../db.js', () => ({
+vi.mock('../../db.js', () => ({
   prisma: {
     project: { findUnique: vi.fn(), findMany: vi.fn(), update: vi.fn(async ({ data }) => ({ id: 'p', ...data })) },
     startupMember: { findUnique: vi.fn(), findMany: vi.fn() },
     user: { findMany: vi.fn(), findUnique: vi.fn() },
   },
 }));
-vi.mock('./project-share-ops.js', () => ({ shareReadersFor: vi.fn(async () => new Map()) }));
+vi.mock('../../services/project-share-ops.js', () => ({ shareReadersFor: vi.fn(async () => new Map()) }));
 
-import { prisma } from '../db.js';
-import { setPayandaLink, listLinkedProjects } from './payanda-projects.js';
-import { shareReadersFor } from './project-share-ops.js';
+import { prisma } from '../../db.js';
+import { setPayandaLink, listLinkedProjects } from './projects.js';
+import { shareReadersFor } from '../../services/project-share-ops.js';
 
 const p = prisma as any;
 const U = (id: string) => ({ id, email: `${id.toUpperCase()}@x.com` });

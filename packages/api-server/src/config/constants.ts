@@ -215,7 +215,7 @@ export const MCP_TOKEN_SCOPES = [TOKEN_SCOPE_SYSML_API_READ] as const;
  */
 export const TOKEN_SCOPE_PAYANDA_METADATA_WRITE = 'payanda:metadata-write';
 
-// ─── Payanda metadata write-back (services/payanda-writeback.ts) ───────────
+// ─── Payanda metadata write-back (extensions/payanda/writeback.ts) ───────────
 /** What a written metadata field may be. */
 export type PayandaFieldRule = { kind: 'string'; pattern: RegExp } | { kind: 'natural' }
   | { kind: 'enum'; enumName: string; literals: readonly string[] };
