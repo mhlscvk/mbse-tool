@@ -10,7 +10,7 @@
  * Retry-After while the view is still being made.
  */
 import { prisma } from '../db.js';
-import { withPayandaCore, PAYANDA_CORE_FILE_NAME } from '@systemodel/shared-types';
+import { withSharedLibraries, SHARED_LIBRARY_FILE_NAME } from '../extensions/library.js';
 import { SYSML_VIEW_TIMEOUT_MS, SYSML_VIEW_CACHE_MAX, SYSML_VIEW_WAIT_MS, SYSML_VIEW_RETRY_AFTER_S, VIEW_EXPORTER_REVISION } from '../config/constants.js';
 import { createHash } from 'node:crypto';
 import { UUID_RE, projectUuid } from '../lib/sysml-uuid.js';
@@ -38,7 +38,7 @@ async function callPilotView(
     res = await fetch(`${pilotUrl()}/parse`, {
       method: 'POST',
       headers,
-      body: JSON.stringify({ namespace, files: withPayandaCore(files), view: { projectId, commitId } }),
+      body: JSON.stringify({ namespace, files: withSharedLibraries(files), view: { projectId, commitId } }),
       signal: AbortSignal.timeout(SYSML_VIEW_TIMEOUT_MS),
     });
   } catch (err) {
@@ -57,7 +57,7 @@ async function callPilotView(
 /** The pilot's verdict next to the view (`parse`), without the shared library's own file and issues. */
 function withParse(raw: Record<string, unknown>): Record<string, unknown> {
   const { status, files, issues, ...view } = raw;
-  const notCore = (x: unknown, key: string) => (x as Record<string, unknown>)?.[key] !== PAYANDA_CORE_FILE_NAME;
+  const notCore = (x: unknown, key: string) => (x as Record<string, unknown>)?.[key] !== SHARED_LIBRARY_FILE_NAME;
   return {
     ...view,
     parse: {

@@ -9,7 +9,7 @@
  * `{ status: 'unavailable' }` and still returns Systemodel's diagnostics.
  */
 import type { DiagramDiagnostic } from '@systemodel/shared-types';
-import { withPayandaCore } from '@systemodel/shared-types';
+import { withSharedLibraries } from '../extensions/library.js';
 import { PILOT_DIAGNOSTICS_TIMEOUT_MS } from '../config/constants.js';
 import { pilotUrl, type PilotIssue } from './sysml-commits.js';
 import type { UnmappedEntry } from './view-warnings.js';
@@ -56,7 +56,7 @@ export async function pilotIssues(files: WireFile[], opts: { view?: boolean } = 
         namespace: NAMESPACE,
         // `view` asks for the engineering view too (same parse and issues, plus what it cannot read)
         ...(opts.view ? { view: true } : { issuesOnly: true }),
-        files: withPayandaCore(files),
+        files: withSharedLibraries(files),
       }),
       signal: AbortSignal.timeout(PILOT_DIAGNOSTICS_TIMEOUT_MS),
     });

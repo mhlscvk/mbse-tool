@@ -20,7 +20,7 @@
  * names resolve as the SysML Pilot resolves them; without a view (pilot down,
  * a file with errors) types are matched by name, and the response says so.
  */
-import { declaresPayandaCore } from '@systemodel/shared-types';
+import { declaresSharedLibrary } from '../extensions/library.js';
 import { BadRequest } from '../lib/errors.js';
 import { loadProjectFiles } from './diagnostics-ops.js';
 import { blankComments, NAME, QNAME, last } from '../lib/sysml-text.js';
@@ -141,7 +141,7 @@ function declsOf(fileId: string, t: string): Decl[] {
 export function buildModel(projectId: string, files: readonly { id: string; name: string; content: string }[]): Model {
   return {
     projectId,
-    files: files.filter(f => !declaresPayandaCore(f.content)).map(f => {
+    files: files.filter(f => !declaresSharedLibrary(f.content)).map(f => {
       const t = scanText(f.content);
       return { id: f.id, name: f.name, content: f.content, t, decls: declsOf(f.id, t) };
     }),

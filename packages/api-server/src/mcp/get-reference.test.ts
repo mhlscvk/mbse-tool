@@ -3,7 +3,7 @@ import { describe, it, expect, vi } from 'vitest';
 vi.mock('../db.js', () => ({ prisma: {} }));
 
 import { registerTools } from './tools.js';
-import { PAYANDA_GUIDE } from './payanda-guide.js';
+import { PAYANDA_GUIDE } from '../extensions/payanda/guide.js';
 import { SYSML_REFERENCE } from './resources.js';
 
 type Handler = (args: Record<string, unknown>) => Promise<{ content: { text: string }[]; isError?: boolean }>;

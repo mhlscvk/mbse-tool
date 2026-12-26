@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import { PAYANDA_CORE_SYSML } from '@systemodel/shared-types';
-import { PAYANDA_GUIDE, PAYANDA_WRITE_HINT } from './payanda-guide.js';
-import { PAYANDA_METADATA_ALLOWLIST } from '../config/constants.js';
+import { PAYANDA_GUIDE, PAYANDA_WRITE_HINT } from './guide.js';
+import { PAYANDA_METADATA_ALLOWLIST } from '../../config/constants.js';
 
 describe('Payanda guide for MCP clients', () => {
   it('names only definitions the shared PayandaCore library has', () => {

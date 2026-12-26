@@ -3,7 +3,7 @@ import { registerTools } from './tools.js';
 import { registerResources } from './resources.js';
 import { registerPrompts } from './prompts.js';
 import { mcpEvents, type FileChangeEvent } from './events.js';
-import { PAYANDA_GUIDE } from './payanda-guide.js';
+import { EXTENSION_GUIDE } from '../extensions/mcp.js';
 
 /**
  * Create a new MCP server instance scoped to a specific user.
@@ -24,7 +24,7 @@ export function createMcpServer(userId: string, userRole?: string): McpServer {
       prompts: {},
     },
     instructions: 'Systemodel: SysML v2 projects (read, write, diagnostics, SysML v2 API). '
-      + 'Syntax reference: resource sysml://reference/syntax.\n\n' + PAYANDA_GUIDE,
+      + 'Syntax reference: resource sysml://reference/syntax.\n\n' + EXTENSION_GUIDE,
   });
 
   registerTools(server, userId, userRole);
