@@ -17,11 +17,10 @@ const SERIF = 'Georgia, "Times New Roman", serif';
 const SITES = [
   { key: 'systemodel', name: 'Systemodel', url: 'https://systemodel.com', live: true },
   { key: 'payanda', name: 'Payanda', url: 'https://payandalab.com', live: true },
-  { key: 's2p', name: 'System2Product', url: 'https://system2product.com', live: false },
+  { key: 's2p', name: 'System2Product', url: 'https://system2product.com', live: true },
 ] as const;
 
 const STEPS = [1, 2, 3, 4, 5] as const;
-const SOON_STEPS = new Set<number>([5]);
 
 const TOOLS = ['editor', 'ai', 'mcp', 'pilot', 'api', 'team', 'training'] as const;
 
@@ -155,7 +154,6 @@ export default function LandingPage() {
                   <div>
                     <div style={{ fontFamily: SERIF, fontSize: 19, marginBottom: 6, display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap' }}>
                       {tr(`landing.step${n}_title`)}
-                      {SOON_STEPS.has(n) && <span style={badge(false)}>{tr('landing.status_soon')}</span>}
                     </div>
                     <div style={{ color: t.textSecondary, fontSize: 14, lineHeight: 1.6, maxWidth: 720 }}>{tr(`landing.step${n}_text`)}</div>
                   </div>
