@@ -15,10 +15,10 @@
  * write is not checked (as before the gate) and says so.
  *
  * In a project linked to Payanda the Payanda rules are errors too
- * (services/payanda-checks.ts, decision 2026-12-18): the text rules, changes
+ * (extensions/payanda/checks.ts, decision 2026-12-18): the text rules, changes
  * to an existing part's number, revision, lifecycle or mark, and new part
  * numbers that Payanda never gave out or that another project's part has
- * (services/payanda-numbers.ts). Payanda unreachable → the number rule is
+ * (extensions/payanda/numbers.ts). Payanda unreachable → the number rule is
  * skipped and the response says so.
  */
 import type { DiagramDiagnostic } from '@systemodel/shared-types';
@@ -30,14 +30,9 @@ import {
 import { pilotIssues, PILOT_SOURCE, type PilotCheck } from './pilot-diagnostics.js';
 import { addHints } from './diagnostic-hints.js';
 import { commonFields } from './common-errors.js';
-import { prisma } from '../db.js';
-import {
-  payandaChecks, payandaItemChanges, newPartNumbers, PAYANDA_SOURCE, type PayandaDiagnostic,
-} from './payanda-checks.js';
-import { checkPartNumbers } from './payanda-numbers.js';
+import { linkedGate, gateNotes, type LinkedGate, type PayandaDiagnostic } from '../extensions/index.js';
 import { newUnmapped, viewWarningNote, type ViewWarning, type UnmappedEntry } from './view-warnings.js';
-import { savedViewFor, storedUnmappedFor } from './engineering-view.js';
-import { resolvedView, type ResolvedView } from './view-model.js';
+import { storedUnmappedFor } from './engineering-view.js';
 
 /** Key of a file that doesn't exist yet (create_file). */
 export const NEW_FILE_KEY = '__new_file__';
@@ -82,79 +77,6 @@ async function errorsOf(wire: WireFile[], withPilot: boolean, view = false): Pro
   const byFile = new Map<string, SourcedDiagnostic[]>();
   for (const [key, list] of merged) byFile.set(key, list.filter(isError));
   return { byFile, pilot };
-}
-
-interface PayandaGate {
-  next: Map<string, PayandaDiagnostic[]>;
-  base: Map<string, PayandaDiagnostic[]>;
-  numbers: 'ok' | { unavailable: string };
-  /** Warnings the write adds: what Payanda's reader would skip (PAYANDA_SKIP_RULES). */
-  skipped: PayandaDiagnostic[];
-}
-
-function addTo(map: Map<string, PayandaDiagnostic[]>, from: Map<string, PayandaDiagnostic[]>) {
-  for (const [file, list] of from) {
-    const errors = list.filter(isError);
-    if (errors.length) map.set(file, [...(map.get(file) ?? []), ...errors]);
-  }
-}
-
-/** Payanda errors of the project before and after the write (linked projects). */
-async function payandaGate(
-  projectId: string,
-  before: { key: string; name: string; content: string }[],
-  after: { key: string; name: string; content: string }[],
-  views: { before: ResolvedView; after: ResolvedView } | null,
-): Promise<PayandaGate> {
-  const next = new Map<string, PayandaDiagnostic[]>();
-  const base = new Map<string, PayandaDiagnostic[]>();
-  // Errors are compared by count, so both sides are read the same way: by view only for the files
-  // both views cover (a file the write adds has no saved side).
-  let pair = views;
-  if (views) {
-    const saved = new Set(before.map(f => f.key));
-    const covered = new Set([...views.after.covered].filter(k => !saved.has(k) || views.before.covered.has(k)));
-    pair = { before: { ...views.before, covered }, after: { ...views.after, covered } };
-  }
-  const errorsOnly = (m: Map<string, PayandaDiagnostic[]>) => new Map([...m].map(([k, l]) => [k, l.filter(d => d.severity === 'error')]));
-  const checkedAfter = payandaChecks(after, undefined, { linked: true, view: pair?.after });
-  const checkedBefore = payandaChecks(before, undefined, { linked: true, view: pair?.before });
-  addTo(next, errorsOnly(checkedAfter));
-  addTo(next, payandaItemChanges(before, after, pair));
-  addTo(base, errorsOnly(checkedBefore));
-
-  // By message, so a moved line doesn't make an old warning look new.
-  const skips = (m: Map<string, PayandaDiagnostic[]>) => [...m].flatMap(([file, l]) => l.filter(d => d.rule).map(d => ({ key: `${file}|${d.message}`, d })));
-  const had = skips(checkedBefore).map(x => x.key);
-  const skipped = skips(checkedAfter).filter(x => {
-    const at = had.indexOf(x.key);
-    if (at >= 0) had.splice(at, 1);
-    return at < 0;
-  }).map(x => x.d);
-
-  const fresh = newPartNumbers(before, after);
-  let numbers: PayandaGate['numbers'] = 'ok';
-  if (fresh.length) {
-    const check = await checkPartNumbers(projectId, fresh.map(n => n.value));
-    if (check.status === 'unavailable') {
-      numbers = { unavailable: check.message };
-    } else {
-      for (const n of fresh) {
-        const status = check.results.get(n.value);
-        if (status !== 'not_issued' && status !== 'used_elsewhere') continue;
-        const message = status === 'not_issued'
-          ? `Part number "${n.value}" was not given out by Payanda. Never invent part numbers: call Payanda's MCP tool `
-            + 'next_part_number (it reserves the number in your name) and write the number it gives.'
-          : `Part number "${n.value}" belongs to a part of another Payanda project, and a part number names one part `
-            + 'across all projects. Take a new one from Payanda\'s MCP tool next_part_number.';
-        next.set(n.key, [...(next.get(n.key) ?? []), {
-          severity: 'error', message, line: n.line, column: n.column, endLine: n.endLine, endColumn: n.endColumn,
-          source: PAYANDA_SOURCE,
-        }]);
-      }
-    }
-  }
-  return { next, base, numbers, skipped };
 }
 
 /**
@@ -232,27 +154,8 @@ export async function checkWrites(projectId: string, changes: readonly WriteChan
     ...(view.compare ? { viewCompare: view.compare } : {}),
   };
 
-  let linked = false;
-  try {
-    linked = !!(await prisma.project.findUnique({ where: { id: projectId }, select: { payandaLinked: true } }))?.payandaLinked;
-  } catch { /* unknown → not linked: the Payanda rules stay warnings */ }
-  let payanda: PayandaGate | null = null;
-  if (linked) {
-    const named = (files: WireFile[]) => files.map(f => ({ key: f.name, name: names.get(f.name) ?? f.name, content: f.content }));
-    // Names resolved by the pilot's view of both sides; without both, the rules stay text-level.
-    const candidate = resolvedView(next.pilot);
-    // The saved side: the stored view of these very files when there is one, else one more pilot run.
-    let stored: ResolvedView | null = null;
-    if (candidate) {
-      try {
-        stored = await savedViewFor(projectId, before);
-      } catch { /* no stored view to use: ask the pilot */ }
-      stored ??= resolvedView(await savedCheck());
-    }
-    payanda = await payandaGate(projectId, named(before), named(after),
-      candidate && stored ? { before: stored, after: candidate } : null);
-    for (const [file, list] of payanda.next) next.byFile.set(file, [...(next.byFile.get(file) ?? []), ...list]);
-  }
+  const payanda = await linkedGate(projectId, before, after, names, next.pilot, savedCheck);
+  for (const [file, list] of payanda?.next ?? []) next.byFile.set(file, [...(next.byFile.get(file) ?? []), ...list]);
   const payandaNumbers = {
     ...(payanda ? { payandaNumbers: payanda.numbers } : {}),
     ...(payanda?.skipped.length ? { payandaSkipped: payanda.skipped } : {}),
@@ -321,25 +224,17 @@ export async function checkWrites(projectId: string, changes: readonly WriteChan
 }
 
 /** One line for a saved write's response. */
-/** Said when the pilot did not check a project linked to Payanda: its name-resolving rules ran on the text. */
-const PAYANDA_TEXT_LEVEL = ' Payanda rules were applied to the text only (imports and short names are not followed).';
-const payandaLevel = (g: GateResult) => (g.payandaNumbers && g.pilot && g.pilot !== 'ok' ? PAYANDA_TEXT_LEVEL : '');
-
 export function gateNote(g: GateResult): string {
   if (!g.checked) return `Not checked before saving: ${g.reason ?? 'diagnostics unavailable'}.`;
   const engines = g.pilot === 'ok' ? 'Systemodel parser and SysML Pilot' : 'Systemodel parser only';
   const pilotNote = g.pilot === 'ok' ? '' : ` (SysML Pilot did not check: ${g.pilot.unavailable})`;
-  return `Checked before saving (${engines}${g.payandaNumbers ? ', Payanda rules' : ''}): no new errors${pilotNote}.`
-    + payandaLevel(g)
+  const notes = gateNotes(g);
+  return `Checked before saving (${engines}${notes.rules}): no new errors${pilotNote}.`
+    + notes.textLevel
     + (g.preexistingCount ? ` ${g.preexistingCount} error(s) the project already had remain.` : '')
-    + (g.payandaNumbers && g.payandaNumbers !== 'ok'
-      ? ` New part numbers were not checked with Payanda (${g.payandaNumbers.unavailable}); check them with get_diagnostics later.`
-      : '')
+    + notes.numbers
     + viewWarningNote(g.viewWarnings ?? new Map())
-    + (g.payandaSkipped?.length
-      ? `\nWarning (source "${PAYANDA_SOURCE}"): the write was saved, but Payanda will skip ${g.payandaSkipped.length} new construct(s):\n`
-        + g.payandaSkipped.slice(0, WRITE_DIAGNOSTICS_PREVIEW).map(d => `- line ${d.line}: ${d.message}`).join('\n')
-      : '')
+    + notes.skipped
     + (g.viewCompare
       ? `\nWarning (source "Görünüm"): this write adds constructs that Payanda's engineering view cannot read, but which of them are new could not be told (${g.viewCompare.unavailable}); run get_diagnostics on the file to see them.`
       : '');
@@ -351,7 +246,7 @@ export function gateRefusal(g: GateResult, positions: 'content' | 'edit' = 'cont
     ? 'Line/column positions refer to the file as it would be after your edit.'
     : 'Line/column positions refer to the content you sent.';
   return `Not saved: this write would add ${g.introducedCount} error(s) to the model, so nothing was changed. `
-    + `Fix them and write again (validate_content checks content without saving). ${where}${payandaLevel(g)}\n\n`
+    + `Fix them and write again (validate_content checks content without saving). ${where}${gateNotes(g).textLevel}\n\n`
     + JSON.stringify({
       introducedErrors: g.introduced,
       ...(g.introducedCount > g.introduced.length ? { notShown: g.introducedCount - g.introduced.length } : {}),

@@ -11,7 +11,7 @@ vi.mock('../db.js', () => ({ prisma: { user: { findUnique: vi.fn() } } }));
 vi.mock('./diagnostics-ops.js', () => ({ loadProjectFiles: vi.fn() }));
 vi.mock('./pilot-diagnostics.js', () => ({ pilotIssues: vi.fn() }));
 vi.mock('./engineering-view.js', () => ({ savedViewFor: vi.fn() }));
-vi.mock('./payanda-numbers.js', () => ({ issuePartNumber: vi.fn() }));
+vi.mock('../extensions/payanda/numbers.js', () => ({ issuePartNumber: vi.fn() }));
 vi.mock('./write-gate.js', () => ({ checkWrites: vi.fn() }));
 vi.mock('./file-ops.js', () => ({ updateFilesContent: vi.fn(), assertContentSize: vi.fn() }));
 
@@ -19,7 +19,7 @@ import { loadProjectFiles } from './diagnostics-ops.js';
 import { pilotIssues } from './pilot-diagnostics.js';
 import { savedViewFor } from './engineering-view.js';
 import { planAllocateFunction, planAddPart } from './structural-ops.js';
-import { payandaChecks, payandaItemChanges, PAYANDA_SKIP_RULES } from './payanda-checks.js';
+import { payandaChecks, payandaItemChanges, PAYANDA_SKIP_RULES } from '../extensions/payanda/checks.js';
 import { VIEW_CONTRACT_DIR } from '../lib/view-contract.js';
 import type { ResolvedView, ViewPartDef, ViewRef } from './view-model.js';
 

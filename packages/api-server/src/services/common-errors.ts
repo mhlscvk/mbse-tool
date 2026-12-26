@@ -12,11 +12,12 @@ export interface CommonError {
   arac: string | null;
 }
 
+import { EXTENSION_ERRORS, EXTENSION_HINTS } from '../extensions/errors.js';
+
 interface Known { match: RegExp; kod: string; ipucu?: string; arac?: string }
 
 const KNOWN: Known[] = [
-  { match: /was not given out by Payanda/, kod: 'parca-no-verilmemis', arac: 'get_reference' },
-  { match: /belongs to a part of another Payanda project/, kod: 'parca-no-baska-projede', arac: 'get_reference' },
+  ...EXTENSION_ERRORS,
   { match: /^Must be an accessible feature/, kod: 'erisilemeyen-oge' },
   { match: /^Couldn't resolve reference/, kod: 'ad-bulunamadi' },
   { match: /^(no viable alternative|mismatched input|extraneous input|missing )/, kod: 'sozdizimi' },
@@ -33,9 +34,8 @@ const SEVERITY = { error: 'hata', warning: 'uyari', info: 'bilgi' } as const;
 const slug = (text: string) => text.toLowerCase().normalize('NFKD').replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '') || 'systemodel';
 
 function defaultHint(source: string): { ipucu: string; arac: string } {
-  return source === 'Payanda'
-    ? { ipucu: 'Follow the Payanda modeling rules (get_reference, topic "payanda").', arac: 'get_reference' }
-    : { ipucu: 'Fix the reported line and check with validate_content before writing again.', arac: 'validate_content' };
+  return EXTENSION_HINTS[source]
+    ?? { ipucu: 'Fix the reported line and check with validate_content before writing again.', arac: 'validate_content' };
 }
 
 /** The shared fields of one diagnostic (additive: its own fields stay). */

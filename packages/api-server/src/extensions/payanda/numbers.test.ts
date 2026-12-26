@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { issuePartNumber } from './payanda-numbers.js';
+import { issuePartNumber } from './numbers.js';
 
 const fetchMock = vi.fn();
 beforeEach(() => { vi.clearAllMocks(); vi.stubGlobal('fetch', fetchMock); });
