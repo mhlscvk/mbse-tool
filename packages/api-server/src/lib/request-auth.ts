@@ -10,6 +10,8 @@ import type { Request } from 'express';
 import jwt from 'jsonwebtoken';
 import { prisma } from '../db.js';
 import { ACCESS_PREFIX, verifyAccessToken } from '../services/oauth-ops.js';
+import { verifyServiceToken } from '../services/service-identity.js';
+import { SERVICE_TOKEN_PREFIX } from '../config/constants.js';
 
 export interface BearerUser { userId: string; userRole?: string; scope?: string }
 
@@ -26,6 +28,15 @@ export async function authenticateBearer(
     if (!opts.allowOAuth) return null;
     const oauth = await verifyAccessToken(token);
     return oauth ? { userId: oauth.userId, userRole: oauth.userRole } : null;
+  }
+
+  // Payanda's short-lived service token: only where its one scope is named
+  if (token.startsWith(SERVICE_TOKEN_PREFIX)) {
+    if (!opts.acceptScope) return null;
+    const service = await verifyServiceToken(token);
+    return service && service.scopes.includes(opts.acceptScope)
+      ? { userId: service.userId, userRole: 'VIEWER', scope: opts.acceptScope }
+      : null;
   }
 
   // MCP access token (long-lived, stored in DB)

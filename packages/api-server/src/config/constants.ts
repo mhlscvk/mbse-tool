@@ -13,6 +13,13 @@ export const DIAGNOSTICS_TIMEOUT_MS = 15_000;
 export const PILOT_DIAGNOSTICS_TIMEOUT_MS = 20_000;   // sysml-pilot issues for get_diagnostics / validate_content (waits behind a running commit parse)
 export const MAX_DIAGNOSTICS_PROJECT_FILES = 200;         // files resolved together per request
 export const MAX_VALIDATE_OVERRIDES = 20;                 // extra in-memory file substitutions per validate_content
+// Payanda's service identity (H8, services/service-identity.ts).
+export const PAYANDA_SERVICE_EMAIL = 'payanda@servis.invalid';   // .invalid: no mail reaches it
+export const SERVICE_TOKEN_PREFIX = 'smo_sv_';
+export const SERVICE_TOKEN_TTL_S = 30 * 60;
+export const SERVICE_RESOURCE = 'service:payanda';
+export const INTERNAL_TOKEN_TTL_S = 60;                          // Systemodel → Payanda loopback calls
+
 // Payanda part-number check before an MCP write (services/payanda-numbers.ts): Payanda plm's loopback endpoint.
 export const PAYANDA_INTERNAL_URL_DEFAULT = 'http://127.0.0.1:8090'; // env PAYANDA_INTERNAL_URL
 export const PAYANDA_NUMBERS_TIMEOUT_MS = 3_000;
