@@ -17,7 +17,7 @@
  */
 import { createHash, randomUUID } from 'crypto';
 import { prisma } from '../db.js';
-import { withPayandaCore, PAYANDA_CORE_FILE_NAME } from '@systemodel/shared-types';
+import { withSharedLibraries, SHARED_LIBRARY_FILE_NAME } from '../extensions/library.js';
 import {
   SYSML_COMMIT_DEBOUNCE_MS,
   SYSML_COMMIT_SWEEP_MS,
@@ -32,7 +32,7 @@ import {
 import { projectUuid } from '../lib/sysml-uuid.js';
 import type { ChangeSource } from './project-change.js';
 
-/** `payanda-writeback`: Payanda plm's metadata write-back (services/payanda-writeback.ts). */
+/** `payanda-writeback`: Payanda plm's metadata write-back (extensions/payanda/writeback.ts). */
 export type CommitSource = 'web' | 'mcp' | 'ai_chat' | 'api' | 'payanda-writeback';
 
 export interface PilotIssue {
@@ -320,7 +320,7 @@ export async function callPilot(namespace: string, files: { name: string; conten
       method: 'POST',
       headers,
       // A project that uses PayandaCore without its own copy gets the shared library as one more file.
-      body: JSON.stringify({ namespace, files: withPayandaCore(files) }),
+      body: JSON.stringify({ namespace, files: withSharedLibraries(files) }),
       signal: AbortSignal.timeout(SYSML_PILOT_TIMEOUT_MS),
     });
   } catch (err) {
@@ -338,8 +338,8 @@ export async function callPilot(namespace: string, files: { name: string; conten
   }
   // The shared library is not one of the project's files: its elements stay (models refer
   // to them), its file entry and issues do not.
-  if (Array.isArray(result.files)) result.files = result.files.filter(f => f?.name !== PAYANDA_CORE_FILE_NAME);
-  if (Array.isArray(result.issues)) result.issues = result.issues.filter(i => i?.file !== PAYANDA_CORE_FILE_NAME);
+  if (Array.isArray(result.files)) result.files = result.files.filter(f => f?.name !== SHARED_LIBRARY_FILE_NAME);
+  if (Array.isArray(result.issues)) result.issues = result.issues.filter(i => i?.file !== SHARED_LIBRARY_FILE_NAME);
   return result;
 }
 

@@ -20,21 +20,21 @@
  *   Payanda reads (doc, subject, objective with `verify` lines and simple criteria); see payanda-verification.ts.
  * - Access: projects linked to Payanda, or the caller's own personal (USER) projects.
  */
-import { prisma } from '../db.js';
-import { mcpEvents } from '../mcp/events.js';
+import { prisma } from '../../db.js';
+import { mcpEvents } from '../../mcp/events.js';
 import { withPayandaCore } from '@systemodel/shared-types';
 import {
   PAYANDA_ADD_PART, PAYANDA_ATTRIBUTE_ALLOWLIST, PAYANDA_METADATA_ALLOWLIST, PAYANDA_WRITEBACK_MAX_EDITS, PAYANDA_WRITEBACK_MAX_MESSAGE,
   PAYANDA_WRITEBACK_LOCATE_TIMEOUT_MS,
-} from '../config/constants.js';
-import { projectUuid } from '../lib/sysml-uuid.js';
-import { assertOwnedPersonalProject, assertContentSize } from './file-ops.js';
-import { createCommit, pilotUrl, sha256 } from './sysml-commits.js';
-import { requestDiagnostics } from './diagnostics-ops.js';
-import { pilotIssues } from './pilot-diagnostics.js';
+} from '../../config/constants.js';
+import { projectUuid } from '../../lib/sysml-uuid.js';
+import { assertOwnedPersonalProject, assertContentSize } from '../../services/file-ops.js';
+import { createCommit, pilotUrl, sha256 } from '../../services/sysml-commits.js';
+import { requestDiagnostics } from '../../services/diagnostics-ops.js';
+import { pilotIssues } from '../../services/pilot-diagnostics.js';
 import {
   checkVerification, verificationReplacements, VerificationRefused, type VerificationEdit,
-} from './payanda-verification.js';
+} from './verification.js';
 
 export const WRITEBACK_SOURCE = 'payanda-writeback';
 

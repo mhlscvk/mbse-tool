@@ -13,7 +13,7 @@ import { sharedProjectsFor } from '../services/project-share-ops.js';
 import { assertProjectAccess } from '../lib/auth-helpers.js';
 import * as sysmlApi from '../services/sysml-api.js';
 import { commitParseStatus } from '../services/sysml-commits.js';
-import { PAYANDA_GUIDE, PAYANDA_WRITE_HINT } from './payanda-guide.js';
+import { extensionGuide, EXTENSION_WRITE_HINT } from '../extensions/mcp.js';
 import { SYSML_REFERENCE } from './resources.js';
 import { MCP_SYSML_API_DEFAULT_PAGE_SIZE, MCP_SYSML_API_MAX_CHARS } from '../config/constants.js';
 
@@ -123,7 +123,7 @@ export function registerTools(server: McpServer, userId: string, userRole?: stri
       + '@PayandaItem, part numbers, disciplines, architecture levels, decomposition, structural tools), "syntax" = SysML v2 '
       + 'syntax quick reference (sysml://reference/syntax). Read "payanda" before writing to a project that is payandaLinked.',
     { topic: z.enum(['payanda', 'syntax']).describe('Which reference text') },
-    async ({ topic }) => mcpText(topic === 'payanda' ? PAYANDA_GUIDE : SYSML_REFERENCE),
+    async ({ topic }) => mcpText(topic === 'payanda' ? extensionGuide() : SYSML_REFERENCE),
   );
 
   // ─── list_files ─────────────────────────────────────────────────────────────
@@ -166,7 +166,7 @@ export function registerTools(server: McpServer, userId: string, userRole?: stri
   server.tool(
     'update_file',
     'Replace the entire content of a SysML file. The response includes the SysML v2 API commitId of this write '
-      + '(GET /api/sysml/v2/projects/{projectId}/commits/{commitId}).' + WRITE_GATE_NOTE + PAYANDA_WRITE_HINT + STRUCTURAL_HINT,
+      + '(GET /api/sysml/v2/projects/{projectId}/commits/{commitId}).' + WRITE_GATE_NOTE + EXTENSION_WRITE_HINT + STRUCTURAL_HINT,
     {
       fileId: z.string().describe('The file ID'),
       content: z.string().describe('New SysML content (replaces entire file)'),
@@ -191,7 +191,7 @@ export function registerTools(server: McpServer, userId: string, userRole?: stri
   // ─── apply_edit ─────────────────────────────────────────────────────────────
   server.tool(
     'apply_edit',
-    'Apply a precise text edit to a SysML file using 1-based line/column positions.' + WRITE_GATE_NOTE + PAYANDA_WRITE_HINT + STRUCTURAL_HINT,
+    'Apply a precise text edit to a SysML file using 1-based line/column positions.' + WRITE_GATE_NOTE + EXTENSION_WRITE_HINT + STRUCTURAL_HINT,
     {
       fileId: z.string().describe('The file ID'),
       startLine: z.number().int().positive().describe('1-based start line'),
@@ -366,7 +366,7 @@ export function registerTools(server: McpServer, userId: string, userRole?: stri
     'create_file',
     'Create a new SysML file in one of your own personal projects. The name must end with ".sysml"; '
       + 'creating a file whose name already exists in the project is an error (nothing is overwritten). '
-      + 'Returns the new file plus a diagnostics summary.' + WRITE_GATE_NOTE + PAYANDA_WRITE_HINT + STRUCTURAL_HINT,
+      + 'Returns the new file plus a diagnostics summary.' + WRITE_GATE_NOTE + EXTENSION_WRITE_HINT + STRUCTURAL_HINT,
     {
       projectId: z.string().describe(`${PROJECT_ID}; must be your own personal project`),
       name: z.string().min(1).max(255).regex(/\.sysml$/i, 'File name must end with .sysml').describe('File name ending in .sysml'),

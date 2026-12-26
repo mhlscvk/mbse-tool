@@ -17,7 +17,7 @@
  * components, so a screw in two assemblies stays fine). The write gate adds
  * two rules that need the saved project: payandaItemChanges (number, revision
  * or lifecycle of an existing part changed) and newPartNumbers (checked with
- * Payanda's registry, services/payanda-numbers.ts).
+ * Payanda's registry, ./numbers.ts).
  *
  * Names are resolved by the engineering view (services/view-model.ts) when the
  * caller has one: the board-component rule and the part changes then follow
@@ -29,7 +29,8 @@
  */
 import type { DiagramDiagnostic } from '@systemodel/shared-types';
 import { declaresPayandaCore } from '@systemodel/shared-types';
-import type { ResolvedView, ViewLoc, ViewPartDef, ViewRef } from './view-model.js';
+import type { ResolvedView, ViewLoc, ViewPartDef, ViewRef } from '../../services/view-model.js';
+import { blankComments, blockEnd, NAME, QNAME, last } from '../../lib/sysml-text.js';
 
 export const PAYANDA_SOURCE = 'Payanda';
 
@@ -47,32 +48,6 @@ const MARK_HINT = 'Mark the part def with @PayandaItem { partNumber = "…"; rev
 /** Whether the checks apply: the project is linked to Payanda, or a file uses @PayandaItem. */
 export function payandaChecksApply(linked: boolean, contents: readonly string[]): boolean {
   return linked || contents.some(c => /\bPayandaItem\b/.test(c));
-}
-
-/**
- * Blank comments (`// …`, `/* … *\/`) with spaces, keeping newlines and every
- * offset; string and quoted-name literals are left as they are.
- */
-export function blankComments(text: string): string {
-  const out = text.split('');
-  let i = 0;
-  while (i < text.length) {
-    const c = text[i];
-    if (c === '"' || c === "'") {
-      i++;
-      while (i < text.length && text[i] !== c && text[i] !== '\n') i += text[i] === '\\' ? 2 : 1;
-      i++;
-    } else if (c === '/' && text[i + 1] === '/') {
-      while (i < text.length && text[i] !== '\n') out[i++] = ' ';
-    } else if (c === '/' && text[i + 1] === '*') {
-      const end = text.indexOf('*/', i + 2);
-      const stop = end < 0 ? text.length : end + 2;
-      for (; i < stop; i++) if (text[i] !== '\n') out[i] = ' ';
-    } else {
-      i++;
-    }
-  }
-  return out.join('');
 }
 
 function position(text: string, offset: number): { line: number; column: number } {
@@ -93,16 +68,6 @@ function diag(level: PayandaLevel, text: string, start: number, end: number, mes
   const a = position(text, start);
   const b = position(text, end);
   return { severity: level, message, line: a.line, column: a.column, endLine: b.line, endColumn: b.column, source: PAYANDA_SOURCE };
-}
-
-/** Body of the `{ … }` block that starts at `open` (metadata bodies don't nest braces). */
-export function blockEnd(text: string, open: number): number {
-  let depth = 0;
-  for (let i = open; i < text.length; i++) {
-    if (text[i] === '{') depth++;
-    else if (text[i] === '}' && --depth === 0) return i;
-  }
-  return text.length;
 }
 
 function scanFile(key: string, content: string, level: PayandaLevel): Found {
@@ -210,15 +175,6 @@ export function payandaChecks(
 
 
 // ── Structure: part defs, their usages and their @PayandaItem ────────────────
-
-export const NAME = String.raw`(?:[A-Za-z_]\w*|'[^'\n]*')`;
-export const QNAME = String.raw`${NAME}(?:\s*::\s*${NAME})*`;
-
-/** Last segment of a (qualified) name, quotes removed. */
-export function last(qname: string): string {
-  const seg = qname.split('::').pop()!.trim();
-  return seg.startsWith("'") ? seg.slice(1, -1) : seg;
-}
 
 export interface ItemFields { partNumber?: string; revision?: string; lifecycle?: string; start: number; end: number }
 

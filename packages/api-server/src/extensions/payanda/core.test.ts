@@ -4,14 +4,14 @@ import { join } from 'path';
 import {
   PAYANDA_CORE_SYSML, PAYANDA_CORE_FILE_NAME, declaresPayandaCore, needsPayandaCore, withPayandaCore,
 } from '@systemodel/shared-types';
-import { callPilot } from './sysml-commits.js';
-import { pilotIssues } from './pilot-diagnostics.js';
+import { callPilot } from '../../services/sysml-commits.js';
+import { pilotIssues } from '../../services/pilot-diagnostics.js';
 
 const USES = 'package Q {\n  private import PayandaCore::*;\n  part def Kutu { @PayandaItem { partNumber = "Q-1"; } }\n}';
 
 describe('shared PayandaCore library', () => {
   it('is the copy in shared-types/payanda (regenerate with scripts/generate-payanda-core.mjs)', () => {
-    const copy = readFileSync(join(__dirname, '../../../shared-types/payanda/PayandaCore.sysml'), 'utf8');
+    const copy = readFileSync(join(__dirname, '../../../../shared-types/payanda/PayandaCore.sysml'), 'utf8');
     expect(PAYANDA_CORE_SYSML).toBe(copy);
     expect(declaresPayandaCore(PAYANDA_CORE_SYSML)).toBe(true);
   });

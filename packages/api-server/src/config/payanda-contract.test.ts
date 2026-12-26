@@ -3,6 +3,7 @@
  * it; these tests pin them to exactly the rules that were allowlisted before, so folding the lists into one
  * contract cannot widen what Payanda may write.
  */
+import { readFileSync } from 'fs';
 import { describe, it, expect } from 'vitest';
 import {
   PAYANDA_ADD_PART, PAYANDA_ATTRIBUTE_ALLOWLIST, PAYANDA_METADATA_ALLOWLIST, PAYANDA_VERIFICATION, PAYANDA_WRITE_CONTRACT,
@@ -102,5 +103,26 @@ describe('PAYANDA_WRITE_CONTRACT', () => {
   it('cannot be widened at run time', () => {
     expect(Object.isFrozen(PAYANDA_METADATA_ALLOWLIST)).toBe(true);
     expect(Object.isFrozen(PAYANDA_ATTRIBUTE_ALLOWLIST)).toBe(true);
+  });
+});
+
+// The same list is kept in payanda-platform (`sozlesme/geri-yazim/v1/turler.json`), where CI compares
+// the two copies and `model_writeback.CONTRACT` with it.
+describe('sozlesme/geri-yazim/v1', () => {
+  it('lists exactly what the contract lets Payanda write', () => {
+    const file = new URL('../../../../sozlesme/geri-yazim/v1/turler.json', import.meta.url);
+    const published = JSON.parse(readFileSync(file, 'utf8')) as { turler: unknown };
+    const sorted = (names: readonly string[]) => [...names].sort();
+    const kinds = Object.fromEntries(Object.entries(PAYANDA_WRITE_CONTRACT.kinds).map(([kind, rule]) => [kind, {
+      ...('metadata' in rule ? {
+        metadata: Object.fromEntries(Object.entries(rule.metadata).map(([name, m]) => [name, sorted(Object.keys(m.fields))])),
+      } : {}),
+      ...('attributes' in rule ? {
+        oznitelikler: 'names' in rule.attributes ? sorted(rule.attributes.names) : ['*Computed'],
+      } : {}),
+      ...('addPart' in rule ? { parcaEkleme: true } : {}),
+      ...('verification' in rule ? { vaka: true } : {}),
+    }]));
+    expect(published.turler).toEqual(kinds);
   });
 });

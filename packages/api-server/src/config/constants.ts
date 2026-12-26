@@ -215,7 +215,7 @@ export const MCP_TOKEN_SCOPES = [TOKEN_SCOPE_SYSML_API_READ] as const;
  */
 export const TOKEN_SCOPE_PAYANDA_METADATA_WRITE = 'payanda:metadata-write';
 
-// ─── Payanda metadata write-back (services/payanda-writeback.ts) ───────────
+// ─── Payanda metadata write-back (extensions/payanda/writeback.ts) ───────────
 /** What a written metadata field may be. */
 export type PayandaFieldRule = { kind: 'string'; pattern: RegExp } | { kind: 'natural' }
   | { kind: 'enum'; enumName: string; literals: readonly string[] };
@@ -380,3 +380,9 @@ export const PAYANDA_WRITEBACK_MAX_EDITS = 200;
 export const PAYANDA_WRITEBACK_MAX_MESSAGE = 300;
 /** Locating elements parses the whole project in the pilot; same bound as a commit parse. */
 export const PAYANDA_WRITEBACK_LOCATE_TIMEOUT_MS = 60_000;
+
+// Payanda's modeling guide, read from Payanda plm (extensions/payanda/guide-source.ts).
+export const PAYANDA_GUIDE_REFRESH_MS = 5 * 60 * 1000;
+export const PAYANDA_GUIDE_TIMEOUT_MS = 3000;
+export const PAYANDA_GUIDE_MIN_CHARS = 200;
+export const PAYANDA_GUIDE_MAX_CHARS = 30_000;

@@ -11,7 +11,7 @@
  * a change that would add an error is refused and nothing is saved. A change
  * that touches two files is checked and saved together, as one commit.
  *
- * Part numbers come from Payanda itself (services/payanda-numbers.ts
+ * Part numbers come from Payanda itself (extensions/payanda/numbers.ts
  * issuePartNumber), reserved in the caller's name.
  *
  * The text is found and changed text-level (comments blanked, bodies split
@@ -20,13 +20,14 @@
  * names resolve as the SysML Pilot resolves them; without a view (pilot down,
  * a file with errors) types are matched by name, and the response says so.
  */
-import { declaresPayandaCore } from '@systemodel/shared-types';
-import { prisma } from '../db.js';
+import { declaresSharedLibrary } from '../extensions/library.js';
 import { BadRequest } from '../lib/errors.js';
 import { loadProjectFiles } from './diagnostics-ops.js';
-import { blankComments, NAME, QNAME, last, PART_NUMBER, DISCIPLINES } from './payanda-checks.js';
+import { blankComments, NAME, QNAME, last } from '../lib/sysml-text.js';
+import {
+  DISCIPLINES, DISCIPLINE_DEF, LIBRARY_IMPORT, LIBRARY_IMPORTS, LIBRARY_IMPORT_LINE, itemMark, reservePartNumber,
+} from '../extensions/index.js';
 import { similarNames } from './diagnostic-hints.js';
-import { issuePartNumber } from './payanda-numbers.js';
 import { checkWrites, type GateResult } from './write-gate.js';
 import { pilotIssues } from './pilot-diagnostics.js';
 import { savedViewFor } from './engineering-view.js';
@@ -140,7 +141,7 @@ function declsOf(fileId: string, t: string): Decl[] {
 export function buildModel(projectId: string, files: readonly { id: string; name: string; content: string }[]): Model {
   return {
     projectId,
-    files: files.filter(f => !declaresPayandaCore(f.content)).map(f => {
+    files: files.filter(f => !declaresSharedLibrary(f.content)).map(f => {
       const t = scanText(f.content);
       return { id: f.id, name: f.name, content: f.content, t, decls: declsOf(f.id, t) };
     }),
@@ -331,22 +332,21 @@ function insertInBody(model: Model, d: Decl, line: string, ...picks: ((s: Stmt) 
   return beforeClose(file, d, indent, line);
 }
 
-const IMPORT_PAYANDA = /^(?:(?:private|public|protected)\s+)?import\s+(?:all\s+)?PayandaCore\s*::/;
 const IMPORT_ANY = /^(?:(?:private|public|protected)\s+)?import\b/;
 
-/** Adds `private import PayandaCore::*;` where `offset` cannot see PayandaCore yet. */
-function ensurePayandaImport(model: Model, file: SFile, offset: number): Edit | null {
+/** Adds the shared library's import where `offset` cannot see it yet. */
+function ensureLibraryImport(model: Model, file: SFile, offset: number): Edit | null {
   const chain = chainAt(file, offset);
-  for (const m of file.t.matchAll(/\b(?:(?:private|public|protected)\s+)?import\s+(?:all\s+)?PayandaCore\s*::/g)) {
+  for (const m of file.t.matchAll(LIBRARY_IMPORTS)) {
     const at = chainAt(file, m.index!);
     if (at.every((x, i) => chain[i] === x)) return null;
   }
-  const line = 'private import PayandaCore::*;';
+  const line = LIBRARY_IMPORT_LINE;
   const pkg = chain.find(d => d.kind === 'package');
   if (!pkg) return edit(file.id, 0, line + eolOf(file.content));
   const stmts = bodyOf(model, pkg);
   const indent = bodyIndent(file, pkg, stmts);
-  if (stmts.some(s => IMPORT_PAYANDA.test(s.text))) return null;
+  if (stmts.some(s => LIBRARY_IMPORT.test(s.text))) return null;
   const lastImport = [...stmts].reverse().find(s => IMPORT_ANY.test(s.text));
   if (lastImport) return afterStmt(file, lastImport.end, indent, line);
   if (stmts[0]) return edit(file.id, lineStartOf(file.content, stmts[0].start), indent + line + eolOf(file.content));
@@ -375,30 +375,9 @@ export interface Plan {
 }
 
 export type Discipline = 'mechanical' | 'electronic' | 'software' | 'none';
-const DISCIPLINE_DEF: Record<Exclude<Discipline, 'none'>, string> = {
-  mechanical: 'MekanikParca', electronic: 'ElektronikKart', software: 'YazilimBileseni',
-};
-
 function plainName(value: string, what: string): string {
   if (!PLAIN.test(value)) throw BadRequest(`${what} "${value}" must be a plain name (letters, digits, _; not starting with a digit)`);
   return value;
-}
-
-const itemMark = (pn: string) => `@PayandaItem { partNumber = "${pn}"; revision = "A"; lifecycle = LifecycleState::draft; }`;
-
-async function reservePartNumber(userId: string, given: string | undefined, fieldName: string): Promise<{ pn: string; reserved: boolean }> {
-  if (given !== undefined) {
-    const pn = given.trim();
-    if (!PART_NUMBER.test(pn)) throw BadRequest(`${fieldName} "${given}" is not a part number: upper-case letters, digits and '-' (3–40 characters)`);
-    return { pn, reserved: false };
-  }
-  const user = await prisma.user.findUnique({ where: { id: userId }, select: { email: true } });
-  const issued = await issuePartNumber(user?.email ?? userId);
-  if (issued.status !== 'ok') {
-    throw BadRequest(`Payanda could not give a part number just now (${issued.message}); nothing was changed. `
-      + `Call Payanda's MCP tool next_part_number and pass the number it gives as ${fieldName}.`);
-  }
-  return { pn: issued.partNumber, reserved: true };
 }
 
 const MULTIPLICITY = /^(?:\d+|\d+\s*\.\.\s*(?:\d+|\*)|\*)$/;
@@ -442,7 +421,7 @@ export async function planAddPart(projectId: string, userId: string, args: {
     const eol = eolOf(pfile.content);
     const header = `part def ${nt.name}${discipline ? ` :> ${discipline}` : ''}`;
     if (payandaItem || discipline) {
-      const imp = ensurePayandaImport(model, pfile, parent.nameStart);
+      const imp = ensureLibraryImport(model, pfile, parent.nameStart);
       if (imp) edits.push(imp);
     }
     // Number last: nothing is reserved for a change refused above.
@@ -641,7 +620,7 @@ export async function planMarkPayandaItem(projectId: string, userId: string, arg
       summary.push(`${d.name} now specializes ${discipline}.`);
     }
   }
-  const imp = ensurePayandaImport(model, file, d.nameStart);
+  const imp = ensureLibraryImport(model, file, d.nameStart);
   if (imp) edits.push(imp);
 
   const { pn } = await reservePartNumber(userId, args.partNumber, 'partNumber');

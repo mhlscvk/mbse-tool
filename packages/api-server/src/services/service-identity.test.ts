@@ -12,7 +12,7 @@ vi.mock('../db.js', () => ({ prisma: db }));
 
 const { issueServiceToken, isPayandaService } = await import('./service-identity.js');
 const { authenticateBearer } = await import('../lib/request-auth.js');
-const { internalHeaders } = await import('./payanda-numbers.js');
+const { internalHeaders } = await import('../extensions/payanda/numbers.js');
 
 const SECRET = 's'.repeat(40);
 const client = {

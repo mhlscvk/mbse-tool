@@ -2,9 +2,9 @@
  * Payanda endpoints, mounted at /api/payanda/v1.
  *
  *   GET  /projects                       linked projects and their readers
- *                                        (services/payanda-projects.ts)
+ *                                        (./projects.ts)
  *   POST /projects/:projectId/metadata   plm → model write-back
- *                                        (services/payanda-writeback.ts)
+ *                                        (./writeback.ts)
  *
  * GET /projects is read-only: it takes the same tokens as the SysML v2 API
  * (a `sysml-api:read` token, a full MCP token or a session JWT).
@@ -14,11 +14,11 @@
  * Errors: {"error": "…", "element"?: "…"}.
  */
 import { Router, type IRouter, type Request, type Response } from 'express';
-import { authenticateBearer } from '../lib/request-auth.js';
-import { TOKEN_SCOPE_PAYANDA_METADATA_WRITE, TOKEN_SCOPE_SYSML_API_READ } from '../config/constants.js';
-import { writeMetadata, WritebackError } from '../services/payanda-writeback.js';
-import { listLinkedProjects } from '../services/payanda-projects.js';
-import { AppError } from '../lib/errors.js';
+import { authenticateBearer } from '../../lib/request-auth.js';
+import { TOKEN_SCOPE_PAYANDA_METADATA_WRITE, TOKEN_SCOPE_SYSML_API_READ } from '../../config/constants.js';
+import { writeMetadata, WritebackError } from './writeback.js';
+import { listLinkedProjects } from './projects.js';
+import { AppError } from '../../lib/errors.js';
 
 const router: IRouter = Router();
 

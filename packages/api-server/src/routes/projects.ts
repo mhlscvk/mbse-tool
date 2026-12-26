@@ -6,7 +6,7 @@ import { isAdmin } from '../lib/auth-helpers.js';
 import { asyncHandler, NotFound, Forbidden, BadRequest } from '../lib/errors.js';
 import { MAX_PROJECT_DEPTH } from '../config/constants.js';
 import { generateProjectDisplayId, generateFileDisplayId, projectOwnerRef } from '../lib/id-generator.js';
-import { setPayandaLink } from '../services/payanda-projects.js';
+import { setPayandaLink } from '../extensions/routes.js';
 import { projectUuid } from '../lib/sysml-uuid.js';
 import * as shareOps from '../services/project-share-ops.js';
 

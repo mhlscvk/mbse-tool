@@ -1,7 +1,8 @@
 import { describe, it, expect } from 'vitest';
 import {
-  blankComments, payandaChecks, payandaChecksApply, payandaItemChanges, newPartNumbers, PAYANDA_SOURCE,
-} from './payanda-checks.js';
+  payandaChecks, payandaChecksApply, payandaItemChanges, newPartNumbers, PAYANDA_SOURCE,
+} from './checks.js';
+import { blankComments } from '../../lib/sysml-text.js';
 
 const messages = (m: Map<string, { message: string }[]>, key: string) => (m.get(key) ?? []).map(d => d.message);
 

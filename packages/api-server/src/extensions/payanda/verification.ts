@@ -22,7 +22,7 @@
  * - Whether the names resolve (verified requirements, criteria attributes) is left to the validation that
  *   refuses any new error; the shape and the characters are checked here.
  */
-import { PAYANDA_ATTRIBUTE_ALLOWLIST, PAYANDA_VERIFICATION } from '../config/constants.js';
+import { PAYANDA_ATTRIBUTE_ALLOWLIST, PAYANDA_VERIFICATION } from '../../config/constants.js';
 
 export interface Criterion { feature: string; op: string; value: string }
 export interface VerificationEdit {

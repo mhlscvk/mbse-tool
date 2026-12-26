@@ -1,12 +1,12 @@
 /**
- * Payanda write-back, kind `verification` (services/payanda-verification.ts): test cases written from
+ * Payanda write-back, kind `verification` (extensions/payanda/verification.ts): test cases written from
  * system2product's Koştur page. The text helpers are pure; the request check goes through checkRequest.
  */
 import { describe, it, expect } from 'vitest';
-import { checkRequest, WritebackError } from './payanda-writeback.js';
+import { checkRequest, WritebackError } from './writeback.js';
 import {
   checkVerification, readManagedDef, renderDef, verificationReplacements, VerificationRefused, type VerificationEdit,
-} from './payanda-verification.js';
+} from './verification.js';
 
 const MODEL = [
   'package PanModel {',

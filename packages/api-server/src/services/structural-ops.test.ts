@@ -2,13 +2,13 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 
 vi.mock('../db.js', () => ({ prisma: { user: { findUnique: vi.fn() } } }));
 vi.mock('./diagnostics-ops.js', () => ({ loadProjectFiles: vi.fn() }));
-vi.mock('./payanda-numbers.js', () => ({ issuePartNumber: vi.fn() }));
+vi.mock('../extensions/payanda/numbers.js', () => ({ issuePartNumber: vi.fn() }));
 vi.mock('./write-gate.js', () => ({ checkWrites: vi.fn() }));
 vi.mock('./file-ops.js', () => ({ updateFilesContent: vi.fn(), assertContentSize: vi.fn() }));
 
 import { prisma } from '../db.js';
 import { loadProjectFiles } from './diagnostics-ops.js';
-import { issuePartNumber } from './payanda-numbers.js';
+import { issuePartNumber } from '../extensions/payanda/numbers.js';
 import { checkWrites } from './write-gate.js';
 import { updateFilesContent } from './file-ops.js';
 import {

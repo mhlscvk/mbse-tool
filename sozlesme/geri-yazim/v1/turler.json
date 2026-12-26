@@ -1,0 +1,56 @@
+{
+  "surum": 1,
+  "turler": {
+    "assembly_add": {
+      "parcaEkleme": true
+    },
+    "computed": {
+      "metadata": {
+        "ValueSource": [
+          "recordedAt",
+          "sourceRef"
+        ]
+      },
+      "oznitelikler": [
+        "*Computed"
+      ]
+    },
+    "envelope": {
+      "oznitelikler": [
+        "envelopeHeight",
+        "envelopeLength",
+        "envelopeWidth"
+      ]
+    },
+    "evidence": {
+      "metadata": {
+        "Evidence": [
+          "producedAt",
+          "producedBy",
+          "result",
+          "runRef"
+        ]
+      }
+    },
+    "item": {
+      "metadata": {
+        "PayandaItem": [
+          "lifecycle",
+          "revision"
+        ]
+      }
+    },
+    "production": {
+      "metadata": {
+        "ProductionRef": [
+          "builtRevision",
+          "openWorkOrders",
+          "unitsBuilt"
+        ]
+      }
+    },
+    "verification": {
+      "vaka": true
+    }
+  }
+}

@@ -1,12 +1,12 @@
 /**
- * Payanda metadata write-back (services/payanda-writeback.ts).
+ * Payanda metadata write-back (extensions/payanda/writeback.ts).
  * The pilot is faked: it finds `@PayandaItem { … }` usages and `part def X { … }` blocks in the
  * text it is sent and reports their ranges the way the real `/parse` with `locate` does
  * (sysml-pilot smoke.mjs checks the real one against these same shapes).
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 
-vi.mock('../db.js', () => {
+vi.mock('../../db.js', () => {
   const prisma: Record<string, any> = {
     project: { findUnique: vi.fn() },
     sysMLFile: { findMany: vi.fn(), updateMany: vi.fn() },
@@ -16,11 +16,11 @@ vi.mock('../db.js', () => {
   prisma.$transaction = vi.fn(async (fn: (tx: unknown) => Promise<unknown>) => fn(prisma));
   return { prisma };
 });
-vi.mock('./file-ops.js', () => ({
+vi.mock('../../services/file-ops.js', () => ({
   assertOwnedPersonalProject: vi.fn(async () => ({})),
   assertContentSize: vi.fn(() => 1),
 }));
-vi.mock('./sysml-commits.js', async () => {
+vi.mock('../../services/sysml-commits.js', async () => {
   const { createHash } = await import('crypto');
   return {
     createCommit: vi.fn(async () => 'c0ffee00-0000-4000-8000-000000000001'),
@@ -28,16 +28,16 @@ vi.mock('./sysml-commits.js', async () => {
     sha256: (t: string) => createHash('sha256').update(t, 'utf8').digest('hex'),
   };
 });
-vi.mock('./diagnostics-ops.js', () => ({ requestDiagnostics: vi.fn() }));
-vi.mock('./pilot-diagnostics.js', () => ({ pilotIssues: vi.fn() }));
-vi.mock('../mcp/events.js', () => ({ mcpEvents: { emitFileChange: vi.fn() } }));
+vi.mock('../../services/diagnostics-ops.js', () => ({ requestDiagnostics: vi.fn() }));
+vi.mock('../../services/pilot-diagnostics.js', () => ({ pilotIssues: vi.fn() }));
+vi.mock('../../mcp/events.js', () => ({ mcpEvents: { emitFileChange: vi.fn() } }));
 
-import { prisma } from '../db.js';
-import { assertOwnedPersonalProject } from './file-ops.js';
-import { createCommit } from './sysml-commits.js';
-import { requestDiagnostics } from './diagnostics-ops.js';
-import { pilotIssues } from './pilot-diagnostics.js';
-import { writeMetadata, checkRequest, replacementsFor, WritebackError } from './payanda-writeback.js';
+import { prisma } from '../../db.js';
+import { assertOwnedPersonalProject } from '../../services/file-ops.js';
+import { createCommit } from '../../services/sysml-commits.js';
+import { requestDiagnostics } from '../../services/diagnostics-ops.js';
+import { pilotIssues } from '../../services/pilot-diagnostics.js';
+import { writeMetadata, checkRequest, replacementsFor, WritebackError } from './writeback.js';
 
 const p = prisma as any;
 const PROJECT = '23e9761d-03ff-53b5-a604-cea0e738764a';

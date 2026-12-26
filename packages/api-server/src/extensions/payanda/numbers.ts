@@ -17,8 +17,8 @@
 import { createHmac } from 'crypto';
 import {
   PAYANDA_INTERNAL_URL_DEFAULT, PAYANDA_NUMBERS_TIMEOUT_MS, PAYANDA_NUMBERS_MAX, INTERNAL_TOKEN_TTL_S,
-} from '../config/constants.js';
-import { projectUuid } from '../lib/sysml-uuid.js';
+} from '../../config/constants.js';
+import { projectUuid } from '../../lib/sysml-uuid.js';
 
 export type PartNumberStatus = 'ok' | 'not_issued' | 'used_elsewhere';
 

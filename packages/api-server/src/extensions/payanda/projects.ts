@@ -16,12 +16,12 @@
  * members for a startup project), so a site admin is listed only when one of
  * those rules reaches them (decision 2026-12-16).
  */
-import { prisma } from '../db.js';
-import { isAdmin } from '../lib/auth-helpers.js';
-import { NotFound, Forbidden } from '../lib/errors.js';
-import { projectUuid } from '../lib/sysml-uuid.js';
-import { shareReadersFor } from './project-share-ops.js';
-import { isPayandaService } from './service-identity.js';
+import { prisma } from '../../db.js';
+import { isAdmin } from '../../lib/auth-helpers.js';
+import { NotFound, Forbidden } from '../../lib/errors.js';
+import { projectUuid } from '../../lib/sysml-uuid.js';
+import { shareReadersFor } from '../../services/project-share-ops.js';
+import { isPayandaService } from '../../services/service-identity.js';
 
 export type PayandaAccess = 'owner' | 'editor' | 'viewer' | 'startup_admin' | 'startup_user';
 export interface PayandaReader { id: string; email: string; access: PayandaAccess }
