@@ -115,7 +115,7 @@ describe('getEngineeringView', () => {
     await getEngineeringView(PROJECT_API, COMMIT, 'u1');
     const data = prismaMock.sysmlViewData.createMany.mock.calls[0][0].data[0];
     const link = prismaMock.sysmlCommitView.upsert.mock.calls[0][0].create;
-    expect(link).toMatchObject({ commitId: COMMIT, sha256: data.sha256, pilotVersion: 'ornek+r2' });
+    expect(link).toMatchObject({ commitId: COMMIT, sha256: data.sha256, pilotVersion: `ornek+r${VIEW_EXPORTER_REVISION}` });
     expect(data.sha256).toMatch(/^[0-9a-f]{64}$/);
   });
 
