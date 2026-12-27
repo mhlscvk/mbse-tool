@@ -486,6 +486,8 @@ final class ViewExporter {
 		// A constraint of the objective that is not of the supported form is not in `criteria`: say so.
 		if (objective != null) {
 			for (ConstraintUsage c : objective.getRequiredConstraint()) {
+				// `verify r;` is listed here too: it is read into `verifies`, not a criterion.
+				if (c.getOwningRelationship() instanceof RequirementVerificationMembership) continue;
 				INode written = c.getOwningRelationship() == null ? null : NodeModelUtils.getNode(c.getOwningRelationship());
 				if (written != null && c.eResource() == v.eResource() && !CRITERION.matcher(written.getText()).find()) {
 					report(c, "unsupported-criterion", v, "A verification criterion not of the form `subject.attribute <op> value [unit]` is not read.");

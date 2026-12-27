@@ -356,9 +356,11 @@ check((await waitReady()).status === 'ok', 'service healthy after library-name c
     'package Crit {',
     '  private import ScalarValues::*;',
     '  part def U { attribute m : Real; attribute limit : Real; }',
+    '  requirement def R;',
+    '  requirement r : R;',
     "  verification def <'V-1'> Check {",
     '    subject u : U;',
-    '    objective { require constraint { u.m <= 5.0 } require constraint { u.m <= u.limit } }',
+    '    objective { verify r; require constraint { u.m <= 5.0 } require constraint { u.m <= u.limit } }',
     '  }',
     '}'].join('\n') }], { view: true });
   const missed = crit.unmapped?.filter(x => x.reason === 'unsupported-criterion') ?? [];
