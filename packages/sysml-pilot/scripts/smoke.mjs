@@ -351,6 +351,30 @@ check((await waitReady()).status === 'ok', 'service healthy after library-name c
   check(own.status === 'ok' && u?.attributes.find(a => a.name === 'm')?.valueSource?.ownerApp === 'cad'
     && u?.attributes.find(a => a.name === 'n')?.valueSource?.ownerApp === null, 'view: @ValueSource.ownerApp is carried, null when absent');
 
+  // What the rules that read the view need (additive to v1): where a mark is written, references, untyped usages.
+  const facts = await parse([{ name: 'Facts.sysml', content: [
+    'package Facts {',
+    '  private import ScalarValues::*;',
+    '  metadata def PayandaItem { attribute partNumber : String; }',
+    '  part def B;',
+    '  part def U {',
+    '    attribute partNumber : String = "PYD-000001";',
+    '    part b : B;',
+    '    ref part r : B;',
+    '    part x;',
+    '  }',
+    '  part u : U { @PayandaItem { partNumber = "PYD-000002"; } }',
+    '}'].join('\n') }], { view: true });
+  const usages = facts.partDefinitions?.find(p => p.name === 'U')?.usages ?? [];
+  const by = n => usages.find(u => u.name === n);
+  check(by('b')?.typed === true && by('b')?.isReference === false && by('r')?.isReference === true && by('x')?.typed === false,
+    'view: usages say whether they are typed and referential');
+  check(facts.marks?.length === 1 && facts.marks[0].onPartDefinition === false && facts.marks[0].values.partNumber === 'PYD-000002'
+    && facts.marks[0].fieldLocs.partNumber.line === 11, 'view: a @PayandaItem outside a part def is listed with its places');
+  const plain = (facts.plainPartNumbers ?? []).filter(p => p.value !== null); // the declaration of the mark has no value
+  check(plain.length === 1 && plain[0].value === 'PYD-000001'
+    && plain[0].loc.line === 6 && plain[0].loc.column > 1, 'view: a plain partNumber attribute is listed');
+
   // A criterion that is not `subject.attribute <op> value [unit]` is not in `criteria`: it is listed as unmapped.
   const crit = await parse([{ name: 'Crit.sysml', content: [
     'package Crit {',
