@@ -50,6 +50,12 @@
         },
         "column": {
           "type": "integer"
+        },
+        "endLine": {
+          "type": "integer"
+        },
+        "endColumn": {
+          "type": "integer"
         }
       }
     },
@@ -117,6 +123,16 @@
               "type": "null"
             }
           ]
+        },
+        "loc": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Loc"
+            },
+            {
+              "type": "null"
+            }
+          ]
         }
       }
     },
@@ -132,6 +148,16 @@
         },
         "values": {
           "type": "object"
+        },
+        "loc": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Loc"
+            },
+            {
+              "type": "null"
+            }
+          ]
         }
       },
       "description": "Üstveri işaretlemesi (@PayandaItem, @ProductionRef); values: alan -> değer."
@@ -171,6 +197,13 @@
               "type": "null"
             }
           ]
+        },
+        "typed": {
+          "type": "boolean",
+          "description": "Kullanıma bir tip yazılmış mı (part def olmayan tip de sayılır)."
+        },
+        "isReference": {
+          "type": "boolean"
         }
       },
       "description": "Parça kullanımı; definition null ise tipsizdir."
@@ -841,6 +874,18 @@
         },
         "parse": {
           "$ref": "#/$defs/Parse"
+        },
+        "marks": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ListedMark"
+          }
+        },
+        "plainPartNumbers": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/PlainPartNumber"
+          }
         }
       },
       "description": "Bütün listeler qualifiedName (yoksa ad), sonra id sırasındadır: aynı commit her üretimde aynı çıktıyı verir."
@@ -1217,6 +1262,84 @@
           "anyOf": [
             {
               "$ref": "#/$defs/Ifade"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      }
+    },
+    "ListedMark": {
+      "type": "object",
+      "required": [
+        "id",
+        "values",
+        "onPartDefinition"
+      ],
+      "description": "Projede yazılmış her @PayandaItem, nerede yazılmış olursa olsun.",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "element": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Ref"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "onPartDefinition": {
+          "type": "boolean"
+        },
+        "values": {
+          "type": "object"
+        },
+        "loc": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Loc"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "fieldLocs": {
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/Loc"
+          }
+        }
+      }
+    },
+    "PlainPartNumber": {
+      "type": "object",
+      "description": "@PayandaItem dışında yazılmış `attribute partNumber`.",
+      "properties": {
+        "owner": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Ref"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "value": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "loc": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Loc"
             },
             {
               "type": "null"

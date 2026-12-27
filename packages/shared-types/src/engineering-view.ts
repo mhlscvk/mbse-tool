@@ -3,12 +3,16 @@
 export type ViewScalar = number | string | boolean | null;
 
 export interface ViewRef { id: string; name: string; qualifiedName?: string }
-export interface ViewLoc { file: string; line: number; column?: number }
+export interface ViewLoc { file: string; line: number; column?: number; endLine?: number; endColumn?: number }
 
 export interface ViewValueSource { id: string; source?: string | null; sourceRef?: string | null; recordedAt?: string | null; ownerApp?: string | null }
-export interface ViewAttribute { name: string; value?: ViewScalar; unit?: string | null; valueSource?: ViewValueSource | null }
-export interface ViewMark { id: string; values: Record<string, unknown> }
-export interface ViewUsage { id: string; name: string; definition?: ViewRef | null; multiplicity?: number; loc?: ViewLoc | null }
+export interface ViewAttribute { name: string; value?: ViewScalar; unit?: string | null; loc?: ViewLoc | null; valueSource?: ViewValueSource | null }
+export interface ViewMark { id: string; values: Record<string, unknown>; loc?: ViewLoc | null }
+/** Every @PayandaItem of the project, wherever written. */
+export interface ViewListedMark extends ViewMark { element?: ViewRef | null; onPartDefinition: boolean; fieldLocs?: Record<string, ViewLoc> }
+/** An `attribute partNumber` written outside a mark. */
+export interface ViewPlainPartNumber { owner?: ViewRef | null; value?: string | null; loc?: ViewLoc | null }
+export interface ViewUsage { id: string; name: string; definition?: ViewRef | null; multiplicity?: number; typed?: boolean; isReference?: boolean; loc?: ViewLoc | null }
 export interface ViewPort { name: string; type?: string | null }
 export interface ViewAction {
   id: string;
@@ -147,6 +151,8 @@ export interface EngineeringView {
   requirementDefinitions: ViewRequirementDefinition[];
   requirements: ViewRequirement[];
   partDefinitions: ViewPartDefinition[];
+  marks?: ViewListedMark[];
+  plainPartNumbers?: ViewPlainPartNumber[];
   usages: ViewUsage[];
   actionDefinitions: ViewRef[];
   actions: ViewAction[];

@@ -91,12 +91,12 @@ function remember(commitId: string, view: unknown): void {
 }
 
 /**
- * A stored view made before behavior flows were part of the view (every part definition now has `flows`) is
+ * A stored view made before behavior flows (every part definition now has `flows`) or the mark list (`marks`) is
  * made again on the next request; one without part definitions has nothing to lack.
  */
 export function hasCurrentFormat(view: unknown): boolean {
-  const defs = (view as { partDefinitions?: unknown })?.partDefinitions;
-  return Array.isArray(defs) && defs.every(d => Array.isArray((d as { flows?: unknown })?.flows));
+  const { partDefinitions: defs, marks } = (view ?? {}) as { partDefinitions?: unknown; marks?: unknown };
+  return Array.isArray(marks) && Array.isArray(defs) && defs.every(d => Array.isArray((d as { flows?: unknown })?.flows));
 }
 
 /** The `pilotVersion` column of a commit view made now: the pilot's version and the exporter revision. */

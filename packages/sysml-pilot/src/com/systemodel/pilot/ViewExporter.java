@@ -28,6 +28,7 @@ import java.util.regex.Pattern;
 
 import org.eclipse.emf.ecore.resource.Resource;
 import org.eclipse.xtext.nodemodel.INode;
+import org.eclipse.xtext.util.LineAndColumn;
 import org.eclipse.xtext.nodemodel.util.NodeModelUtils;
 import org.omg.sysml.lang.sysml.*;
 
@@ -71,6 +72,9 @@ final class ViewExporter {
 		}
 
 		flows = new FlowReader(usable);
+		// Every @PayandaItem and every `attribute partNumber` outside a mark, wherever written (additive to v1:
+		// the rules that read the view need the ones that are not on a part def).
+		List<Map<String, Object>> marks = new ArrayList<>(), plainPartNumbers = new ArrayList<>();
 		Set<String> packages = new TreeSet<>();
 		List<Map<String, Object>> reqDefs = new ArrayList<>(), reqs = new ArrayList<>(), partDefs = new ArrayList<>(),
 				usages = new ArrayList<>(), actionDefs = new ArrayList<>(), actions = new ArrayList<>(),
@@ -88,8 +92,12 @@ final class ViewExporter {
 			if (e instanceof org.omg.sysml.lang.sysml.Package) continue;
 			if (e instanceof Comment || e instanceof Documentation || e instanceof TextualRepresentation) continue;
 			if (e instanceof MetadataUsage mu) {
+				if (isPayandaItem(mu)) marks.add(listedMark(mu));
 				if (isEvidence(mu) && inVerification(mu)) evidence.add(evidence(mu));
 				continue; // other metadata is read through its owner
+			}
+			if (e instanceof AttributeUsage a && "partNumber".equals(a.getName()) && !(owner(a) instanceof MetadataUsage)) {
+				plainPartNumbers.add(plainPartNumber(a));
 			}
 			if (insideOpaque(e)) continue; // the inside of a requirement, verification, action or state
 
@@ -162,6 +170,8 @@ final class ViewExporter {
 		view.put("relations", relations);
 		view.put("verifications", verifications);
 		view.put("evidence", evidence);
+		view.put("marks", marks);
+		view.put("plainPartNumbers", plainPartNumbers);
 		view.put("unmapped", unmappedSorted);
 		return view;
 	}
@@ -282,6 +292,7 @@ final class ViewExporter {
 		}
 		m.put("value", value);
 		m.put("unit", unit);
+		m.put("loc", loc(a));
 		MetadataUsage src = metadata(a, "ValueSource");
 		if (src != null) {
 			Map<String, Object> vs = new LinkedHashMap<>();
@@ -314,6 +325,9 @@ final class ViewExporter {
 			if (mm.find()) n = Integer.parseInt(mm.group(1));
 		}
 		m.put("multiplicity", n);
+		// Written in the text: an untyped `part x;` still has the implicit library type.
+		m.put("typed", u.getOwnedSpecialization().stream().anyMatch(s -> NodeModelUtils.getNode(s) != null));
+		m.put("isReference", u.isReference());
 		m.put("loc", loc(u));
 		return m;
 	}
@@ -486,6 +500,8 @@ final class ViewExporter {
 		// A constraint of the objective that is not of the supported form is not in `criteria`: say so.
 		if (objective != null) {
 			for (ConstraintUsage c : objective.getRequiredConstraint()) {
+				// `verify r;` is listed here too: it is read into `verifies`, not a criterion.
+				if (c.getOwningRelationship() instanceof RequirementVerificationMembership) continue;
 				INode written = c.getOwningRelationship() == null ? null : NodeModelUtils.getNode(c.getOwningRelationship());
 				if (written != null && c.eResource() == v.eResource() && !CRITERION.matcher(written.getText()).find()) {
 					report(c, "unsupported-criterion", v, "A verification criterion not of the form `subject.attribute <op> value [unit]` is not read.");
@@ -588,6 +604,11 @@ final class ViewExporter {
 		Map<String, Object> m = new LinkedHashMap<>();
 		m.put("file", f.name());
 		m.put("line", node.getStartLine());
+		LineAndColumn from = NodeModelUtils.getLineAndColumn(node, node.getOffset());
+		LineAndColumn to = NodeModelUtils.getLineAndColumn(node, node.getEndOffset());
+		m.put("column", from.getColumn());
+		m.put("endLine", to.getLine());
+		m.put("endColumn", to.getColumn());
 		return m;
 	}
 
@@ -646,12 +667,45 @@ final class ViewExporter {
 		return null;
 	}
 
+	private static boolean isPayandaItem(MetadataUsage mu) {
+		return mu.getMetadataDefinition() != null && "PayandaItem".equals(mu.getMetadataDefinition().getName());
+	}
+
+	/** One @PayandaItem, with the element it marks and where each of its fields is written. */
+	private Map<String, Object> listedMark(MetadataUsage mu) {
+		Element marked = owner(mu);
+		Map<String, Object> m = new LinkedHashMap<>();
+		m.put("id", ids.get(mu));
+		m.put("element", ref(marked));
+		m.put("onPartDefinition", marked instanceof PartDefinition);
+		m.put("values", values(mu));
+		m.put("loc", loc(mu));
+		Map<String, Object> fields = new LinkedHashMap<>();
+		for (Feature ft : mu.getOwnedFeature()) {
+			Map<String, Object> at = ft.getName() == null ? null : loc(ft);
+			if (at != null) fields.put(ft.getName(), at);
+		}
+		m.put("fieldLocs", fields);
+		return m;
+	}
+
+	private Map<String, Object> plainPartNumber(AttributeUsage a) {
+		String text = valueText(a);
+		Map<String, Object> m = new LinkedHashMap<>();
+		m.put("owner", ref(owner(a)));
+		m.put("value", text != null && text.length() >= 2 && text.startsWith("\"") && text.endsWith("\"")
+				? text.substring(1, text.length() - 1) : null);
+		m.put("loc", loc(a));
+		return m;
+	}
+
 	private Map<String, Object> mark(Element e, String definitionName) {
 		MetadataUsage mu = metadata(e, definitionName);
 		if (mu == null) return null;
 		Map<String, Object> m = new LinkedHashMap<>();
 		m.put("id", ids.get(mu));
 		m.put("values", values(mu));
+		m.put("loc", loc(mu));
 		return m;
 	}
 
