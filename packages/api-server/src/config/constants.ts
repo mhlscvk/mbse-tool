@@ -108,7 +108,7 @@ export const EVENTS_CLEANUP_INTERVAL_MS = 6 * 60 * 60 * 1000;
  * made by another revision is not compared against, or constructs a new rule finds would look newly written.
  * Raise it with every change to ViewExporter.java (engineering-view.test.ts pins the file).
  */
-export const VIEW_EXPORTER_REVISION = 3;
+export const VIEW_EXPORTER_REVISION = 4;
 /** Time given to write pending commits at shutdown (PM2 kills after 1.6 s). */
 export const SYSML_COMMIT_FLUSH_TIMEOUT_MS = 1_200;
 /** sysml-pilot parse request timeout. */
