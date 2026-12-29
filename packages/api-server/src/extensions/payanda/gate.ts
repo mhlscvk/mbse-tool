@@ -72,9 +72,14 @@ async function payandaGate(
       numbers = { unavailable: check.message };
     } else {
       for (const n of fresh) {
-        const status = check.results.get(n.value);
-        if (status !== 'not_issued' && status !== 'used_elsewhere') continue;
-        const message = status === 'not_issued'
+        const status = check.status === 'ok' ? check.results.get(n.value) : 'unauthorized';
+        if (status !== 'not_issued' && status !== 'used_elsewhere' && status !== 'unauthorized') continue;
+        const message = status === 'unauthorized'
+          ? `Part number "${n.value}" could not be checked: Payanda refused Systemodel's service token (401). This is a `
+            + 'server configuration error (PAYANDA_INTERNAL_SECRET of the two services is missing or differs), so '
+            + 'retrying will not help: ask the administrator to fix it. Until then new part numbers are not saved; '
+            + 'writes that add no new part number still work.'
+          : status === 'not_issued'
           ? `Part number "${n.value}" was not given out by Payanda. Never invent part numbers: call Payanda's MCP tool `
             + 'next_part_number (it reserves the number in your name) and write the number it gives.'
           : `Part number "${n.value}" belongs to a part of another Payanda project, and a part number names one part `

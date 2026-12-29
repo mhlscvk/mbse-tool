@@ -208,6 +208,21 @@ describe('checkWrite in a project linked to Payanda', () => {
     expect(gateNote(g)).toMatch(/New part numbers were not checked with Payanda/);
   });
 
+  it('Payanda refuses our token (401): a new part number is not saved, and the refusal says why and what to do', async () => {
+    payandaAnswer = () => new Response('unauthorized', { status: 401 });
+    const g = await write(withPart('PYD-482913'));
+    expect(g.ok).toBe(false);
+    expect(g.introduced[0]).toMatchObject({ source: 'Payanda', severity: 'error', line: 6 });
+    expect(g.introduced[0].message).toMatch(/refused Systemodel's service token \(401\).*PAYANDA_INTERNAL_SECRET.*administrator/s);
+  });
+
+  it('Payanda refuses our token: a write without a new part number is still saved', async () => {
+    payandaAnswer = () => new Response('unauthorized', { status: 401 });
+    const g = await write('// yorum\n' + LINKED[0].content);
+    expect(g.ok).toBe(true);
+    expect(fetchMock.mock.calls.some(c => String(c[0]).endsWith('/internal/part-numbers/check'))).toBe(false);
+  });
+
   it('refuses a changed part number or revision of an existing part, with the value to keep', async () => {
     const g = await write(LINKED[0].content.replace('"PYD-QUE-0001"', '"PYD-482913"').replace('revision = "A"', 'revision = "B"'));
     expect(g.ok).toBe(false);
