@@ -47,7 +47,11 @@
     "problems_line_col": "Sat {{line}}, Süt {{col}}",
     "apply_fix_title": "Uygula: {{title}}",
     "status_no_problems": "Sorun yok",
-    "status_lines_count": "{{count}} satır"
+    "status_lines_count": "{{count}} satır",
+    "part_number_not_issued": "{{number}} numarasını Payanda vermedi. Dosya kaydedildi; numarayı Payanda'dan alın.",
+    "part_number_used_elsewhere": "{{number}} başka bir projenin parçasında kullanılıyor. Dosya kaydedildi; Payanda'dan yeni numara alın.",
+    "part_number_unchecked_unavailable": "Parça numaraları denetlenemedi: Payanda'ya ulaşılamadı. Dosya kaydedildi.",
+    "part_number_unchecked_refused": "Parça numaraları denetlenemedi: Payanda isteği kabul etmedi (sunucu ayarı). Dosya kaydedildi; yöneticiye bildirin."
   },
   "auth": {
     "brand_tagline": "SysML v2 Modelleme Platformu",

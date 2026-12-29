@@ -8,6 +8,7 @@ import * as fileOps from '../services/file-ops.js';
 import { fileName, fileContent } from '../config/schemas.js';
 import { syncFileToDisk, removeFileFromDisk, renameFileOnDisk } from '../services/examples-sync.js';
 import { mcpEvents, type FileChangeEvent } from '../mcp/events.js';
+import { partNumberReport } from '../extensions/routes.js';
 
 const router: IRouter = Router({ mergeParams: true });
 
@@ -110,6 +111,15 @@ router.get('/:fileId', asyncHandler(async (req: AuthRequest, res) => {
   if (!access.allowed) throw NotFound('Project');
   const file = await fileOps.getFile(req.params.fileId, req.params.projectId);
   res.json({ data: file });
+}));
+
+// Part numbers of the saved file, checked for the editor's warnings. Its own request, so a save never
+// waits for (or fails because of) the platform that gives the numbers out.
+router.get('/:fileId/part-numbers', asyncHandler(async (req: AuthRequest, res) => {
+  const access = await assertProjectAccess(req.params.projectId, req.userId!, req.userRole);
+  if (!access.allowed) throw NotFound('Project');
+  const file = await fileOps.getFile(req.params.fileId, req.params.projectId);
+  res.json({ data: await partNumberReport(req.params.projectId, file.content) });
 }));
 
 // Update file content (blocked for system projects unless admin)

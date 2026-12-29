@@ -154,6 +154,9 @@ export const api = {
       request<import('@systemodel/shared-types').SysMLFile>(`/projects/${projectId}/files/${fileId}`, {
         method: 'PUT', body: JSON.stringify({ content }),
       }),
+    /** Checks the part numbers of the saved file; only warns, a save never depends on it. */
+    partNumbers: (projectId: string, fileId: string) =>
+      request<import('@systemodel/shared-types').PartNumberReport>(`/projects/${projectId}/files/${fileId}/part-numbers`),
     rename: (projectId: string, fileId: string, name: string) =>
       request<import('@systemodel/shared-types').SysMLFile>(`/projects/${projectId}/files/${fileId}`, {
         method: 'PATCH', body: JSON.stringify({ name }),

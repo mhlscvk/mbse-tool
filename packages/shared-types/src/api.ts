@@ -58,6 +58,27 @@ export interface Project {
   _count?: { files: number; children: number };
 }
 
+/**
+ * The web editor's part number check of a saved file (GET …/files/:id/part-numbers). It never blocks a save.
+ * `applies` is false in a project whose part numbers nobody gives out: nothing to check there.
+ */
+export interface PartNumberReport {
+  applies: boolean;
+  /** Set when the file's numbers could not be checked: no answer, or the service refused ours. */
+  unchecked: 'unavailable' | 'refused' | null;
+  issues: PartNumberIssue[];
+}
+
+export interface PartNumberIssue {
+  partNumber: string;
+  /** Never given out, or a part of another project has it. */
+  status: 'not_issued' | 'used_elsewhere';
+  line: number;
+  column: number;
+  endLine: number;
+  endColumn: number;
+}
+
 export type ProjectShareRole = 'VIEWER' | 'EDITOR';
 
 /** Owner's view of one share of a personal project. */
