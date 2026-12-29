@@ -237,6 +237,15 @@ for (const clash of [
   const rc = await parse([{ name: 'Clash.sysml', content: clash }], { issuesOnly: true });
   check(rc.status === 'failed' && rc.issues.some(i => /name of a standard library package/.test(i.message)),
     `library-name clash is rejected: ${clash.split('\n')[0]}`);
+  check(rc.issues.some(i => /Rename it\.$/.test(i.message)), 'a package named like a library package is told to rename');
+}
+// `import ScalarValues::*;` without visibility is a syntax error whose recovery leaves an element named
+// ScalarValues. It is not a package to rename: the message says `private import`.
+for (const line of ['  import ScalarValues::*;', '  import ISQ::*;', '  import ScalarValues::Real;', '  import all ScalarValues::*;', '  /* c */ import ScalarValues::*;']) {
+  const ri = await parse([{ name: 'Import.sysml', content: ['package ImportCheck {', '  part def A;', line, '}', ''].join('\n') }], { issuesOnly: true });
+  const text = ri.issues.map(i => `${i.line}: ${i.message}`).join(' | ');
+  check(ri.status === 'failed' && /private import/.test(text) && !/Rename it/.test(text), `${line.trim()} is told to write private import (${text})`);
+  check(ri.issues.some(i => i.line === 3 && /private import/.test(i.message)), `${line.trim()}: reported on the import's line`);
 }
 {
   // Copies of the library's own files (the Examples project used to ship them)

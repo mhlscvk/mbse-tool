@@ -20,6 +20,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
+import java.util.regex.Pattern;
 
 import org.eclipse.emf.ecore.EObject;
 import org.eclipse.emf.ecore.EcorePackage;
@@ -273,8 +274,11 @@ final class ModelExporter {
 						String name = clash.getDeclaredName();
 						var node = org.eclipse.xtext.nodemodel.util.NodeModelUtils.getNode(clash);
 						issuesByFile.get(f).add(issue("error", node == null ? 1 : node.getStartLine(), 1,
-								"'" + name + "' is the name of a standard library package; the SysML Pilot does not load"
-										+ " a model element with that name. Rename it."));
+								isPlainImport(r, node, f.content())
+										? "'" + name + "' is a standard library package imported without visibility. SysML v2 needs"
+												+ " it on every import: write `private import " + name + "::*;` (or `public import`)."
+										: "'" + name + "' is the name of a standard library package; the SysML Pilot does not load"
+												+ " a model element with that name. Rename it."));
 						fileStatus.put(f, "failed");
 						clashing.add(r);
 						resources.put(r, f);
@@ -481,6 +485,20 @@ final class ModelExporter {
 			}
 		}
 		return null;
+	}
+
+	private static final Pattern IMPORT_START = Pattern.compile("import\\b.*", Pattern.DOTALL);
+	private static final Pattern AFTER_IMPORT = Pattern.compile(".*\\bimport(\\s+all)?\\s*", Pattern.DOTALL);
+
+	/**
+	 * Whether the clashing element is what error recovery made of `import X::*;` (no visibility is a
+	 * syntax error), not something the user named X.
+	 */
+	private static boolean isPlainImport(Resource r, org.eclipse.xtext.nodemodel.INode node, String content) {
+		if (node == null || r.getErrors().isEmpty()) return false;
+		int at = Math.min(node.getOffset(), content.length());
+		return IMPORT_START.matcher(content.substring(at)).matches()
+				|| AFTER_IMPORT.matcher(content.substring(0, at)).matches();
 	}
 
 	private static ResourceDescriptionsData indexOf(SysMLInteractive si) {

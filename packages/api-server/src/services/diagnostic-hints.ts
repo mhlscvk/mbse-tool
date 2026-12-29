@@ -143,9 +143,10 @@ const RULES: Rule[] = [
     };
   },
 
-  // Plain `import X::*;`: the pilot wrapper reads it as an element named X.
+  // Plain `import X::*;` of a library package. Commits parsed before the pilot wrapper said so itself
+  // carry its message for an element named X, so the line decides.
   ctx => {
-    if (ctx.source !== PILOT || !/is the name of a standard library package/.test(ctx.message)) return null;
+    if (ctx.source !== PILOT || !/ is (?:the name of )?a standard library package/.test(ctx.message)) return null;
     const text = ctx.lines[ctx.line - 1] ?? '';
     const m = /^(\s*)import\s/.exec(text);
     if (!m) return null;

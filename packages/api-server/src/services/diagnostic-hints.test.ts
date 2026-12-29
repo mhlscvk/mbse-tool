@@ -108,6 +108,15 @@ describe('hintFor: import without visibility', () => {
       range: { startLine: 2, startColumn: 3, endLine: 2, endColumn: 9 } }]);
   });
 
+  it('offers it for the message that names the import too', () => {
+    const h = hintFor({
+      source: PILOT, line: 2, column: 1,
+      message: "'ScalarValues' is a standard library package imported without visibility. SysML v2 needs it on every import: write `private import ScalarValues::*;` (or `public import`).",
+    }, 'package M {\n  import ScalarValues::*;\n}');
+    expect(h?.hint).toContain('private import');
+    expect(h?.fixes?.[0].newText).toBe('private import');
+  });
+
   it('a real package named like a library gets no import hint', () => {
     const h = hintFor({
       source: PILOT, line: 1, column: 9,
