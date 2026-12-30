@@ -41,7 +41,8 @@ final class FlowReader {
 			"CalculationUsage");
 	private static final Map<String, String> CONTROL_ACTIONS = Map.of("IfActionUsage", "if",
 			"WhileLoopActionUsage", "while", "ForLoopActionUsage", "for");
-	private static final Set<String> PARAMETER_OWNERS = Set.of("ActionDefinition", "ActionUsage", "PerformActionUsage");
+	private static final Set<String> PARAMETER_OWNERS = Set.of("ActionDefinition", "ActionUsage", "PerformActionUsage",
+			"ForLoopActionUsage");
 	private static final Set<String> STATE_TYPES = Set.of("StateUsage", "ExhibitStateUsage");
 	private static final Set<String> BODY_TYPES = new HashSet<>();
 	static {
@@ -403,7 +404,7 @@ final class FlowReader {
 
 	/**
 	 * Whether an assignment reaches another element through a parameter or reference of its action
-	 * (`in ref p : P; assign p.x := 4`). Not for the action's own attributes and parts.
+	 * (`in ref p : P; assign p.x := 4`), or through the variable of a `for`. Not for the action's own attributes and parts.
 	 */
 	private boolean throughParameter(Map<String, Object> assignment) {
 		Map<String, Object> to = get(firstRef(assignment.get("referent")));

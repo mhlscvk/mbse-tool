@@ -529,17 +529,19 @@ check((await waitReady()).status === 'ok', 'service healthy after library-name c
     action def Write { in ref p : P; assign p.x := 4; } action def Own { item pair : Pair; assign pair.left := 4; }
     action def Sub :> Set; action def Both :> Set { assign x := 9; }
     part def P { attribute x : ScalarValues::Integer; attribute y : ScalarValues::Integer;
-      action ready { assign x := 7; }
+      action ready { assign x := 7; } ref part others : P[*];
       exhibit state s { entry; then a;
         state a { entry action one : Set; do action : Maybe; exit action me : Self; }
         state b { entry action sub : Sub; do action both : Both; exit ready; }
         state d { entry action mine : Set { assign y := 8; } do action over : Set { assign x := 8; } }
         state w { entry action wr : Write; do action own : Own; exit action mix { assign y := 1; action inner : Write; } }
+        state l { entry action each { for p : P in others { assign p.x := 1; } } }
         transition first a do action eff : Set then b; transition first b then d; transition first d then w; }
-      perform action f { action g : Set; } } }`;
+      perform action f { action g : Set; }
+      perform action h { action tour for p : P in others { assign p.x := 1; assign y := 2; } } } }`;
   const v = await parse([{ name: 'e4.sysml', content }], { view: true });
   const flows = v.partDefinitions[0].flows;
-  const [a, b, d, g, w] = ['a', 'b', 'd', 'g', 'w'].map(id => flows.flatMap(f => f.nodes).find(x => x.id === id));
+  const [a, b, d, g, w, l, tour] = ['a', 'b', 'd', 'g', 'w', 'l', 'tour'].map(id => flows.flatMap(f => f.nodes).find(x => x.id === id));
   const targets = list => (list ?? []).map(t => t.target ?? t).join();
   check(v.status === 'ok' && targets(a.entryAssigns) === 'one.x' && a.entryAssigns[0].value.a.ad === 'one.goal' && targets(g.assigns) === 'g.x'
     && targets(flows.flatMap(f => f.edges).find(e => e.effect).effectAssigns) === 'eff.x', 'typed action: the assignments of its definition, under the name of the action');
@@ -550,6 +552,9 @@ check((await waitReady()).status === 'ok', 'service healthy after library-name c
   check(targets(d.entryAssigns) === 'y,mine.x' && targets(d.doConditional) === 'over.x', 'typed action with a body of its own: certain when the order does not matter');
   check(targets(w.entryConditional) === 'wr.p.x,…' && !('entryAssigns' in w) && targets(w.exitConditional) === 'y,inner.p.x,…',
     'typed action: an element set through a parameter leaves every value uncertain', JSON.stringify(w));
+  const steps = tour?.blocks?.body?.nodes ?? [];
+  check(targets(l.entryConditional) === 'p.x,…' && targets(steps[0]?.conditional) === 'p.x,…' && !('assigns' in (steps[0] ?? {})) && targets(steps[1]?.assigns) === 'y',
+    'for: an element set through the loop variable leaves every value uncertain', JSON.stringify([l, tour]));
   check(targets(w.doAssigns) === 'own.pair.left' && !('doConditional' in w), 'typed action: an item of its own is not a parameter', JSON.stringify(w));
 }
 
