@@ -40,7 +40,7 @@ export interface ViewFlowNode {
   entryAssigns?: ViewAssign[];
   doAssigns?: ViewAssign[];
   exitAssigns?: ViewAssign[];
-  /** Targets of all assignments of entry / do / exit when some depend on a condition: none of these values is certain afterwards (do not read the text). */
+  /** Targets of all assignments of entry / do / exit when some depend on a condition: none of these values is certain afterwards (do not read the text). A name `…`: something unknown was set, so no value at all is certain. */
   entryConditional?: string[];
   doConditional?: string[];
   exitConditional?: string[];

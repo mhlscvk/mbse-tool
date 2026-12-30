@@ -519,6 +519,40 @@ check((await waitReady()).status === 'ok', 'service healthy after library-name c
   check(JSON.stringify(flowOf(moved)) === JSON.stringify(flow), 'blocks: the same flow when another file is added');
 }
 
+// Assignments of an action whose content is elsewhere: in its definition (names of the definition are those of the action) or in the action it refers to.
+{
+  const content = `package E4 {
+    action def Set { in goal : ScalarValues::Integer; attribute x : ScalarValues::Integer; assign x := goal + 1; }
+    action def Maybe { in c : ScalarValues::Boolean; attribute x : ScalarValues::Integer; if c { assign x := 2; } }
+    action def Self { attribute x : ScalarValues::Integer; assign x := 1; action again : Self; }
+    item def Pair { attribute left : ScalarValues::Integer; }
+    action def Write { in ref p : P; assign p.x := 4; } action def Own { item pair : Pair; assign pair.left := 4; }
+    action def Sub :> Set; action def Both :> Set { assign x := 9; }
+    part def P { attribute x : ScalarValues::Integer; attribute y : ScalarValues::Integer;
+      action ready { assign x := 7; }
+      exhibit state s { entry; then a;
+        state a { entry action one : Set; do action : Maybe; exit action me : Self; }
+        state b { entry action sub : Sub; do action both : Both; exit ready; }
+        state d { entry action mine : Set { assign y := 8; } do action over : Set { assign x := 8; } }
+        state w { entry action wr : Write; do action own : Own; exit action mix { assign y := 1; action inner : Write; } }
+        transition first a do action eff : Set then b; transition first b then d; transition first d then w; }
+      perform action f { action g : Set; } } }`;
+  const v = await parse([{ name: 'e4.sysml', content }], { view: true });
+  const flows = v.partDefinitions[0].flows;
+  const [a, b, d, g, w] = ['a', 'b', 'd', 'g', 'w'].map(id => flows.flatMap(f => f.nodes).find(x => x.id === id));
+  const targets = list => (list ?? []).map(t => t.target ?? t).join();
+  check(v.status === 'ok' && targets(a.entryAssigns) === 'one.x' && a.entryAssigns[0].value.a.ad === 'one.goal' && targets(g.assigns) === 'g.x'
+    && targets(flows.flatMap(f => f.edges).find(e => e.effect).effectAssigns) === 'eff.x', 'typed action: the assignments of its definition, under the name of the action');
+  check(targets(a.doConditional) === 'Maybe.x' && !('doAssigns' in a), 'typed action: conditional ones in the definition');
+  check(targets(a.exitAssigns) === 'me.x', 'typed action: a definition that contains itself is read once');
+  check(targets(b.entryAssigns) === 'sub.x' && targets(b.doConditional) === 'both.x', 'typed action: inherited content; a second assignment in unknown order is not certain');
+  check(targets(b.exitAssigns) === 'x', 'referred action: its assignments, names as written');
+  check(targets(d.entryAssigns) === 'y,mine.x' && targets(d.doConditional) === 'over.x', 'typed action with a body of its own: certain when the order does not matter');
+  check(targets(w.entryConditional) === 'wr.p.x,…' && !('entryAssigns' in w) && targets(w.exitConditional) === 'y,inner.p.x,…',
+    'typed action: an element set through a parameter leaves every value uncertain', JSON.stringify(w));
+  check(targets(w.doAssigns) === 'own.pair.left' && !('doConditional' in w), 'typed action: an item of its own is not a parameter', JSON.stringify(w));
+}
+
 // Assignments of entry / do / exit / effect: only when they always run (no if, loop, decide or guard inside); the text stays.
 {
   const content = `package E2 { part def P {

@@ -164,16 +164,18 @@ describe('getEngineeringView', () => {
     };
     expect(await calls('0.63.1', stored)).toBe(1);
     expect(await calls('0.63.1+r5', stored)).toBe(1);
-    // States only: made again just when it lists assignments, which may be conditional ones.
+    // States only: made again just when it has an entry, do, exit or effect, whose assignments may be missing or conditional.
     type Flow = { nodes: Record<string, unknown>[]; edges: Record<string, unknown>[] };
-    const bare = (x: Record<string, unknown>) => Object.fromEntries(Object.entries(x).filter(([k]) => !k.endsWith('Assigns')));
+    const bare = (x: Record<string, unknown>) => Object.fromEntries(Object.entries(x).filter(([k]) => !/Assigns$|Conditional$|^(?:entry|do|exit|effect)$/.test(k)));
     const plain = { ...stateOnly, partDefinitions: stateOnly.partDefinitions.map((d: { flows: Flow[] }) =>
       ({ ...d, flows: d.flows.map(f => ({ ...f, nodes: f.nodes.map(bare), edges: f.edges.map(bare) })) })) };
-    const withOne = (part: 'nodes' | 'edges', key: string) => ({ ...plain, partDefinitions: [...plain.partDefinitions,
-      { ...plain.partDefinitions[0], flows: [{ kind: 'state', nodes: [], edges: [], [part]: [{ id: 'x', [key]: [{ target: 'x' }] }] }] }] });
+    const withOne = (part: 'nodes' | 'edges', key: string, value: unknown = [{ target: 'x' }]) => ({ ...plain, partDefinitions: [...plain.partDefinitions,
+      { ...plain.partDefinitions[0], flows: [{ kind: 'state', nodes: [], edges: [], [part]: [{ id: 'x', [key]: value }] }] }] });
     expect(await calls('0.63.1+r5', plain)).toBe(0);
     expect(await calls('0.63.1+r5', withOne('nodes', 'entryAssigns'))).toBe(1);
     expect(await calls('0.63.1+r5', withOne('edges', 'effectAssigns'))).toBe(1);
+    expect(await calls('0.63.1+r5', withOne('nodes', 'entry', 'ilk'))).toBe(1);
+    expect(await calls('0.63.1+r5', withOne('edges', 'effect', null))).toBe(0);
     expect(await calls(`0.63.1+r${VIEW_EXPORTER_REVISION}`, stored)).toBe(0);
   });
 
