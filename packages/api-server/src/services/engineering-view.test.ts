@@ -61,6 +61,17 @@ describe('getEngineeringView', () => {
     expect(view.parse).toEqual({ status: 'ok', files: [{ name: 'A.sysml', status: 'ok' }], issues: [] });
   });
 
+  it('gives the view of a model that defines a name twice: qualified names may repeat, ids may not be missing', async () => {
+    const [first] = exampleBody.partDefinitions;
+    const twin = { ...first, id: '44444444-4444-5444-8444-444444444444' };
+    fetchMock.mockImplementation(async () => reply(pilotAnswer({ partDefinitions: [first, twin] })));
+    const view = await getEngineeringView(PROJECT_API, COMMIT, 'u1') as unknown as { partDefinitions: { qualifiedName: string }[] };
+    expect(view.partDefinitions.map(d => d.qualifiedName)).toEqual([first.qualifiedName, first.qualifiedName]);
+    _resetViewCache();
+    fetchMock.mockImplementation(async () => reply(pilotAnswer({ partDefinitions: [first, { ...twin, qualifiedName: null }] })));
+    await expect(getEngineeringView(PROJECT_API, COMMIT, 'u1')).rejects.toMatchObject({ status: 502 });
+  });
+
   it('resolves "head" to the newest commit', async () => {
     prismaMock.sysmlCommit.findFirst.mockResolvedValue({ id: HEAD });
     await getEngineeringView(PROJECT_API, 'head', 'u1');
@@ -212,7 +223,7 @@ describe('storedUnmappedFor', () => {
   it('knows which ViewExporter.java the revision stands for (raise VIEW_EXPORTER_REVISION, then update the hash)', () => {
     const source = readFileSync(new URL('../../../sysml-pilot/src/com/systemodel/pilot/ViewExporter.java', import.meta.url), 'utf-8');
     expect([VIEW_EXPORTER_REVISION, sha(source.replace(/\r\n/g, '\n'))])
-      .toEqual([4, 'b76e7ca94acf2c55b914bda4592f488960f8eca17384523a31895f706b15cb27']);
+      .toEqual([5, '97c91b4ba538b9e8606382a96398624407dcb9a9ef755b46c64e3b0bed2db63f']);
   });
 });
 

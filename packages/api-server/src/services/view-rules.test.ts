@@ -114,6 +114,19 @@ describe('payandaChecks over the view', () => {
     expect(out.get('f')).toHaveLength(1);
     expect(out.get('f')![0].message).toContain('from "PYD-10" to "PYD-11"');
   });
+
+  it('tells parts defined twice under one name apart by their part number', () => {
+    const twice = (...numbers: string[]) => [{ key: 'f', content: numbers.map(n => `part def Cover { ${n && item(n)} }`).join('\n') }];
+    const view = (n: number) => resolved({ partDefinitions: Array.from({ length: n }, (_, i) => def(`c${i}`, 'Cover', 'A', i + 1)) });
+    const change = (before: string[], after: string[]) => (payandaItemChanges(twice(...before), twice(...after),
+      { before: view(before.length), after: view(after.length) }).get('f') ?? []).map(d => d.message);
+    expect(change(['PYD-10', 'PYD-20'], ['PYD-10', 'PYD-20'])).toEqual([]);
+    expect(change(['PYD-10', 'PYD-20'], ['PYD-20'])).toEqual([]);
+    expect(change(['PYD-10'], ['PYD-10', 'PYD-20'])).toEqual([]);
+    expect(change(['PYD-10'], ['PYD-10', ''])).toEqual([]);
+    expect(change(['PYD-10', 'PYD-20'], ['PYD-10', 'PYD-21'])).toEqual([expect.stringContaining('from "PYD-20" to "PYD-21"')]);
+    expect(change(['PYD-10', 'PYD-20'], ['PYD-10', ''])).toEqual([expect.stringMatching(/was removed.*PYD-20/)]);
+  });
 });
 
 describe('structural tools over the view', () => {

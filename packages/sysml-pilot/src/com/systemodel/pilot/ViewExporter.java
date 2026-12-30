@@ -86,7 +86,7 @@ final class ViewExporter {
 			if (e instanceof Relationship && !(e instanceof Feature)) continue;
 
 			if (e instanceof org.omg.sysml.lang.sysml.Package p && !(e instanceof LibraryPackage)) {
-				if (p.getName() != null && owner(e) == null) packages.add(p.getQualifiedName());
+				if (p.getName() != null && owner(e) == null) packages.add(qualifiedName(p));
 				continue;
 			}
 			if (e instanceof org.omg.sysml.lang.sysml.Package) continue;
@@ -215,7 +215,7 @@ final class ViewExporter {
 			else if (f instanceof PortUsage p) {
 				Map<String, Object> pm = new LinkedHashMap<>();
 				pm.put("name", p.getName());
-				pm.put("type", p.getType().isEmpty() ? null : p.getType().get(0).getQualifiedName());
+				pm.put("type", p.getType().isEmpty() ? null : qualifiedName(p.getType().get(0)));
 				ports.add(pm);
 			} else if (f instanceof StateUsage s) {
 				if (s.getName() != null) states.add(s.getName());
@@ -460,7 +460,7 @@ final class ViewExporter {
 		Map<String, Object> m = new LinkedHashMap<>();
 		m.put("id", ids.get(v));
 		m.put("name", v.getName());
-		m.put("qualifiedName", v.getQualifiedName());
+		m.put("qualifiedName", qualifiedName(v));
 		m.put("shortName", v.getShortName());
 		Type subject = null;
 		if (v.getSubjectParameter() != null && !v.getSubjectParameter().getType().isEmpty()) {
@@ -556,7 +556,7 @@ final class ViewExporter {
 		m.put("id", ids.get(e));
 		m.put("kind", e.eClass().getName());
 		m.put("reason", reason);
-		m.put("owner", o == null ? null : o.getQualifiedName());
+		m.put("owner", o == null ? null : qualifiedName(o));
 		m.put("name", e.getName());
 		m.put("message", message);
 		m.put("loc", loc(e));
@@ -568,11 +568,27 @@ final class ViewExporter {
 		return p == null || p.eContainer() == null ? null : p; // a file's root namespace is no owner
 	}
 
+	/**
+	 * The qualified name of e. The pilot gives none to a member whose name an earlier member of the same
+	 * namespace has (nor to anything inside it): such an element gets the name it would have without the
+	 * other one, so qualified names are not unique in the view; ids are. Null only for an element without a
+	 * name, or inside one.
+	 */
+	private static String qualifiedName(Element e) {
+		String known = e.getQualifiedName();
+		if (known != null) return known;
+		Namespace in = e.getOwningNamespace();
+		if (e.getName() == null || in == null) return null;
+		if (in.getOwner() == null) return e.escapedName();
+		String outer = qualifiedName(in);
+		return outer == null ? null : outer + "::" + e.escapedName();
+	}
+
 	private Map<String, Object> base(Element e, boolean withQualified) {
 		Map<String, Object> m = new LinkedHashMap<>();
 		m.put("id", ids.get(e));
 		m.put("name", e.getName());
-		if (withQualified) m.put("qualifiedName", e.getQualifiedName());
+		if (withQualified) m.put("qualifiedName", qualifiedName(e));
 		return m;
 	}
 
@@ -581,7 +597,8 @@ final class ViewExporter {
 		Map<String, Object> m = new LinkedHashMap<>();
 		m.put("id", ids.get(e) != null ? ids.get(e) : e.getElementId());
 		m.put("name", e.getName() != null ? e.getName() : "");
-		if (e.getQualifiedName() != null) m.put("qualifiedName", e.getQualifiedName());
+		String qualified = qualifiedName(e);
+		if (qualified != null) m.put("qualifiedName", qualified);
 		return m;
 	}
 
@@ -627,7 +644,7 @@ final class ViewExporter {
 
 	private static String path(Feature f) {
 		if (f == null) return null;
-		if (f.getChainingFeature().isEmpty()) return f.getQualifiedName();
+		if (f.getChainingFeature().isEmpty()) return qualifiedName(f);
 		StringBuilder b = new StringBuilder();
 		for (Feature c : f.getChainingFeature()) {
 			if (b.length() > 0) b.append('.');

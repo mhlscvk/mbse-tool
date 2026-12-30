@@ -411,5 +411,40 @@ check((await waitReady()).status === 'ok', 'service healthy after library-name c
     'view: a requirement inside a part def is listed, not reported as unmapped');
 }
 
+{
+  // The same name defined twice: the pilot gives the later one no qualified name; the view must still have it.
+  const ask = async () => ({ ...await parse([
+    { name: 'd.sysml', content: [
+      'package Dup {',
+      '  part def Twice { attribute a : ScalarValues::Real; attribute a : ScalarValues::Real; part v : Other; }',
+      '  part def Twice { port p : Pt; perform action run : Run; }',
+      '  part def Twice;',
+      '  part def Other; port def Pt; port def Pt;',
+      '  requirement def ReqT; requirement def ReqT;',
+      "  requirement <'R-1'> r : ReqT; requirement <'R-2'> r : ReqT;",
+      '  action def Run; action def Run;',
+      '  part system : Twice { satisfy r; } part system : Twice;',
+      "  verification def <'V-1'> Check { subject s : Twice; objective { verify r; } }",
+      "  verification def <'V-2'> Check { subject s : Twice; objective { verify r; } }",
+      "  package Inner { part def 'My Part'; } package Inner { part def 'My Part'; part def Deep { part d : 'My Part'; } }",
+      '}'].join('\n') },
+    { name: 'e.sysml', content: 'package Root { part def X; }\npackage Root { part def X; }' },
+  ], { view: true }), ms: 0 });
+  const dup = await ask();
+  const lists = ['partDefinitions', 'requirements', 'requirementDefinitions', 'actionDefinitions', 'verifications'];
+  const named = lists.flatMap(k => dup[k] ?? []);
+  const count = qn => named.filter(e => e.qualifiedName === qn).length;
+  check(dup.status === 'ok' && named.length > 0 && named.every(e => typeof e.qualifiedName === 'string'),
+    'view: every definition has a qualified name when a name is defined twice',
+    named.filter(e => typeof e.qualifiedName !== 'string').map(e => e.name).join());
+  check(count('Dup::Twice') === 3 && count('Dup::r') === 2 && count('Dup::ReqT') === 2 && count('Dup::Run') === 2 && count('Dup::Check') === 2,
+    'view: same-named definitions all keep the name they were written with');
+  check(count("Dup::Inner::'My Part'") === 2 && count('Dup::Inner::Deep') === 1 && count('Root::X') === 2,
+    'view: definitions inside a same-named package are qualified by its name');
+  check(new Set(named.map(e => e.id)).size === named.length, 'view: same-named definitions have ids of their own');
+  check(dup.issues?.some(i => i.severity === 'warning' && /Duplicate/.test(i.message)), 'view: the duplicate name is still a warning');
+  check(JSON.stringify(await ask()) === JSON.stringify(dup), 'view: a model with duplicate names gives the same view again');
+}
+
 console.log(failed ?`\n${failed} check(s) FAILED` : '\nALL SMOKE CHECKS PASSED');
 process.exit(failed ? 1 : 0);
