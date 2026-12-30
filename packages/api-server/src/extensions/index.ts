@@ -8,4 +8,8 @@ export { type PayandaDiagnostic } from './payanda/checks.js';
 export { DISCIPLINES } from './payanda/checks.js';
 export {
   DISCIPLINE_DEF, LIBRARY_IMPORT, LIBRARY_IMPORTS, LIBRARY_IMPORT_LINE, itemMark, reservePartNumber,
+  LEVELS, LEVEL_MARK, LEVEL_VALUE, ITEM_MARK, levelMark, type Level,
 } from './payanda/marks.js';
+export { renameNote } from './payanda/rename.js';
+export { removalState, recordsIn, STATE_SOURCE_NOTE } from './payanda/removal.js';
+export { checkVerification, renderDef as renderVerificationDef } from './payanda/verification.js';

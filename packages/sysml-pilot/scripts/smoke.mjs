@@ -176,6 +176,24 @@ await checkLocate(files.map(f => ({ ...f, content: f.content.replace(/\r?\n/g, '
 await checkLocate(files.map(f => ({ ...f, content: f.content.replace('// COMMENT-MARKER', '// Türkçe şğİ 😀 yorum') })),
   'locate non-ASCII');
 
+// references: every declared name and every reference, with offsets into the content as sent (MCP rename_element, remove_part).
+{
+  const content = ["package 'Çatı' {", '  // 😀 Cover', "  package Lib { part def <'C1'> Cover { attribute mass : ScalarValues::Real; } }",
+    '  private import Lib::*;', '  part def Lid :> Lib::Cover { attribute :>> mass; }', '  part c : C1; part l : Lid;',
+    '  attribute m = c.mass + l.mass;', '}', ''].join('\r\n');
+  const r = await parse([{ name: 'refs.sysml', content }], { references: true });
+  const named = n => r.elements.find(e => e.name === n);
+  const written = r.references.flatMap(x => x.names).map(n => [content.slice(n.start, n.end), n.to, n.library]);
+  const to = (text, el) => written.filter(w => w[0] === text && w[1] === el.n).length;
+  const redefined = r.elements.find(e => e.namedBy === named('mass').n);
+  check(r.status === 'ok' && content.slice(named('Cover').nameStart, named('Cover').nameEnd) === 'Cover' && named('Cover').shortName === 'C1',
+    'references: a declaration with its name range (CRLF, emoji)');
+  check(to('Cover', named('Cover')) === 1 && to('C1', named('Cover')) === 1 && to('Lib', named('Lib')) === 2,
+    'references: name, short name and the package in a qualified name');
+  check(redefined && to('mass', redefined) === 1 && to('mass', named('mass')) === 2, 'references: a redefinition is named by the redefined feature');
+  check(written.some(w => w[0] === 'Real' && w[1] === null && w[2] === 'ScalarValues::Real'), 'references: a library element by its name');
+}
+
 // Regression: a broken file that names a library package (error recovery
 // exported "ScalarValues") used to drop the library from the index for
 // every later request until a restart.

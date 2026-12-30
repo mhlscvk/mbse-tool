@@ -9,7 +9,7 @@ export interface ViewLoc { file: string; line: number }
 export interface ViewRef { id: string; name: string; qualifiedName?: string }
 export interface ViewUsage { id: string; name: string; definition: ViewRef | null; loc: ViewLoc | null }
 export interface ViewPartDef {
-  id: string; name: string; qualifiedName: string; discipline: string | null;
+  id: string; name: string; qualifiedName: string; discipline: string | null; stage?: string | null;
   payandaItem: { values: Record<string, unknown> } | null;
   usages: ViewUsage[]; actions: { id: string; name: string }[]; loc: ViewLoc | null;
 }

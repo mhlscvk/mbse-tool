@@ -199,7 +199,7 @@ public final class PilotServer {
 
 			UUID namespace;
 			boolean issuesOnly;
-			boolean view = false;
+			boolean view = false, references = false;
 			String viewProject = "", viewCommit = "";
 			Set<String> locate = null;
 			List<ModelExporter.InputFile> files = new ArrayList<>();
@@ -220,6 +220,8 @@ public final class PilotServer {
 					}
 					if (view && (issuesOnly || req.has("locate"))) throw new IllegalArgumentException("view");
 				}
+				references = req.has("references") && req.get("references").getAsBoolean();
+				if (references && (view || issuesOnly || req.has("locate"))) throw new IllegalArgumentException("references");
 				if (req.has("locate")) {
 					JsonArray ids = req.getAsJsonArray("locate");
 					if (ids.size() > MAX_LOCATE_IDS || issuesOnly) throw new IllegalArgumentException("locate");
@@ -238,22 +240,24 @@ public final class PilotServer {
 			}
 
 			requests.incrementAndGet();
-			if (view) {
+			if (view || references) {
 				byte[] bytes = null;
 				PARSE_GATE.enter(true); // the pilot is not thread-safe; a view goes before waiting exports
 				try {
 					try {
-						bytes = gsonNulls.toJson(new ModelExporter(si).view(namespace, files, PILOT_VERSION, viewProject, viewCommit))
+						ModelExporter exporter = new ModelExporter(si);
+						bytes = gsonNulls.toJson(references ? exporter.references(files, PILOT_VERSION)
+								: exporter.view(namespace, files, PILOT_VERSION, viewProject, viewCommit))
 								.getBytes(StandardCharsets.UTF_8);
 					} catch (Throwable t) {
-						System.err.println("[sysml-pilot] view failed: " + t);
+						System.err.println("[sysml-pilot] " + (references ? "references" : "view") + " failed: " + t);
 					}
 					if (!ModelExporter.libraryIntact(si)) restartAfterLibraryLoss();
 				} finally {
 					PARSE_GATE.leave();
 				}
 				if (bytes == null) {
-					send(ex, 500, error("View failed"));
+					send(ex, 500, error(references ? "References failed" : "View failed"));
 					return;
 				}
 				ex.getResponseHeaders().set("content-type", "application/json; charset=utf-8");

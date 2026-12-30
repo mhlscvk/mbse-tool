@@ -55,6 +55,7 @@ describe('AI tool schema definitions', () => {
 
   it('does not expose the structural MCP tools (MCP only)', () => {
     const names = AI_TOOLS.map(t => t.name);
-    for (const t of ['add_part', 'move_part', 'allocate_function', 'mark_payanda_item']) expect(names).not.toContain(t);
+    for (const t of ['add_part', 'move_part', 'allocate_function', 'mark_payanda_item',
+      'remove_part', 'rename_element', 'set_level', 'add_verification_case']) expect(names).not.toContain(t);
   });
 });

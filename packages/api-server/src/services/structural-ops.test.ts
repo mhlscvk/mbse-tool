@@ -156,6 +156,12 @@ describe('move_part', () => {
     expect(out).toContain('    part mcu : Mcu;\n    part cover : Mcu;\n  }');
   });
 
+  it('keeps the comments around the moved statement and in the new parent', async () => {
+    project(['A.sysml', 'package A {\n  part def G;\n  part def Old {\n    part g : G; // why\n  }\n  part def New {\n    // later\n  }\n}\n']);
+    expect((await apply(await planMovePart('p1', { from: 'Old', usage: 'g', to: 'New' })))['A.sysml'])
+      .toBe('package A {\n  part def G;\n  part def Old {\n     // why\n  }\n  part def New {\n    // later\n    part g : G;\n  }\n}\n');
+  });
+
   it('moves across files and qualifies the type', async () => {
     project(['A.sysml', 'package A {\n  part def Gear;\n  part def Old {\n    part g : Gear {\n      attribute n = 3;\n    }\n  }\n}\n'],
       ['B.sysml', 'package B {\n\tpart def New {\n\t}\n}\n']);
@@ -235,6 +241,19 @@ describe('mark_payanda_item', () => {
       '}',
       '',
     ].join('\n'));
+  });
+
+  it('keeps the comments of a body that has nothing else', async () => {
+    const mark = '@PayandaItem { partNumber = "PYD-123456"; revision = "A"; lifecycle = LifecycleState::draft; }';
+    const body = async (text: string) => {
+      project(['A.sysml', `package A {\n  private import PayandaCore::*;\n  part def X {${text}}\n}\n`]);
+      const out = (await apply(await planMarkPayandaItem('p1', 'u1', { partDef: 'X' })))['A.sysml'];
+      return out.slice(out.indexOf('part def X {') + 12, out.lastIndexOf('}\n}'));
+    };
+    expect(await body('\n    // note\n  ')).toBe(`\n    ${mark}\n    // note\n  `);
+    expect(await body(' // note\n  ')).toBe(` // note\n    ${mark}\n  `);
+    expect(await body(' /* note */ ')).toBe(`\n    ${mark}\n     /* note */ `);
+    expect(await body(' /* a\n  b */\n  ')).toBe(`\n    ${mark}\n     /* a\n  b */\n  `);
   });
 
   it('refuses an already marked part def and a second discipline, without reserving a number', async () => {

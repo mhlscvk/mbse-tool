@@ -127,30 +127,52 @@ final class ModelExporter {
 				if ("ok".equals(fileStatus.get(en.getValue()))) usable.add(en.getKey());
 			}
 			Map<String, Object> view = new ViewExporter(resources, ids).build(projectId, commitId, pilotVersion, usable);
-			long okFiles = fileStatus.values().stream().filter("ok"::equals).count();
-			view.put("status", okFiles == files.size() ? "ok" : okFiles == 0 ? "failed" : "partial");
-			List<Map<String, Object>> fl = new ArrayList<>();
-			for (InputFile f : files) {
-				Map<String, Object> fm = new LinkedHashMap<>();
-				fm.put("name", f.name());
-				fm.put("status", fileStatus.getOrDefault(f, "failed"));
-				fl.add(fm);
-			}
-			view.put("files", fl);
-			List<Map<String, Object>> issues = new ArrayList<>();
-			for (Map.Entry<InputFile, List<Map<String, Object>>> en : issuesByFile.entrySet()) {
-				for (Map<String, Object> i : en.getValue()) {
-					Map<String, Object> withFile = new LinkedHashMap<>();
-					withFile.put("file", en.getKey().name());
-					withFile.putAll(i);
-					issues.add(withFile);
-				}
-			}
-			view.put("issues", issues);
+			putVerdict(view, files, fileStatus, issuesByFile);
 			return view;
 		} finally {
 			cleanup(resources.keySet());
 		}
+	}
+
+	/** Names and references of the files (see {@link ReferenceIndex}), with the parse verdict next to them. */
+	Map<String, Object> references(List<InputFile> files, String pilotVersion) {
+		Map<Resource, InputFile> resources = new LinkedHashMap<>();
+		Map<InputFile, List<Map<String, Object>>> issuesByFile = new LinkedHashMap<>();
+		Map<InputFile, String> fileStatus = new LinkedHashMap<>();
+		try {
+			prepare(files, true, resources, issuesByFile, fileStatus);
+			Map<String, Object> out = ReferenceIndex.build(resources);
+			out.put("pilotVersion", pilotVersion);
+			putVerdict(out, files, fileStatus, issuesByFile);
+			return out;
+		} finally {
+			cleanup(resources.keySet());
+		}
+	}
+
+	/** Adds {status, files, issues}. */
+	private static void putVerdict(Map<String, Object> view, List<InputFile> files, Map<InputFile, String> fileStatus,
+			Map<InputFile, List<Map<String, Object>>> issuesByFile) {
+		long okFiles = fileStatus.values().stream().filter("ok"::equals).count();
+		view.put("status", okFiles == files.size() ? "ok" : okFiles == 0 ? "failed" : "partial");
+		List<Map<String, Object>> fl = new ArrayList<>();
+		for (InputFile f : files) {
+			Map<String, Object> fm = new LinkedHashMap<>();
+			fm.put("name", f.name());
+			fm.put("status", fileStatus.getOrDefault(f, "failed"));
+			fl.add(fm);
+		}
+		view.put("files", fl);
+		List<Map<String, Object>> issues = new ArrayList<>();
+		for (Map.Entry<InputFile, List<Map<String, Object>>> en : issuesByFile.entrySet()) {
+			for (Map<String, Object> i : en.getValue()) {
+				Map<String, Object> withFile = new LinkedHashMap<>();
+				withFile.put("file", en.getKey().name());
+				withFile.putAll(i);
+				issues.add(withFile);
+			}
+		}
+		view.put("issues", issues);
 	}
 
 	void run(UUID projectNamespace, List<InputFile> files, JsonWriter out, String pilotVersion, boolean issuesOnly,
