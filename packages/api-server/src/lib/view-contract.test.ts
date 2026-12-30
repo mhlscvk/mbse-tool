@@ -38,6 +38,38 @@ describe('engineering view contract v1', () => {
     expect(validateView(v)).toEqual([]);
   });
 
+  it('accepts a number, a boolean and a text as the constant of an expression, nothing else', () => {
+    const at = (v: unknown) => validateView({ k: 'sabit', v }, viewSchema(), { $ref: '#/$defs/Ifade' });
+    for (const v of [1, 2.5, true, false, 'a', '']) expect(at(v), JSON.stringify(v)).toEqual([]);
+    expect(at([1])).toEqual(['$.v: number|boolean|string bekleniyordu, array geldi']);
+    expect(at({})).toEqual(['$.v: number|boolean|string bekleniyordu, object geldi']);
+    expect(at(null)).toEqual(['$.v: null olamaz']);
+  });
+
+  it('has a boolean and a text constant in a condition and in an assignment of the example', () => {
+    const found = new Set<string>();
+    const walk = (x: unknown, where: string): void => {
+      if (Array.isArray(x)) { x.forEach(i => walk(i, where)); return; }
+      if (!x || typeof x !== 'object') return;
+      const o = x as Record<string, unknown>;
+      if (o.k === 'sabit') found.add(`${where} ${typeof o.v}`);
+      for (const [k, v] of Object.entries(o)) walk(v, k.endsWith('Expr') ? 'condition' : /assigns$/i.test(k) ? 'assignment' : where);
+    };
+    walk(example().partDefinitions, '');
+    expect([...found]).toEqual(expect.arrayContaining(['condition boolean', 'condition string', 'assignment boolean', 'assignment string']));
+  });
+
+  it('names the place of an error inside the one branch that is not null, and picks the branch that fits', () => {
+    const doc: Schema = { $defs: {
+      A: { type: 'object', required: ['a'], properties: { a: { type: 'string' } } },
+      B: { type: 'object', required: ['b'], properties: { b: { type: 'string' } } },
+    } };
+    const either: Schema = { anyOf: [{ $ref: '#/$defs/A' }, { $ref: '#/$defs/B' }] };
+    expect(validateView({ a: 1 }, doc, { anyOf: [{ $ref: '#/$defs/A' }, { type: 'null' }] })).toEqual(['$.a: string bekleniyordu, integer geldi']);
+    expect(validateView({}, doc, either)).toEqual(['$: A|B bekleniyordu, object geldi']);
+    expect(projectView({ b: 'x', other: 1 }, doc, either)).toEqual({ b: 'x' });
+  });
+
   it('drops fields the schema does not declare', () => {
     const extra = { ...example(), internal: 1 };
     expect(projectView(extra)).toEqual(example());

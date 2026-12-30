@@ -23,7 +23,7 @@ const files = readdirSync(dir).filter(f => f.endsWith('.sysml')).sort()
   .map(name => ({ name, content: readFileSync(join(dir, name), 'utf8') }));
 
 let failed = 0;
-const check = (ok, msg) => { console.log(`${ok ? 'PASS' : 'FAIL'}  ${msg}`); if (!ok) failed++; };
+const check = (ok, msg, seen) => { console.log(`${ok ? 'PASS' : 'FAIL'}  ${msg}${ok || !seen ? '' : `: ${seen}`}`); if (!ok) failed++; };
 
 async function waitReady() {
   for (let i = 0; i < 60; i++) {
@@ -37,6 +37,23 @@ async function waitReady() {
   throw new Error('pilot not ready');
 }
 
+// Every view of this run goes through the server's own contract check: one it refuses is never stored or served.
+// view-contract.ts has only types to strip, which node does itself from 22.18 on; an older node skips this check and says so.
+let contract = null;
+try {
+  contract = await import('../../api-server/src/lib/view-contract.ts');
+} catch (e) {
+  if (!['ERR_UNKNOWN_FILE_EXTENSION', 'ERR_UNSUPPORTED_NODE_MODULES_TYPE_STRIPPING'].includes(e?.code)) throw e;
+}
+const offContract = [];
+let viewsSeen = 0;
+function checkContract(r) {
+  if (!contract || !Array.isArray(r.partDefinitions)) return;
+  const { status, files: parsed, issues, ms: _ms, ...view } = r;
+  viewsSeen++;
+  offContract.push(...contract.validateView(contract.projectView({ ...view, projectId: view.projectId ?? 'p', commitId: view.commitId ?? 'c', parse: { status, files: parsed ?? [], issues: issues ?? [] } })));
+}
+
 async function parse(fs, extra = {}) {
   const t = Date.now();
   const res = await fetch(`${url}/parse`, {
@@ -47,6 +64,7 @@ async function parse(fs, extra = {}) {
   if (!res.ok) throw new Error(`HTTP ${res.status}: ${await res.text()}`);
   const r = await res.json();
   r.ms = Date.now() - t;
+  if (extra.view) checkContract(r);
   return r;
 }
 
@@ -594,6 +612,17 @@ check((await waitReady()).status === 'ok', 'service healthy after library-name c
     'typed action in a definition: a name of the outer definition keeps its own path', JSON.stringify(c));
 }
 
+// true/false and texts in conditions and assignments (once refused by the server's contract check).
+{
+  const content = `package Sabit { part def P { attribute x : ScalarValues::Boolean; attribute m : ScalarValues::String;
+    exhibit state s { entry; then a; state a { entry action set { assign x := true; assign m := "a"; } } state b;
+      transition first a if m == "a" then b; transition first b if x == false then a; } } }`;
+  const v = await parse([{ name: 'sabit.sysml', content }], { view: true });
+  const f = v.partDefinitions?.[0].flows[0];
+  check(f?.nodes.find(n => n.id === 'a').entryAssigns.map(x => x.value.v).join() === 'true,a' && f.edges.map(e => e.guardExpr?.b.v).join() === 'a,false',
+    'view: boolean and text constants', JSON.stringify([v.issues, f]));
+}
+
 // An attribute def that is only what a transition accepts is read as the trigger: not reported as unread.
 {
   const content = `package Tetik {
@@ -634,5 +663,7 @@ check((await waitReady()).status === 'ok', 'service healthy after library-name c
   check(!('entryAssigns' in b) && !('assigns' in g) && h.assigns?.length === 2, 'assigns: not of the branches of a decide; steps in order are kept');
 }
 
+if (!contract) console.log(`SKIP  the server's contract check of the views: needs node 22.18 or newer, this is ${process.version}`);
+else check(viewsSeen > 0 && offContract.length === 0, `the server's contract check accepts every view of this run (${viewsSeen})`, offContract.slice(0, 5).join('; '));
 console.log(failed ?`\n${failed} check(s) FAILED` : '\nALL SMOKE CHECKS PASSED');
 process.exit(failed ? 1 : 0);

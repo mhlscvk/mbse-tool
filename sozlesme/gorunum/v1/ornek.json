@@ -84,7 +84,24 @@
               "name": "bosta",
               "kind": "state",
               "type": null,
-              "parent": null
+              "parent": null,
+              "do": "hazirla",
+              "doAssigns": [
+                {
+                  "target": "hazir",
+                  "value": {
+                    "k": "sabit",
+                    "v": true
+                  }
+                },
+                {
+                  "target": "mod",
+                  "value": {
+                    "k": "sabit",
+                    "v": "otomatik"
+                  }
+                }
+              ]
             },
             {
               "id": "calisiyor",
@@ -156,8 +173,41 @@
               "from": "bosta",
               "to": "calisiyor",
               "trigger": "Komut",
-              "guard": null,
-              "effect": null
+              "guard": "hazir == true",
+              "effect": null,
+              "guardExpr": {
+                "k": "cift",
+                "isl": "==",
+                "a": {
+                  "k": "ad",
+                  "ad": "hazir"
+                },
+                "b": {
+                  "k": "sabit",
+                  "v": true
+                }
+              }
+            },
+            {
+              "id": "e2",
+              "name": "bitir",
+              "from": "calisiyor",
+              "to": "bosta",
+              "trigger": null,
+              "guard": "mod == \"bekle\"",
+              "effect": null,
+              "guardExpr": {
+                "k": "cift",
+                "isl": "==",
+                "a": {
+                  "k": "ad",
+                  "ad": "mod"
+                },
+                "b": {
+                  "k": "sabit",
+                  "v": "bekle"
+                }
+              }
             }
           ]
         },
