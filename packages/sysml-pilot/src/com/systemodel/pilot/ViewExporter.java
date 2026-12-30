@@ -27,6 +27,7 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 import org.eclipse.emf.ecore.resource.Resource;
+import org.eclipse.emf.ecore.util.EcoreUtil;
 import org.eclipse.xtext.nodemodel.INode;
 import org.eclipse.xtext.util.LineAndColumn;
 import org.eclipse.xtext.nodemodel.util.NodeModelUtils;
@@ -72,6 +73,7 @@ final class ViewExporter {
 		}
 
 		flows = new FlowReader(usable);
+		Set<Element> triggersOnly = triggersOnly(all);
 		// Every @PayandaItem and every `attribute partNumber` outside a mark, wherever written (additive to v1:
 		// the rules that read the view need the ones that are not on a part def).
 		List<Map<String, Object>> marks = new ArrayList<>(), plainPartNumbers = new ArrayList<>();
@@ -136,6 +138,8 @@ final class ViewExporter {
 			} else if (e instanceof PortUsage || e instanceof StateUsage
 					|| e instanceof AttributeUsage && owner(e) instanceof PartDefinition) {
 				// read as part of the owning part definition
+			} else if (triggersOnly.contains(e)) {
+				// its name is the trigger in the flow of the state
 			} else if (e instanceof Definition || e instanceof Usage) {
 				report(e, "unsupported-kind", null);
 			}
@@ -543,6 +547,27 @@ final class ViewExporter {
 					|| x instanceof ConstraintUsage || x instanceof Connector || x instanceof MetadataUsage) return true;
 		}
 		return false;
+	}
+
+	/** The attribute definitions that are named only as what a transition accepts (`accept OlcumZamani`). */
+	private static Set<Element> triggersOnly(List<Element> all) {
+		Set<Element> candidates = new HashSet<>(), triggers = new HashSet<>(), others = new HashSet<>();
+		for (Element e : all) if (e instanceof AttributeDefinition && NodeModelUtils.getNode(e) != null) candidates.add(e);
+		if (candidates.isEmpty()) return candidates;
+		for (Element e : all) {
+			Element to = e instanceof Specialization g ? g.getGeneral()
+					: e instanceof Membership m && !(e instanceof OwningMembership) ? m.getMemberElement() : null;
+			if (to == null || !candidates.contains(to) || EcoreUtil.isAncestor(to, e)) continue;
+			(e instanceof FeatureTyping t && isTrigger(t.getTypedFeature()) ? triggers : others).add(to);
+		}
+		triggers.removeAll(others);
+		return triggers;
+	}
+
+	/** The payload of the `accept` of a transition. */
+	private static boolean isTrigger(Feature payload) {
+		return payload != null && owner(payload) instanceof AcceptActionUsage a && owner(a) instanceof TransitionUsage t
+				&& t.getTriggerAction().contains(a);
 	}
 
 	private void report(Element e, String reason, String message) {

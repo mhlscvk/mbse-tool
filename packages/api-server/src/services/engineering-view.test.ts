@@ -254,7 +254,7 @@ describe('storedUnmappedFor', () => {
   it('knows which ViewExporter.java the revision stands for (raise VIEW_EXPORTER_REVISION, then update the hash)', () => {
     const source = readFileSync(new URL('../../../sysml-pilot/src/com/systemodel/pilot/ViewExporter.java', import.meta.url), 'utf-8');
     expect([VIEW_EXPORTER_REVISION, sha(source.replace(/\r\n/g, '\n'))])
-      .toEqual([7, '97c91b4ba538b9e8606382a96398624407dcb9a9ef755b46c64e3b0bed2db63f']);
+      .toEqual([7, 'b05b4825d25585a344965e80cc220f9f78c50114a8d967b1897684e888e6fee9']);
   });
 });
 

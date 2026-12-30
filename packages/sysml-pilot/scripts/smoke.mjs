@@ -594,6 +594,19 @@ check((await waitReady()).status === 'ok', 'service healthy after library-name c
     'typed action in a definition: a name of the outer definition keeps its own path', JSON.stringify(c));
 }
 
+// An attribute def that is only what a transition accepts is read as the trigger: not reported as unread.
+{
+  const content = `package Tetik {
+    attribute def Tick; attribute def Both; attribute def Alone; attribute def Based :> Tick2; attribute def Tick2;
+    part def P { attribute b : Both;
+      exhibit state s { entry; then a; state a; state b1;
+        transition first a accept Tick then b1; transition first b1 accept t : Both then a; transition first a accept Tick2 then b1; } } }`;
+  const v = await parse([{ name: 'tetik.sysml', content }], { view: true });
+  check(v.status === 'ok' && (v.unmapped ?? []).map(u => u.name).sort().join() === 'Alone,Based,Both,Tick2'
+    && v.partDefinitions[0].flows[0].edges[0].trigger === 'Tick',
+    'view: an attribute def used only as a trigger is not reported, one with another use is', JSON.stringify([v.issues, v.unmapped]));
+}
+
 // Assignments of entry / do / exit / effect: only when they always run (no if, loop, decide or guard inside); the text stays.
 {
   const content = `package E2 { part def P {
