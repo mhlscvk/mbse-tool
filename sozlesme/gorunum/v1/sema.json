@@ -1062,6 +1062,78 @@
           "items": {
             "$ref": "#/$defs/Atama"
           }
+        },
+        "assigns": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Atama"
+          },
+          "description": "eylemin kendi atamaları, yazılış sırasıyla; içinde eğer ya da döngü varsa verilmez"
+        },
+        "control": {
+          "type": "string",
+          "enum": [
+            "if",
+            "while",
+            "for"
+          ],
+          "description": "denetim eylemi; `loop … until` da while'dır. kind action kalır"
+        },
+        "condition": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "if, while"
+        },
+        "conditionExpr": {
+          "$ref": "#/$defs/Ifade"
+        },
+        "until": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "while: gövdeden sonra bakılan bitiş koşulu"
+        },
+        "untilExpr": {
+          "$ref": "#/$defs/Ifade"
+        },
+        "variable": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "for: döngü değişkeni"
+        },
+        "sequence": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "for: gezilen dizi ya da aralık"
+        },
+        "sequenceExpr": {
+          "$ref": "#/$defs/Ifade"
+        },
+        "blocks": {
+          "$ref": "#/$defs/Bloklar"
         }
       }
     },
@@ -1129,6 +1201,53 @@
           "type": "array",
           "items": {
             "$ref": "#/$defs/Atama"
+          }
+        }
+      }
+    },
+    "Bloklar": {
+      "type": "object",
+      "description": "if: then ve else; while ve for: body. Yazılmamış dal yoktur, boş gövdenin nodes'u boştur; else if, else bloğunda tek bir if düğümüdür",
+      "properties": {
+        "then": {
+          "$ref": "#/$defs/Blok"
+        },
+        "else": {
+          "$ref": "#/$defs/Blok"
+        },
+        "body": {
+          "$ref": "#/$defs/Blok"
+        }
+      }
+    },
+    "Blok": {
+      "type": "object",
+      "description": "denetim eyleminin bir dalı ya da gövdesi; düğüm ve kenar kimlikleri denetim düğümünün kimliğiyle başlar (karar.then.yesil)",
+      "required": [
+        "nodes",
+        "edges"
+      ],
+      "properties": {
+        "initial": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "nodes": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/FlowNode"
+          }
+        },
+        "edges": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/FlowEdge"
           }
         }
       }

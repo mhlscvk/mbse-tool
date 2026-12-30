@@ -132,7 +132,7 @@ describe('getEngineeringView', () => {
 
   it('serves a stored view without the pilot, also after the memory is gone (restart)', async () => {
     const stored = { ...exampleBody, commitId: COMMIT, parse: { status: 'ok', files: [], issues: [] } };
-    prismaMock.sysmlCommitView.findUnique.mockResolvedValue({ sha256: 'ab' });
+    prismaMock.sysmlCommitView.findUnique.mockResolvedValue({ sha256: 'ab', pilotVersion: `0.63.1+r${VIEW_EXPORTER_REVISION}` });
     prismaMock.sysmlViewData.findUnique.mockResolvedValue({ data: stored });
     await expect(getEngineeringView(PROJECT_API, COMMIT, 'u1')).resolves.toEqual(stored);
     expect(fetchMock).not.toHaveBeenCalled();
@@ -148,6 +148,24 @@ describe('getEngineeringView', () => {
     expect(view.partDefinitions.every(d => Array.isArray(d.flows))).toBe(true);
     const link = prismaMock.sysmlCommitView.upsert.mock.calls[0][0];
     expect(link.update.sha256).toBe(link.create.sha256);
+  });
+
+  it('makes a stored view with action nodes again when an older revision made it, any other view not', async () => {
+    const stored = { ...exampleBody, commitId: COMMIT };
+    const stateOnly = { ...stored, partDefinitions: stored.partDefinitions.map((d: { flows: { kind: string }[] }) =>
+      ({ ...d, flows: d.flows.filter(f => f.kind === 'state') })) };
+    const calls = async (pilotVersion: string, data: unknown) => {
+      _resetViewCache();
+      fetchMock.mockClear();
+      prismaMock.sysmlCommitView.findUnique.mockResolvedValue({ sha256: 'ab', pilotVersion });
+      prismaMock.sysmlViewData.findUnique.mockResolvedValue({ data });
+      await getEngineeringView(PROJECT_API, COMMIT, 'u1');
+      return fetchMock.mock.calls.length;
+    };
+    expect(await calls('0.63.1', stored)).toBe(1);
+    expect(await calls('0.63.1+r5', stored)).toBe(1);
+    expect(await calls('0.63.1+r5', stateOnly)).toBe(0);
+    expect(await calls(`0.63.1+r${VIEW_EXPORTER_REVISION}`, stored)).toBe(0);
   });
 
   it('stores nothing when the pilot fails', async () => {
@@ -223,7 +241,7 @@ describe('storedUnmappedFor', () => {
   it('knows which ViewExporter.java the revision stands for (raise VIEW_EXPORTER_REVISION, then update the hash)', () => {
     const source = readFileSync(new URL('../../../sysml-pilot/src/com/systemodel/pilot/ViewExporter.java', import.meta.url), 'utf-8');
     expect([VIEW_EXPORTER_REVISION, sha(source.replace(/\r\n/g, '\n'))])
-      .toEqual([5, '97c91b4ba538b9e8606382a96398624407dcb9a9ef755b46c64e3b0bed2db63f']);
+      .toEqual([6, '97c91b4ba538b9e8606382a96398624407dcb9a9ef755b46c64e3b0bed2db63f']);
   });
 });
 

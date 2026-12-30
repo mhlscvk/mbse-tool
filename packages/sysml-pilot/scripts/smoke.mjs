@@ -446,5 +446,60 @@ check((await waitReady()).status === 'ok', 'service healthy after library-name c
   check(JSON.stringify(await ask()) === JSON.stringify(dup), 'view: a model with duplicate names gives the same view again');
 }
 
+{
+  // `if`, `while`, `loop … until`, `for`: one action node with its condition and the flows of its branches or body.
+  const flowOf = (view) => view.partDefinitions?.find(p => p.name === 'Stove')?.flows?.[0];
+  const src = [
+    'package Blocks {',
+    '  private import ScalarValues::*;',
+    '  action def Heat {',
+    '    attribute t : Integer = 18; attribute goals : Integer[0..*];',
+    '    action first1 { assign t := 18; }',
+    '    then loop action named { assign t := t + 1; } until t >= 22;',
+    '    then action both while t < 30 { action a1; then action a2; } until t == 29;',
+    '    then action pick if t > 40 { action hot; } else if t > 20 { action warm; } else { action cold; }',
+    '    then action only if t > 5 { action nest while t < 9 { if t > 6 { assign t := 0; } } }',
+    '    then action count for i : Integer in 1..3 { assign t := t + i; }',
+    '    then action each for g in goals { }',
+    '    then action opaque if SequenceFunctions::size(goals) > 1 { action q; }',
+    '    then action mixed { assign t := 1; if t > 0 { assign t := 2; } }',
+    '    then action typed loop action : Step { } until t > 3;',
+    '    then action again loop action : Heat { } until t > 3;',
+    '    then done;',
+    '  }',
+    '  action def Step { action s1; then action s2; }',
+    '  part def Stove { perform action heat : Heat; }',
+    '}'].join('\n');
+  const view = await parse([{ name: 'b.sysml', content: src }], { view: true });
+  const flow = flowOf(view);
+  const n = Object.fromEntries((flow?.nodes ?? []).map(x => [x.id, x]));
+  check(view.status === 'ok' && flow.nodes.every(x => x.kind === 'action' || x.kind === 'done'), 'blocks: control actions stay action nodes',
+    JSON.stringify(view.issues?.filter(i => i.severity === 'error')));
+  const names = (b) => b?.nodes.map(x => x.name).join();
+  check(n.action2?.control === 'while' && n.action2.name === 'named' && !('condition' in n.action2) && n.action2.until === 't >= 22'
+    && n.action2.untilExpr?.isl === '>=' && n.action2.blocks.body.initial === 'action2.body.action1'
+    && n.action2.blocks.body.nodes[0].assigns[0].target === 't', 'blocks: loop until (a name after `loop action` is the body\'s)');
+  check(n.both?.condition === 't < 30' && n.both.until === 't == 29' && n.both.blocks.body.initial === 'both.body.a1'
+    && n.both.blocks.body.edges.length === 1 && n.both.blocks.body.edges[0].id === 'both.body.e1'
+    && n.both.blocks.body.edges[0].to === 'both.body.a2', 'blocks: while with until, steps in order');
+  const elseIf = n.pick?.blocks.else.nodes[0];
+  check(n.pick?.control === 'if' && names(n.pick.blocks.then) === 'hot' && n.pick.blocks.else.nodes.length === 1 && elseIf.control === 'if'
+    && elseIf.condition === 't > 20' && names(elseIf.blocks.then) === 'warm' && names(elseIf.blocks.else) === 'cold', 'blocks: else if is one if node in else');
+  const inner = n.only?.blocks.then.nodes[0];
+  check(n.only && !('else' in n.only.blocks) && inner.id === 'only.then.nest' && inner.control === 'while'
+    && inner.blocks.body.nodes[0].blocks.then.nodes[0].id === 'only.then.nest.body.action1.then.action1', 'blocks: a loop inside an if, no else');
+  check(n.count?.control === 'for' && n.count.variable === 'i' && n.count.sequence === '1 .. 3' && !('sequenceExpr' in n.count)
+    && n.count.blocks.body.nodes[0].assigns[0].value.b.ad === 'i', 'blocks: for over a range keeps the text only');
+  check(n.each?.sequenceExpr?.ad === 'goals' && n.each.blocks.body.nodes.length === 0 && n.each.blocks.body.initial === null, 'blocks: an empty body is an empty block');
+  check(n.opaque?.condition === 'size(goals) > 1' && !('conditionExpr' in n.opaque), 'blocks: a condition without a tree keeps its text only');
+  check(n.first1?.assigns?.[0].value.v === 18 && !('assigns' in n.mixed), 'blocks: assignments of an action, not when some depend on a condition');
+  check(names(n.typed?.blocks.body) === 's1,s2' && !('body' in (n.again?.blocks ?? { body: 1 })), 'blocks: a typed body is its definition, never itself again');
+  const ids = [], walk = (b) => { for (const x of b.nodes) { ids.push(x.id); Object.values(x.blocks ?? {}).forEach(walk); } b.edges.forEach(e => ids.push(e.id)); };
+  walk(flow);
+  check(new Set(ids).size === ids.length, 'blocks: node and edge ids are unique in the flow', String(ids.length));
+  const moved = await parse([{ name: 'b.sysml', content: src }, { name: 'z.sysml', content: 'package Z { part def Other; }' }], { view: true });
+  check(JSON.stringify(flowOf(moved)) === JSON.stringify(flow), 'blocks: the same flow when another file is added');
+}
+
 console.log(failed ?`\n${failed} check(s) FAILED` : '\nALL SMOKE CHECKS PASSED');
 process.exit(failed ? 1 : 0);

@@ -6,7 +6,8 @@
  * first/then, start/done, decide/merge/fork/join) is read from the Systems Modeling API JSON of the
  * elements, the shape Payanda read before the view existed (payanda_mvp/davranis.py, of which this
  * is the port; the golden models pin the equality). An expression that cannot be resolved is not
- * hidden: it shows as "…".
+ * hidden: it shows as "…". An `if`, `while`, `loop` or `for` stays one action node; its condition and
+ * the flows of its branches or body are on that node (control, condition, blocks).
  *
  * The JSON of an element is made when a flow first needs it (serializing every element of a project is
  * what a full export costs, and a view must not). Only the request's own files (and PayandaCore) are
@@ -36,6 +37,8 @@ final class FlowReader {
 	private static final Set<String> ACTION_TYPES = Set.of("ActionUsage", "PerformActionUsage", "AcceptActionUsage",
 			"SendActionUsage", "AssignmentActionUsage", "IfActionUsage", "WhileLoopActionUsage", "ForLoopActionUsage",
 			"CalculationUsage");
+	private static final Map<String, String> CONTROL_ACTIONS = Map.of("IfActionUsage", "if",
+			"WhileLoopActionUsage", "while", "ForLoopActionUsage", "for");
 	private static final Set<String> STATE_TYPES = Set.of("StateUsage", "ExhibitStateUsage");
 	private static final Set<String> BODY_TYPES = new HashSet<>();
 	static {
@@ -351,6 +354,16 @@ final class FlowReader {
 		return out;
 	}
 
+	/** Whether an `if` or a loop is written somewhere inside the action: its assignments then do not always run. */
+	private boolean hasControl(Map<String, Object> a, int depth) {
+		if (a == null || depth > 12) return false;
+		if (CONTROL_ACTIONS.containsKey(type(a))) return true;
+		for (Map<String, Object> x : all(a.get("ownedFeature"))) {
+			if (ACTION_TYPES.contains(type(x)) && hasControl(x, depth + 1)) return true;
+		}
+		return false;
+	}
+
 	private String assignTarget(Map<String, Object> a) {
 		String target = featurePath(firstRef(a.get("referent")));
 		if (target == null) target = UNKNOWN;
@@ -475,20 +488,91 @@ final class FlowReader {
 		out.put("nodes", nodes);
 		out.put("edges", edges);
 		Map<String, String> ids = new HashMap<>();
-		out.put("initial", read(body, kind, nodes, edges, ids, null, 0));
+		Set<String> open = new HashSet<>();
+		open.add(str(body.get("@id")));
+		out.put("initial", read(body, kind, nodes, edges, ids, null, "", 0, open));
 		out.put("parallel", Boolean.TRUE.equals(body.get("isParallel")));
 		return out;
 	}
 
+	/** Adds text and, when it has that form, the tree of an expression. */
+	private void putExpr(Map<String, Object> node, String key, Object ref) {
+		Map<String, Object> e = get(firstRef(ref));
+		if (e == null) return;
+		node.put(key, expr(e, 0));
+		Map<String, Object> t = tree(e, 0);
+		if (t != null) node.put(key + "Expr", t);
+	}
+
+	/** An `if` or loop: what decides, and the flows of its branches or body. */
+	private void control(Map<String, Object> node, Map<String, Object> m, String control, int depth, Set<String> open) {
+		node.put("control", control);
+		Map<String, Object> blocks = new LinkedHashMap<>();
+		String nid = str(node.get("id"));
+		if ("if".equals(control)) {
+			putExpr(node, "condition", m.get("ifArgument"));
+			block(blocks, "then", m.get("thenAction"), nid, depth, open);
+			block(blocks, "else", m.get("elseAction"), nid, depth, open);
+		} else {
+			if ("for".equals(control)) {
+				Map<String, Object> variable = get(firstRef(m.get("loopVariable")));
+				if (variable != null) node.put("variable", nameOf(variable));
+				putExpr(node, "sequence", m.get("seqArgument"));
+			} else {
+				putExpr(node, "condition", m.get("whileArgument"));
+				putExpr(node, "until", m.get("untilArgument"));
+			}
+			block(blocks, "body", m.get("bodyAction"), nid, depth, open);
+		}
+		node.put("blocks", blocks);
+	}
+
+	/**
+	 * One branch or body as a flow of its own; node and edge ids start with the control node's id. `else if` is a
+	 * block with one `if` node. A body typed by an action definition that is being read already is left out.
+	 */
+	private void block(Map<String, Object> blocks, String key, Object ref, String nid, int depth, Set<String> open) {
+		Map<String, Object> action = get(firstRef(ref));
+		if (action == null) return;
+		List<Map<String, Object>> nodes = new ArrayList<>(), edges = new ArrayList<>();
+		String prefix = nid + "." + key + ".", initial;
+		if (CONTROL_ACTIONS.containsKey(type(action))) {
+			String text = str(action.get("declaredName"));
+			initial = prefix + (text != null && !text.isEmpty() ? text : "action1");
+			Map<String, Object> node = new LinkedHashMap<>();
+			node.put("id", initial);
+			String label = actionText(action);
+			node.put("name", label != null && !label.isEmpty() ? label : "action");
+			node.put("kind", "action");
+			node.put("type", nameOf(definitionOf(action, "action")));
+			node.put("parent", null);
+			control(node, action, CONTROL_ACTIONS.get(type(action)), depth, open);
+			nodes.add(node);
+		} else {
+			Map<String, Object> d = hasBody(action) ? null : definitionOf(action, "action");
+			Map<String, Object> body = d != null && hasBody(d) ? d : action;
+			String id = str(body.get("@id"));
+			if (!open.add(id)) return;
+			initial = read(body, "action", nodes, edges, new HashMap<>(), null, prefix, depth, open);
+			open.remove(id);
+		}
+		Map<String, Object> out = new LinkedHashMap<>();
+		out.put("initial", initial);
+		out.put("nodes", nodes);
+		out.put("edges", edges);
+		blocks.put(key, out);
+	}
+
+	/** `prefix` starts the ids of this body's nodes; `open`: the bodies being read, so that none contains itself. */
 	private String read(Map<String, Object> body, String kind, List<Map<String, Object>> nodes,
-			List<Map<String, Object>> edges, Map<String, String> ids, String parent, int depth) {
+			List<Map<String, Object>> edges, Map<String, String> ids, String parent, String prefix, int depth,
+			Set<String> open) {
 		List<Map<String, Object>> members = all(body.get("ownedFeature"));
 		Set<String> special = new HashSet<>();
 		for (String k : new String[] { "entryAction", "doAction", "exitAction" }) {
 			Map<String, Object> x = get(firstRef(body.get(k)));
 			if (x != null) special.add(str(x.get("@id")));
 		}
-		String prefix = parent != null ? parent + "." : "";
 		for (Map<String, Object> m : members) {
 			String t = type(m);
 			if (special.contains(str(m.get("@id")))) continue;
@@ -524,11 +608,19 @@ final class FlowReader {
 					if (!set.isEmpty()) node.put(p[0] + "Assigns", set);
 				}
 			}
+			if ("action".equals(nk)) {
+				if (CONTROL_ACTIONS.containsKey(t)) {
+					control(node, m, CONTROL_ACTIONS.get(t), depth, open);
+				} else if (!hasControl(m, 0)) {
+					List<Map<String, Object>> set = assigns(m, 0);
+					if (!set.isEmpty()) node.put("assigns", set);
+				}
+			}
 			nodes.add(node);
 			if ("state".equals(nk) && depth < MAX_DEPTH) {
 				Map<String, Object> inner = hasBody(m) ? m : d;
 				if (inner != null && inner != body && hasBody(inner)) {
-					String start = read(inner, kind, nodes, edges, ids, nid, depth + 1);
+					String start = read(inner, kind, nodes, edges, ids, nid, nid + ".", depth + 1, open);
 					if (start != null) node.put("initial", start);
 					if (Boolean.TRUE.equals(inner.get("isParallel"))) node.put("parallel", true);
 				}
@@ -592,7 +684,7 @@ final class FlowReader {
 		Map<String, Object> guard = get(firstRef(m.get("guardExpression")));
 		Map<String, Object> effect = get(firstRef(m.get("effectAction")));
 		Map<String, Object> e = new LinkedHashMap<>();
-		e.put("id", "e" + (edges.size() + 1));
+		e.put("id", (parent == null ? prefix : "") + "e" + (edges.size() + 1));
 		e.put("name", m.get("declaredName"));
 		e.put("from", a);
 		e.put("to", b);

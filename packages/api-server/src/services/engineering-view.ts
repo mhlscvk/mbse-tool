@@ -11,7 +11,7 @@
  */
 import { prisma } from '../db.js';
 import { withSharedLibraries, SHARED_LIBRARY_FILE_NAME } from '../extensions/library.js';
-import { SYSML_VIEW_TIMEOUT_MS, SYSML_VIEW_CACHE_MAX, SYSML_VIEW_WAIT_MS, SYSML_VIEW_RETRY_AFTER_S, VIEW_EXPORTER_REVISION } from '../config/constants.js';
+import { SYSML_VIEW_TIMEOUT_MS, SYSML_VIEW_CACHE_MAX, SYSML_VIEW_WAIT_MS, SYSML_VIEW_RETRY_AFTER_S, VIEW_EXPORTER_REVISION, VIEW_FLOW_BLOCKS_REVISION } from '../config/constants.js';
 import { createHash } from 'node:crypto';
 import { UUID_RE, projectUuid } from '../lib/sysml-uuid.js';
 import { projectView, validateView } from '../lib/view-contract.js';
@@ -92,22 +92,27 @@ function remember(commitId: string, view: unknown): void {
 
 /**
  * A stored view made before behavior flows (every part definition now has `flows`) or the mark list (`marks`) is
- * made again on the next request; one without part definitions has nothing to lack.
+ * made again on the next request; one without part definitions has nothing to lack. So is one with action nodes
+ * made before those had their condition, branches, loop body and assignments: the nodes do not say what they lack,
+ * the revision (`made`, 0 when unknown) does.
  */
-export function hasCurrentFormat(view: unknown): boolean {
+export function hasCurrentFormat(view: unknown, made: number): boolean {
   const { partDefinitions: defs, marks } = (view ?? {}) as { partDefinitions?: unknown; marks?: unknown };
-  return Array.isArray(marks) && Array.isArray(defs) && defs.every(d => Array.isArray((d as { flows?: unknown })?.flows));
+  if (!Array.isArray(marks) || !Array.isArray(defs)) return false;
+  const flows = defs.map(d => (d as { flows?: { nodes?: { kind?: string }[] }[] })?.flows);
+  if (!flows.every(f => Array.isArray(f))) return false;
+  return made >= VIEW_FLOW_BLOCKS_REVISION || !flows.some(f => f!.some(x => x.nodes?.some(n => n.kind === 'action')));
 }
 
 /** The `pilotVersion` column of a commit view made now: the pilot's version and the exporter revision. */
 const storedVersion = (pilotVersion: string) => `${pilotVersion}+r${VIEW_EXPORTER_REVISION}`;
 
-/** The stored view of a commit, or null. */
-async function storedView(commitId: string): Promise<unknown | null> {
-  const row = await prisma.sysmlCommitView.findUnique({ where: { commitId }, select: { sha256: true } });
+/** The stored view of a commit and the exporter revision that made it, or null. */
+async function storedView(commitId: string): Promise<{ view: unknown; revision: number } | null> {
+  const row = await prisma.sysmlCommitView.findUnique({ where: { commitId }, select: { sha256: true, pilotVersion: true } });
   if (!row) return null;
   const data = await prisma.sysmlViewData.findUnique({ where: { sha256: row.sha256 } });
-  return data ? data.data : null;
+  return data ? { view: data.data, revision: Number(/\+r(\d+)$/.exec(row.pilotVersion ?? '')?.[1] ?? 0) } : null;
 }
 
 /**
@@ -121,7 +126,7 @@ export function ensureView(projectId: string, commitId: string, apiProjectId: st
   if (!pending) {
     pending = (async () => {
       const stored = await storedView(commitId);
-      if (stored && hasCurrentFormat(stored)) return stored;
+      if (stored && hasCurrentFormat(stored.view, stored.revision)) return stored.view;
       const view = await buildView(projectId, commitId, apiProjectId);
       const json = JSON.stringify(view);
       const sha = createHash('sha256').update(json).digest('hex');
@@ -200,7 +205,7 @@ export async function storedUnmappedFor(projectId: string, files: { name: string
   // A view of an older exporter revision may lack entries: the caller then asks the pilot about the saved files.
   const made = await prisma.sysmlCommitView.findUnique({ where: { commitId: head.id }, select: { pilotVersion: true } });
   if (!made?.pilotVersion?.endsWith(`+r${VIEW_EXPORTER_REVISION}`)) return null;
-  const view = await storedView(head.id) as { unmapped?: unknown[] } | null;
+  const view = (await storedView(head.id))?.view as { unmapped?: unknown[] } | undefined;
   return Array.isArray(view?.unmapped) ? view.unmapped : null;
 }
 

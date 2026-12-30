@@ -39,7 +39,22 @@ export interface ViewFlowNode {
   entryAssigns?: ViewAssign[];
   doAssigns?: ViewAssign[];
   exitAssigns?: ViewAssign[];
+  /** The action's own assignments; absent when an `if` or a loop is written inside it. */
+  assigns?: ViewAssign[];
+  /** An `if` or a loop (`loop … until` is `while`); kind stays `action`. */
+  control?: 'if' | 'while' | 'for';
+  condition?: string | null;
+  conditionExpr?: ViewExpr;
+  until?: string | null;
+  untilExpr?: ViewExpr;
+  variable?: string | null;
+  sequence?: string | null;
+  sequenceExpr?: ViewExpr;
+  /** `if`: then and else; loops: body. A branch that is not written is absent. */
+  blocks?: { then?: ViewFlowBlock; else?: ViewFlowBlock; body?: ViewFlowBlock };
 }
+/** A branch or body of a control action; its node and edge ids start with the control node's id. */
+export interface ViewFlowBlock { initial?: string | null; nodes: ViewFlowNode[]; edges: ViewFlowEdge[] }
 export interface ViewFlowEdge {
   id: string;
   name?: string | null;
