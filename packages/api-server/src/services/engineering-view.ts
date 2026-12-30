@@ -93,15 +93,19 @@ function remember(commitId: string, view: unknown): void {
 /**
  * A stored view made before behavior flows (every part definition now has `flows`) or the mark list (`marks`) is
  * made again on the next request; one without part definitions has nothing to lack. So is one with action nodes
- * made before those had their condition, branches, loop body and assignments: the nodes do not say what they lack,
- * the revision (`made`, 0 when unknown) does.
+ * made before those had their condition, branches, loop body and assignments, or with assignments of a state or a
+ * transition made before conditional ones were left out: the view does not say so, the revision (`made`, 0 when
+ * unknown) does.
  */
 export function hasCurrentFormat(view: unknown, made: number): boolean {
   const { partDefinitions: defs, marks } = (view ?? {}) as { partDefinitions?: unknown; marks?: unknown };
   if (!Array.isArray(marks) || !Array.isArray(defs)) return false;
-  const flows = defs.map(d => (d as { flows?: { nodes?: { kind?: string }[] }[] })?.flows);
+  type Flow = { nodes?: { kind?: string }[]; edges?: object[] };
+  const flows = defs.map(d => (d as { flows?: Flow[] })?.flows);
   if (!flows.every(f => Array.isArray(f))) return false;
-  return made >= VIEW_FLOW_BLOCKS_REVISION || !flows.some(f => f!.some(x => x.nodes?.some(n => n.kind === 'action')));
+  if (made >= VIEW_FLOW_BLOCKS_REVISION) return true;
+  const assigns = (x: object) => Object.keys(x).some(k => k.endsWith('Assigns'));
+  return !flows.some(f => f!.some(x => x.nodes?.some(n => n.kind === 'action' || assigns(n)) || x.edges?.some(assigns)));
 }
 
 /** The `pilotVersion` column of a commit view made now: the pilot's version and the exporter revision. */

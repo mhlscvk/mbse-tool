@@ -519,5 +519,32 @@ check((await waitReady()).status === 'ok', 'service healthy after library-name c
   check(JSON.stringify(flowOf(moved)) === JSON.stringify(flow), 'blocks: the same flow when another file is added');
 }
 
+// Assignments of entry / do / exit / effect: only when they always run (no if, loop, decide or guard inside); the text stays.
+{
+  const content = `package E2 { part def P {
+    attribute x : ScalarValues::Integer; attribute y : ScalarValues::Integer; attribute c : ScalarValues::Boolean;
+    exhibit state s { entry; then a;
+      state a { entry action { assign y := 1; if c { assign x := 2; } else { assign x := 3; assign y := 4; } } do action { while c { assign x := 3; } } exit action { assign x := 4; } }
+      state b { entry action { first start; then decide; if c then p; if not c then q; action p assign x := 5; action q assign x := 6; }
+        exit action { action inner { if c { assign x := 7; } } } }
+      transition first a if c do action { if c { assign x := 8; } } then b;
+      transition first b do action { assign x := 9; } then a; }
+    perform action f { action g { first start; then decide; if c then p; if not c then q; action p assign x := 5; action q assign x := 6; }
+      action h { action h1 assign x := 1; then action h2 assign x := 2; } } } }`;
+  const v = await parse([{ name: 'e2.sysml', content }], { view: true });
+  const flows = v.partDefinitions[0].flows;
+  const node = id => flows.flatMap(f => f.nodes).find(x => x.id === id);
+  const [a, b, g, h] = ['a', 'b', 'g', 'h'].map(node);
+  const [toB, toA] = flows.find(f => f.kind === 'state').edges.filter(e => e.effect);
+  check(v.status === 'ok' && !('entryAssigns' in a) && !('doAssigns' in a) && a.entry && a.do, 'assigns: not of an entry with an if or a do with a loop, the text stays');
+  check(a.exitAssigns?.length === 1 && a.exitAssigns[0].value.v === 4 && toA.effectAssigns?.[0].value.v === 9, 'assigns: of an exit and an effect that always run');
+  check(!('effectAssigns' in toB) && toB.effect && !('exitAssigns' in b), 'assigns: not of an effect with an if, nor of one nested deeper');
+  check(JSON.stringify([a.entryConditional, a.doConditional, b.entryConditional, b.exitConditional, toB.effectConditional, g.conditional])
+    === '[["y","x"],["x"],["x"],["x"],["x"],["x"]]', 'assigns: the targets of conditional ones instead, once each, in the order of the text');
+  check(!('exitConditional' in a) && !('effectConditional' in toA) && !('conditional' in h),
+    'assigns: no list where all always run');
+  check(!('entryAssigns' in b) && !('assigns' in g) && h.assigns?.length === 2, 'assigns: not of the branches of a decide; steps in order are kept');
+}
+
 console.log(failed ?`\n${failed} check(s) FAILED` : '\nALL SMOKE CHECKS PASSED');
 process.exit(failed ? 1 : 0);

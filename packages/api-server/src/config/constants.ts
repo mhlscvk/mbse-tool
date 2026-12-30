@@ -109,7 +109,7 @@ export const EVENTS_CLEANUP_INTERVAL_MS = 6 * 60 * 60 * 1000;
  * Raise it with every change to ViewExporter.java (engineering-view.test.ts pins the file).
  */
 export const VIEW_EXPORTER_REVISION = 6;
-/** The revision that gave action nodes their condition, branches, loop body and assignments (FlowReader.java). */
+/** The revision that gave action nodes their condition, branches, loop body and assignments, and left out assignments that depend on a condition (FlowReader.java). */
 export const VIEW_FLOW_BLOCKS_REVISION = 6;
 /** Time given to write pending commits at shutdown (PM2 kills after 1.6 s). */
 export const SYSML_COMMIT_FLUSH_TIMEOUT_MS = 1_200;

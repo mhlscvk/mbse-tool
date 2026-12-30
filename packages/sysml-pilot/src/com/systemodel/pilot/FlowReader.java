@@ -21,6 +21,7 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -354,11 +355,28 @@ final class FlowReader {
 		return out;
 	}
 
-	/** Whether an `if` or a loop is written somewhere inside the action: its assignments then do not always run. */
+	/**
+	 * Puts the assignments of an action at `assignsKey`. When some depend on a condition none of its values is
+	 * certain afterwards: then only the names of all its targets are put, at `conditionalKey`, once each.
+	 */
+	private void putAssigns(Map<String, Object> to, String assignsKey, String conditionalKey, Map<String, Object> a) {
+		List<Map<String, Object>> set = assigns(a, 0);
+		if (set.isEmpty()) return;
+		if (!hasControl(a, 0)) {
+			to.put(assignsKey, set);
+			return;
+		}
+		Set<String> targets = new LinkedHashSet<>();
+		for (Map<String, Object> one : set) targets.add(String.valueOf(one.get("target")));
+		to.put(conditionalKey, new ArrayList<>(targets));
+	}
+
+	/** Whether an `if`, a loop, a `decide` or a guarded succession is inside the action: its assignments then do not always run. */
 	private boolean hasControl(Map<String, Object> a, int depth) {
 		if (a == null || depth > 12) return false;
 		if (CONTROL_ACTIONS.containsKey(type(a))) return true;
 		for (Map<String, Object> x : all(a.get("ownedFeature"))) {
+			if ("DecisionNode".equals(type(x)) || firstRef(x.get("guardExpression")) != null) return true;
 			if (ACTION_TYPES.contains(type(x)) && hasControl(x, depth + 1)) return true;
 		}
 		return false;
@@ -604,16 +622,14 @@ final class FlowReader {
 					Map<String, Object> part = get(firstRef(m.get(p[1])));
 					String text = actionText(part);
 					if (text != null && !text.isEmpty()) node.put(p[0], text);
-					List<Map<String, Object>> set = assigns(part, 0);
-					if (!set.isEmpty()) node.put(p[0] + "Assigns", set);
+					putAssigns(node, p[0] + "Assigns", p[0] + "Conditional", part);
 				}
 			}
 			if ("action".equals(nk)) {
 				if (CONTROL_ACTIONS.containsKey(t)) {
 					control(node, m, CONTROL_ACTIONS.get(t), depth, open);
-				} else if (!hasControl(m, 0)) {
-					List<Map<String, Object>> set = assigns(m, 0);
-					if (!set.isEmpty()) node.put("assigns", set);
+				} else {
+					putAssigns(node, "assigns", "conditional", m);
 				}
 			}
 			nodes.add(node);
@@ -693,8 +709,7 @@ final class FlowReader {
 		e.put("effect", actionText(effect));
 		Map<String, Object> guardTree = guard != null ? tree(guard, 0) : null;
 		if (guardTree != null) e.put("guardExpr", guardTree);
-		List<Map<String, Object>> set = assigns(effect, 0);
-		if (!set.isEmpty()) e.put("effectAssigns", set);
+		putAssigns(e, "effectAssigns", "effectConditional", effect);
 		edges.add(e);
 	}
 

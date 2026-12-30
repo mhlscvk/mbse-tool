@@ -92,7 +92,10 @@
               "kind": "state",
               "type": null,
               "parent": null,
-              "entry": "baslat"
+              "entry": "baslat",
+              "entryConditional": [
+                "sicaklik"
+              ]
             }
           ],
           "edges": [
@@ -274,6 +277,17 @@
                   "edges": []
                 }
               }
+            },
+            {
+              "id": "karma",
+              "name": "karma",
+              "kind": "action",
+              "type": null,
+              "parent": null,
+              "conditional": [
+                "sicaklik",
+                "hedef"
+              ]
             }
           ],
           "edges": [

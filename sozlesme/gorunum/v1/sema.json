@@ -1063,12 +1063,40 @@
             "$ref": "#/$defs/Atama"
           }
         },
+        "entryConditional": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "entry içindeki bazı atamalar koşula bağlıysa …Assigns yerine: bütün atamaların hedefleri (tekrarsız, yazılış sırasıyla); sonrasında hiçbirinin değeri kesin değildir; boş dizi yazılmaz"
+        },
+        "doConditional": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "do içindeki bazı atamalar koşula bağlıysa …Assigns yerine: bütün atamaların hedefleri (tekrarsız, yazılış sırasıyla); sonrasında hiçbirinin değeri kesin değildir; boş dizi yazılmaz"
+        },
+        "exitConditional": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "exit içindeki bazı atamalar koşula bağlıysa …Assigns yerine: bütün atamaların hedefleri (tekrarsız, yazılış sırasıyla); sonrasında hiçbirinin değeri kesin değildir; boş dizi yazılmaz"
+        },
         "assigns": {
           "type": "array",
           "items": {
             "$ref": "#/$defs/Atama"
           },
-          "description": "eylemin kendi atamaları, yazılış sırasıyla; içinde eğer ya da döngü varsa verilmez"
+          "description": "eylemin kendi atamaları, yazılış sırasıyla; içinde eğer, döngü ya da decide varsa verilmez"
+        },
+        "conditional": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "eylem içindeki bazı atamalar koşula bağlıysa …Assigns yerine: bütün atamaların hedefleri (tekrarsız, yazılış sırasıyla); sonrasında hiçbirinin değeri kesin değildir; boş dizi yazılmaz"
         },
         "control": {
           "type": "string",
@@ -1202,6 +1230,13 @@
           "items": {
             "$ref": "#/$defs/Atama"
           }
+        },
+        "effectConditional": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "effect içindeki bazı atamalar koşula bağlıysa …Assigns yerine: bütün atamaların hedefleri (tekrarsız, yazılış sırasıyla); sonrasında hiçbirinin değeri kesin değildir; boş dizi yazılmaz"
         }
       }
     },

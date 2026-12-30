@@ -36,11 +36,18 @@ export interface ViewFlowNode {
   exit?: string | null;
   initial?: string | null;
   parallel?: boolean;
+  /** Assignments of entry / do / exit; absent when some depend on a condition (`if`, a loop, `decide`): the text stays. */
   entryAssigns?: ViewAssign[];
   doAssigns?: ViewAssign[];
   exitAssigns?: ViewAssign[];
-  /** The action's own assignments; absent when an `if` or a loop is written inside it. */
+  /** Targets of all assignments of entry / do / exit when some depend on a condition: none of these values is certain afterwards (do not read the text). */
+  entryConditional?: string[];
+  doConditional?: string[];
+  exitConditional?: string[];
+  /** The action's own assignments; absent when an `if`, a loop or a `decide` is written inside it. */
   assigns?: ViewAssign[];
+  /** The targets instead of `assigns`, when some of them depend on a condition. */
+  conditional?: string[];
   /** An `if` or a loop (`loop … until` is `while`); kind stays `action`. */
   control?: 'if' | 'while' | 'for';
   condition?: string | null;
@@ -64,7 +71,9 @@ export interface ViewFlowEdge {
   guard?: string | null;
   effect?: string | null;
   guardExpr?: ViewExpr;
+  /** Assignments of the effect; absent when some depend on a condition. */
   effectAssigns?: ViewAssign[];
+  effectConditional?: string[];
 }
 /** A guard or value expression as a tree (units dropped); absent when it has no such form. */
 export type ViewExpr =

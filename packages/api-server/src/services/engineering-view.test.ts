@@ -164,7 +164,16 @@ describe('getEngineeringView', () => {
     };
     expect(await calls('0.63.1', stored)).toBe(1);
     expect(await calls('0.63.1+r5', stored)).toBe(1);
-    expect(await calls('0.63.1+r5', stateOnly)).toBe(0);
+    // States only: made again just when it lists assignments, which may be conditional ones.
+    type Flow = { nodes: Record<string, unknown>[]; edges: Record<string, unknown>[] };
+    const bare = (x: Record<string, unknown>) => Object.fromEntries(Object.entries(x).filter(([k]) => !k.endsWith('Assigns')));
+    const plain = { ...stateOnly, partDefinitions: stateOnly.partDefinitions.map((d: { flows: Flow[] }) =>
+      ({ ...d, flows: d.flows.map(f => ({ ...f, nodes: f.nodes.map(bare), edges: f.edges.map(bare) })) })) };
+    const withOne = (part: 'nodes' | 'edges', key: string) => ({ ...plain, partDefinitions: [...plain.partDefinitions,
+      { ...plain.partDefinitions[0], flows: [{ kind: 'state', nodes: [], edges: [], [part]: [{ id: 'x', [key]: [{ target: 'x' }] }] }] }] });
+    expect(await calls('0.63.1+r5', plain)).toBe(0);
+    expect(await calls('0.63.1+r5', withOne('nodes', 'entryAssigns'))).toBe(1);
+    expect(await calls('0.63.1+r5', withOne('edges', 'effectAssigns'))).toBe(1);
     expect(await calls(`0.63.1+r${VIEW_EXPORTER_REVISION}`, stored)).toBe(0);
   });
 
