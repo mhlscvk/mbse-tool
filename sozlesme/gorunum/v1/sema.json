@@ -1070,6 +1070,9 @@
           },
           "description": "entry içindeki bazı atamalar koşula bağlıysa …Assigns yerine: bütün atamaların hedefleri (tekrarsız, yazılış sırasıyla); sonrasında hiçbirinin değeri kesin değildir; boş dizi yazılmaz"
         },
+        "entryBlock": {
+          "$ref": "#/$defs/Blok"
+        },
         "doConditional": {
           "type": "array",
           "items": {
@@ -1077,12 +1080,18 @@
           },
           "description": "do içindeki bazı atamalar koşula bağlıysa …Assigns yerine: bütün atamaların hedefleri (tekrarsız, yazılış sırasıyla); sonrasında hiçbirinin değeri kesin değildir; boş dizi yazılmaz"
         },
+        "doBlock": {
+          "$ref": "#/$defs/Blok"
+        },
         "exitConditional": {
           "type": "array",
           "items": {
             "type": "string"
           },
           "description": "exit içindeki bazı atamalar koşula bağlıysa …Assigns yerine: bütün atamaların hedefleri (tekrarsız, yazılış sırasıyla); sonrasında hiçbirinin değeri kesin değildir; boş dizi yazılmaz"
+        },
+        "exitBlock": {
+          "$ref": "#/$defs/Blok"
         },
         "assigns": {
           "type": "array",
@@ -1237,6 +1246,9 @@
             "type": "string"
           },
           "description": "effect içindeki bazı atamalar koşula bağlıysa …Assigns yerine: bütün atamaların hedefleri (tekrarsız, yazılış sırasıyla); sonrasında hiçbirinin değeri kesin değildir; boş dizi yazılmaz"
+        },
+        "effectBlock": {
+          "$ref": "#/$defs/Blok"
         }
       }
     },
@@ -1257,7 +1269,7 @@
     },
     "Blok": {
       "type": "object",
-      "description": "denetim eyleminin bir dalı ya da gövdesi; düğüm ve kenar kimlikleri denetim düğümünün kimliğiyle başlar (karar.then.yesil)",
+      "description": "denetim eyleminin bir dalı ya da gövdesi (karar.then.yesil), ya da entry/do/exit/effect eyleminin adımları (calisiyor.entry.dongu; yalnız …Conditional ile birlikte, hepsi okunabildiyse); kimlikler sahibin kimliğiyle başlar; initial null: bütün adımların sırası modelde yok",
       "required": [
         "nodes",
         "edges"

@@ -7,7 +7,8 @@
  * elements, the shape Payanda read before the view existed (payanda_mvp/davranis.py, of which this
  * is the port; the golden models pin the equality). An expression that cannot be resolved is not
  * hidden: it shows as "…". An `if`, `while`, `loop` or `for` stays one action node; its condition and
- * the flows of its branches or body are on that node (control, condition, blocks).
+ * the flows of its branches or body are on that node (control, condition, blocks); an entry, do, exit or
+ * effect with such steps inside has them as a block too (entryBlock …).
  *
  * The JSON of an element is made when a flow first needs it (serializing every element of a project is
  * what a full export costs, and a view must not). Only the request's own files (and PayandaCore) are
@@ -380,12 +381,12 @@ final class FlowReader {
 		boolean definition = "ActionDefinition".equals(type(a));
 		List<Map<String, Object>> definitions = new ArrayList<>();
 		if (definition) {
-			for (Map<String, Object> r : all(a.get("ownedSubclassification"))) definitions.addAll(all(r.get("superclassifier")));
+			definitions.addAll(generals(a));
 		} else if (definitionOf(a, "action") != null) {
 			definitions.add(definitionOf(a, "action"));
 		}
 		boolean typed = !definition && !definitions.isEmpty();
-		if (typed) typedBy.addLast(str(a.get("declaredName")) != null ? str(a.get("declaredName")) : String.valueOf(nameOf(definitions.get(0))));
+		if (typed) typedBy.addLast(typed(a, definitions.get(0)));
 		int start = out.set.size();
 		for (Map<String, Object> x : all(a.get("ownedFeature"))) {
 			if ("DecisionNode".equals(type(x)) || firstRef(x.get("guardExpression")) != null) out.conditional = true;
@@ -393,7 +394,7 @@ final class FlowReader {
 		}
 		for (Map<String, Object> d : definitions) {
 			String id = str(d.get("@id"));
-			if (!"ActionDefinition".equals(type(d)) || !out.open.add(id)) continue;
+			if (!out.open.add(id)) continue;
 			int middle = out.set.size();
 			gather(d, out, depth + 1);
 			out.open.remove(id);
@@ -451,8 +452,32 @@ final class FlowReader {
 		return t != null && (names.contains(t.get("ad")) || reads(t.get("a"), names) || reads(t.get("b"), names));
 	}
 
-	/** Names of the typed actions being read, outermost first. */
-	private final ArrayDeque<String> typedBy = new ArrayDeque<>();
+	/** An action typed by a definition: its name and the ids of that definition and those it specializes. */
+	private record Typed(String name, Set<String> definitions) { }
+
+	/** The typed actions being read, outermost first. */
+	private final ArrayDeque<Typed> typedBy = new ArrayDeque<>();
+
+	private Typed typed(Map<String, Object> usage, Map<String, Object> definition) {
+		Set<String> ids = new HashSet<>();
+		closure(definition, ids);
+		String own = str(usage.get("declaredName"));
+		return new Typed(own != null && !own.isEmpty() ? own : String.valueOf(nameOf(definition)), ids);
+	}
+
+	private void closure(Map<String, Object> definition, Set<String> ids) {
+		if (!ids.add(str(definition.get("@id")))) return;
+		for (Map<String, Object> g : generals(definition)) closure(g, ids);
+	}
+
+	/** The action definitions this one specializes. */
+	private List<Map<String, Object>> generals(Map<String, Object> definition) {
+		List<Map<String, Object>> out = new ArrayList<>();
+		for (Map<String, Object> r : all(definition.get("ownedSubclassification"))) {
+			for (Map<String, Object> g : all(r.get("superclassifier"))) if ("ActionDefinition".equals(type(g))) out.add(g);
+		}
+		return out;
+	}
 
 	/**
 	 * The path of a name written in an action definition. The definition's own attributes and parameters are those of
@@ -466,9 +491,16 @@ final class FlowReader {
 		Map<String, Object> x = chain.isEmpty() ? el : get(chain.get(0));
 		for (int i = 0; i < 24 && x != null; i++) {
 			x = get(firstRef(x.get("owner")));
-			if (x == null) return path;
-			if ("ActionDefinition".equals(type(x))) return String.join(".", typedBy) + "." + path;
-			if ("PartDefinition".equals(type(x))) return path;
+			if (x == null || "PartDefinition".equals(type(x))) return path;
+			if (!"ActionDefinition".equals(type(x))) continue;
+			// the innermost action of that definition: a step may set a name of the definition it is written in
+			List<String> names = new ArrayList<>();
+			int length = 0;
+			for (Typed t : typedBy) {
+				names.add(t.name());
+				if (t.definitions().contains(str(x.get("@id")))) length = names.size();
+			}
+			return length == 0 ? path : String.join(".", names.subList(0, length)) + "." + path;
 		}
 		return path;
 	}
@@ -478,18 +510,101 @@ final class FlowReader {
 	 * certain afterwards: then only the names of all its targets are put, at `conditionalKey`, once each. The same when
 	 * one is set through a parameter; the unknown name `…` then ends the list: any value may have changed.
 	 */
-	private void putAssigns(Map<String, Object> to, String assignsKey, String conditionalKey, Map<String, Object> a) {
+	private Assigned putAssigns(Map<String, Object> to, String assignsKey, String conditionalKey, Map<String, Object> a) {
 		Assigned found = new Assigned();
 		gather(a, found, 0);
-		if (found.set.isEmpty()) return;
+		if (found.set.isEmpty()) return found;
 		if (!found.conditional && !found.elsewhere) {
 			to.put(assignsKey, found.set);
-			return;
+			return found;
 		}
 		Set<String> targets = new LinkedHashSet<>();
 		for (Map<String, Object> one : found.set) targets.add(String.valueOf(one.get("target")));
 		if (found.elsewhere) targets.add(UNKNOWN);
 		to.put(conditionalKey, new ArrayList<>(targets));
+		return found;
+	}
+
+	// ── the inside of entry, do, exit and effect ─────────────────────────────
+
+	/** Where the steps of an action are written, and the typed actions passed on the way there. */
+	private record Body(Map<String, Object> element, List<Typed> through) { }
+
+	/** The bodies an action runs: its own, that of the action it refers to, those of its definition and what that specializes. */
+	private void bodies(Map<String, Object> a, List<Typed> through, List<Body> out, Set<String> open) {
+		if (a == null || !open.add(str(a.get("@id")))) return;
+		Map<String, Object> rs = get(firstRef(a.get("ownedReferenceSubsetting")));
+		if (rs != null) {
+			Map<String, Object> to = get(firstRef(rs.get("referencedFeature")));
+			if (to != null && ACTION_TYPES.contains(type(to))) bodies(to, through, out, open);
+			return;
+		}
+		boolean definition = "ActionDefinition".equals(type(a));
+		Map<String, Object> d = definition ? null : definitionOf(a, "action");
+		List<Typed> inside = through;
+		if (d != null) {
+			inside = new ArrayList<>(through);
+			inside.add(typed(a, d));
+		}
+		if (CONTROL_ACTIONS.containsKey(type(a)) || hasBody(a)) out.add(new Body(a, inside));
+		if (d != null) bodies(d, inside, out, open);
+		if (definition) for (Map<String, Object> g : generals(a)) bodies(g, inside, out, open);
+	}
+
+	/** Set while a block is read when some of its steps could not be put in it. */
+	private boolean incomplete;
+
+	/**
+	 * Assignments of entry, do, exit or effect and, when they are conditional, the steps of the action as a block
+	 * (`<key>Block`, ids `<owner>.<key>.…`): what decides can then be followed. No block when it would not tell all:
+	 * something is set through a parameter or under an unknown name, a condition cannot be read, or the steps are in
+	 * more than one place (own body and definition), whose order the model does not give.
+	 */
+	private void putAction(Map<String, Object> to, String key, Map<String, Object> a) {
+		Assigned found = putAssigns(to, key + "Assigns", key + "Conditional", a);
+		if (!found.conditional || found.elsewhere || found.set.isEmpty()) return;
+		for (Map<String, Object> one : found.set) if (String.valueOf(one.get("target")).contains(UNKNOWN)) return;
+		List<Body> bodies = new ArrayList<>();
+		bodies(a, List.of(), bodies, new HashSet<>());
+		if (bodies.size() != 1) return;
+		Body body = bodies.get(0);
+		incomplete = false;
+		typedBy.addAll(body.through());
+		Set<String> open = new HashSet<>();
+		open.add(str(body.element().get("@id")));
+		Map<String, Object> block = steps(body.element(), to.get("id") + "." + key + ".", 0, open);
+		for (int i = 0; i < body.through().size(); i++) typedBy.removeLast();
+		if (!incomplete && settle(block)) to.put(key + "Block", block);
+	}
+
+	/**
+	 * Clears `initial` where some step is not reached from it (their order is not in the model), in inner blocks too.
+	 * False when a condition or trigger could not be read.
+	 */
+	@SuppressWarnings("unchecked")
+	private static boolean settle(Map<String, Object> block) {
+		List<Map<String, Object>> nodes = (List<Map<String, Object>>) block.get("nodes");
+		List<Map<String, Object>> edges = (List<Map<String, Object>>) block.get("edges");
+		for (Map<String, Object> n : nodes) {
+			if (unread(n, "condition") || unread(n, "until") || unread(n, "sequence")) return false;
+			Map<String, Object> inner = asMap(n.get("blocks"));
+			if (inner != null) for (Object b : inner.values()) if (!settle(asMap(b))) return false;
+		}
+		for (Map<String, Object> e : edges) if (unread(e, "guard") || unread(e, "trigger")) return false;
+		Set<Object> reached = new HashSet<>();
+		ArrayDeque<Object> next = new ArrayDeque<>();
+		if (block.get("initial") != null) next.add(block.get("initial"));
+		while (!next.isEmpty()) {
+			Object id = next.remove();
+			if (!reached.add(id)) continue;
+			for (Map<String, Object> e : edges) if (id.equals(e.get("from"))) next.add(e.get("to"));
+		}
+		if (reached.size() < nodes.size()) block.put("initial", null);
+		return true;
+	}
+
+	private static boolean unread(Map<String, Object> m, String key) {
+		return m.get(key) != null && m.get(key).toString().contains(UNKNOWN);
 	}
 
 	private String assignTarget(Map<String, Object> a) {
@@ -662,33 +777,47 @@ final class FlowReader {
 	private void block(Map<String, Object> blocks, String key, Object ref, String nid, int depth, Set<String> open) {
 		Map<String, Object> action = get(firstRef(ref));
 		if (action == null) return;
+		Map<String, Object> body = action, d = definitionOf(action, "action");
+		if (!CONTROL_ACTIONS.containsKey(type(action))) {
+			List<Body> written = new ArrayList<>();
+			bodies(action, List.of(), written, new HashSet<>());
+			if (!hasBody(action) && d != null && hasBody(d)) body = d;
+			if (written.size() > 1 || (written.size() == 1 && written.get(0).element() != body)) incomplete = true;
+			if (!open.add(str(body.get("@id")))) {
+				incomplete = true;
+				return;
+			}
+		}
+		if (d != null) typedBy.addLast(typed(action, d));
+		blocks.put(key, steps(body, nid + "." + key + ".", depth, open));
+		if (d != null) typedBy.removeLast();
+		if (!CONTROL_ACTIONS.containsKey(type(action))) open.remove(str(body.get("@id")));
+	}
+
+	/** The steps of a body as a block; an `if` or a loop is a block of that one node. */
+	private Map<String, Object> steps(Map<String, Object> body, String prefix, int depth, Set<String> open) {
 		List<Map<String, Object>> nodes = new ArrayList<>(), edges = new ArrayList<>();
-		String prefix = nid + "." + key + ".", initial;
-		if (CONTROL_ACTIONS.containsKey(type(action))) {
-			String text = str(action.get("declaredName"));
+		String initial;
+		if (CONTROL_ACTIONS.containsKey(type(body))) {
+			String text = str(body.get("declaredName"));
 			initial = prefix + (text != null && !text.isEmpty() ? text : "action1");
 			Map<String, Object> node = new LinkedHashMap<>();
 			node.put("id", initial);
-			String label = actionText(action);
+			String label = actionText(body);
 			node.put("name", label != null && !label.isEmpty() ? label : "action");
 			node.put("kind", "action");
-			node.put("type", nameOf(definitionOf(action, "action")));
+			node.put("type", nameOf(definitionOf(body, "action")));
 			node.put("parent", null);
-			control(node, action, CONTROL_ACTIONS.get(type(action)), depth, open);
+			control(node, body, CONTROL_ACTIONS.get(type(body)), depth, open);
 			nodes.add(node);
 		} else {
-			Map<String, Object> d = hasBody(action) ? null : definitionOf(action, "action");
-			Map<String, Object> body = d != null && hasBody(d) ? d : action;
-			String id = str(body.get("@id"));
-			if (!open.add(id)) return;
 			initial = read(body, "action", nodes, edges, new HashMap<>(), null, prefix, depth, open);
-			open.remove(id);
 		}
 		Map<String, Object> out = new LinkedHashMap<>();
 		out.put("initial", initial);
 		out.put("nodes", nodes);
 		out.put("edges", edges);
-		blocks.put(key, out);
+		return out;
 	}
 
 	/** `prefix` starts the ids of this body's nodes; `open`: the bodies being read, so that none contains itself. */
@@ -732,7 +861,7 @@ final class FlowReader {
 					Map<String, Object> part = get(firstRef(m.get(p[1])));
 					String text = actionText(part);
 					if (text != null && !text.isEmpty()) node.put(p[0], text);
-					putAssigns(node, p[0] + "Assigns", p[0] + "Conditional", part);
+					putAction(node, p[0], part);
 				}
 			}
 			if ("action".equals(nk)) {
@@ -819,7 +948,7 @@ final class FlowReader {
 		e.put("effect", actionText(effect));
 		Map<String, Object> guardTree = guard != null ? tree(guard, 0) : null;
 		if (guardTree != null) e.put("guardExpr", guardTree);
-		putAssigns(e, "effectAssigns", "effectConditional", effect);
+		putAction(e, "effect", effect);
 		edges.add(e);
 	}
 

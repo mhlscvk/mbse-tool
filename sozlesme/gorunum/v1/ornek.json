@@ -95,7 +95,58 @@
               "entry": "baslat",
               "entryConditional": [
                 "sicaklik"
-              ]
+              ],
+              "entryBlock": {
+                "initial": "calisiyor.entry.soguksa",
+                "nodes": [
+                  {
+                    "id": "calisiyor.entry.soguksa",
+                    "name": "soguksa",
+                    "kind": "action",
+                    "type": null,
+                    "parent": null,
+                    "control": "if",
+                    "condition": "sicaklik < 18",
+                    "conditionExpr": {
+                      "k": "cift",
+                      "isl": "<",
+                      "a": {
+                        "k": "ad",
+                        "ad": "sicaklik"
+                      },
+                      "b": {
+                        "k": "sabit",
+                        "v": 18
+                      }
+                    },
+                    "blocks": {
+                      "then": {
+                        "initial": "calisiyor.entry.soguksa.then.action1",
+                        "nodes": [
+                          {
+                            "id": "calisiyor.entry.soguksa.then.action1",
+                            "name": "assign sicaklik := 18",
+                            "kind": "action",
+                            "type": null,
+                            "parent": null,
+                            "assigns": [
+                              {
+                                "target": "sicaklik",
+                                "value": {
+                                  "k": "sabit",
+                                  "v": 18
+                                }
+                              }
+                            ]
+                          }
+                        ],
+                        "edges": []
+                      }
+                    }
+                  }
+                ],
+                "edges": []
+              }
             }
           ],
           "edges": [

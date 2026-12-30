@@ -558,6 +558,42 @@ check((await waitReady()).status === 'ok', 'service healthy after library-name c
   check(targets(w.doAssigns) === 'own.pair.left' && !('doConditional' in w), 'typed action: an item of its own is not a parameter', JSON.stringify(w));
 }
 
+// The steps of an entry / do / exit / effect with conditional assignments: a block next to the list of targets.
+{
+  const content = `package E5 {
+    action def Decide { attribute n : ScalarValues::Integer; first start; then assign n := 1; then if n > 0 { assign n := 2; } }
+    action def Outer { attribute x : ScalarValues::Integer; action step : Decide { assign x := 1; } }
+    part def P { attribute n : ScalarValues::Integer; attribute ok : ScalarValues::Boolean;
+      action other { assign n := 0; if ok { assign n := 1; } }
+      exhibit state s { entry; then a;
+        state a { entry action eval { first start; then assign n := 0; then action loop1 while n < 3 { assign n := n + 1; }
+            then if ok { assign n := 7; } else { assign n := 8; } }
+          do action typed : Decide; exit other; }
+        state b { entry action plain { assign n := 1; } do action far { in ref p : P; if ok { assign p.n := 1; } }
+          exit action both : Decide { if ok { assign n := 5; } } }
+        state c { entry action nested : Outer; }
+        transition first a do action eff { if ok { assign n := 4; } } then b; transition first b then c; } } }`;
+  const v = await parse([{ name: 'e5.sysml', content }], { view: true });
+  const flow = v.partDefinitions?.find(p => p.name === 'P')?.flows.find(f => f.name === 's') ?? { nodes: [], edges: [] };
+  const [a, b, c] = ['a', 'b', 'c'].map(id => flow.nodes.find(x => x.id === id) ?? {});
+  const ids = block => (block?.nodes ?? []).map(n => n.id).sort().join();
+  const e = a.entryBlock, loop = e?.nodes.find(n => n.control === 'while'), choice = e?.nodes.find(n => n.control === 'if');
+  check(v.status === 'ok' && a.entryConditional?.join() === 'n' && e?.initial === 'a.entry.start' && e.nodes.length === 4 && e.edges.length === 3
+    && loop?.id === 'a.entry.loop1' && loop.blocks.body.nodes[0].assigns[0].target === 'n' && loop.blocks.body.nodes[0].id.startsWith('a.entry.loop1.body.')
+    && choice?.blocks.then.nodes[0].assigns[0].value.v === 7 && choice.blocks.else.nodes[0].assigns[0].value.v === 8,
+    'entry block: assignments, loop and if as steps', JSON.stringify([v.issues, a]));
+  const typedIf = a.doBlock?.nodes.find(n => n.control === 'if');
+  check(a.doConditional?.join() === 'typed.n' && a.doBlock?.nodes.some(n => n.assigns?.[0].target === 'typed.n') && typedIf?.conditionExpr.a.ad === 'typed.n'
+    && typedIf.blocks.then.nodes[0].assigns[0].target === 'typed.n', 'do block: steps of the definition, under the name of the action', JSON.stringify(a.doBlock));
+  check(a.exitBlock?.nodes.length === 2 && a.exitBlock.initial === null, 'exit block: a referred action; no order in the model, no first step', JSON.stringify(a.exitBlock));
+  const eff = flow.edges.find(x => x.effect);
+  check(eff?.effectConditional?.join() === 'n' && ids(eff.effectBlock).startsWith(`${eff.id}.effect.`), 'effect block', JSON.stringify(eff));
+  check(b.entryAssigns && !('entryBlock' in b) && b.doConditional?.includes('…') && !('doBlock' in b) && b.exitConditional && !('exitBlock' in b),
+    'no block: certain assignments, one through a parameter, steps in two places', JSON.stringify(b));
+  check(c.entryConditional?.includes('nested.x') && c.entryConditional.includes('nested.step.n'),
+    'typed action in a definition: a name of the outer definition keeps its own path', JSON.stringify(c));
+}
+
 // Assignments of entry / do / exit / effect: only when they always run (no if, loop, decide or guard inside); the text stays.
 {
   const content = `package E2 { part def P {

@@ -176,6 +176,8 @@ describe('getEngineeringView', () => {
     expect(await calls('0.63.1+r5', withOne('edges', 'effectAssigns'))).toBe(1);
     expect(await calls('0.63.1+r5', withOne('nodes', 'entry', 'ilk'))).toBe(1);
     expect(await calls('0.63.1+r5', withOne('edges', 'effect', null))).toBe(0);
+    expect(await calls('0.63.1+r6', withOne('nodes', 'entryConditional', ['x']))).toBe(1);
+    expect(await calls('0.63.1+r6', plain)).toBe(0);
     expect(await calls(`0.63.1+r${VIEW_EXPORTER_REVISION}`, stored)).toBe(0);
   });
 
@@ -252,7 +254,7 @@ describe('storedUnmappedFor', () => {
   it('knows which ViewExporter.java the revision stands for (raise VIEW_EXPORTER_REVISION, then update the hash)', () => {
     const source = readFileSync(new URL('../../../sysml-pilot/src/com/systemodel/pilot/ViewExporter.java', import.meta.url), 'utf-8');
     expect([VIEW_EXPORTER_REVISION, sha(source.replace(/\r\n/g, '\n'))])
-      .toEqual([6, '97c91b4ba538b9e8606382a96398624407dcb9a9ef755b46c64e3b0bed2db63f']);
+      .toEqual([7, '97c91b4ba538b9e8606382a96398624407dcb9a9ef755b46c64e3b0bed2db63f']);
   });
 });
 
