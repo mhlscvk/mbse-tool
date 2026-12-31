@@ -43,6 +43,7 @@
     "err_send_lock_request": "Kilit isteği gönderilemedi",
     "save_failed": "Kaydedilemedi",
     "unsaved": "Henüz kaydedilmedi",
+    "changed_by_other": "Bu dosyayı başkası değiştirdi. Metniniz ekranda duruyor ama kaydedilmedi; sayfadan çıkarsanız kaybolur. Onların sürümünü görmek için metninizi kopyalayıp sayfayı yenileyin. Kaydet, onların sürümünün yerine sizinkini yazar.",
     "err_save": "Kaydedilemedi",
     "confirm_save_and_check_in": "Değişiklikler kaydedilip \"{{element}}\" iade edilsin mi?\n\nKaydedip iade etmek için Tamam'a, düzenlemeye devam etmek için İptal'e tıklayın.",
     "lock_user_unknown": "başkası",

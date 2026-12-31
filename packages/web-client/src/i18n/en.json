@@ -43,6 +43,7 @@
     "err_send_lock_request": "Failed to send lock request",
     "save_failed": "Not saved",
     "unsaved": "Not saved yet",
+    "changed_by_other": "Someone else changed this file. Your text is still on screen but is not saved, and is lost if you leave the page. To see their version, copy your text and reload the page. Save replaces their version with yours.",
     "err_save": "Save failed",
     "confirm_save_and_check_in": "Save changes and check in \"{{element}}\"?\n\nClick OK to save & check in, or Cancel to keep editing.",
     "lock_user_unknown": "other",

@@ -15,7 +15,7 @@ import { confirmDialog } from '../components/ConfirmDialog.js';
 import { useLocalStorage } from '../hooks/useLocalStorage.js';
 import { useIsMobile } from '../hooks/useIsMobile.js';
 import { usePartNumberCheck } from '../hooks/usePartNumberCheck.js';
-import { useFileSaves } from '../hooks/useFileSaves.js';
+import { FileChangedError, useFileSaves } from '../hooks/useFileSaves.js';
 import { useAuthStore } from '../store/auth.js';
 import { useTheme } from '../store/theme.js';
 import { useRecentFilesStore } from '../store/recent-files.js';
@@ -47,9 +47,10 @@ function FileEditor({ projectId, fileId }: { projectId?: string; fileId?: string
 
   // Part numbers are checked after the save, on their own: the save neither waits nor fails for them.
   const { report: partNumbers, check: checkPartNumbers } = usePartNumberCheck(projectId, fileId);
-  const { status: saveStatus, loaded, edited, saveNow } = useFileSaves(async (text) => {
+  const lastUpdatedAt = useRef<string | null>(null); // the version on the server that this page knows
+  const { status: saveStatus, loaded, reread, edited, saveNow } = useFileSaves(async (text) => {
     if (!projectId || !fileId) return;
-    await api.files.update(projectId, fileId, text);
+    lastUpdatedAt.current = (await api.files.update(projectId, fileId, text)).updatedAt;
     checkPartNumbers();
   });
   const saving = saveStatus === 'saving';
@@ -460,6 +461,7 @@ function FileEditor({ projectId, fileId }: { projectId?: string; fileId?: string
         setFile(f);
         setContent(f.content);
         loaded(f.content);
+        lastUpdatedAt.current = f.updatedAt;
         diagramClient.sendText(`file://${fileId}`, f.content, viewType, showInherited);
         // Restore AI change highlighting if preAiContent was persisted
         const savedPreAi = sessionStorage.getItem(`systemodel:ai-pre:${fileId}`);
@@ -532,7 +534,7 @@ function FileEditor({ projectId, fileId }: { projectId?: string; fileId?: string
       await api.elementLocks.checkIn(projectId, fileId, elementName);
       setLocks(prev => prev.filter(l => l.elementName !== elementName));
     } catch (e) {
-      setNotice(e instanceof Error ? e.message : tr('editor.err_check_in'));
+      setNotice(e instanceof FileChangedError ? tr('editor.changed_by_other') : e instanceof Error ? e.message : tr('editor.err_check_in'));
     }
   };
 
@@ -547,26 +549,26 @@ function FileEditor({ projectId, fileId }: { projectId?: string; fileId?: string
   };
 
   // Poll for file changes by other users (check updatedAt timestamp)
-  const lastUpdatedAt = useRef<string | null>(null);
   useEffect(() => {
     if (!projectId || !fileId || !isStartupProject) return;
-    // Set initial timestamp
-    if (file) lastUpdatedAt.current = file.updatedAt;
-
     const poll = setInterval(async () => {
       // Don't reload while user is actively editing (has locks)
       const hasMyLocks = locks.some(l => l.lockedBy === currentUserId);
       if (hasMyLocks) return;
 
       try {
+        const known = lastUpdatedAt.current;
         const latest = await api.files.get(projectId, fileId);
-        if (!openRef.current) return;
-        if (lastUpdatedAt.current && latest.updatedAt !== lastUpdatedAt.current) {
-          // File was updated by another user — reload content
+        // Nothing new, or this page saved or loaded meanwhile and the answer is older than that
+        if (!openRef.current || !known || lastUpdatedAt.current !== known || latest.updatedAt === known) return;
+        const next = reread(latest.content);
+        if (next === 'keep') {
+          lastUpdatedAt.current = latest.updatedAt;
+          setNotice(tr('editor.changed_by_other'));
+        } else if (next === 'show') {
           lastUpdatedAt.current = latest.updatedAt;
           setFile(latest);
           setContent(latest.content);
-          loaded(latest.content);
           diagramClient.sendText(`file://${fileId}`, latest.content, viewType, showInherited);
         }
       } catch { /* ignore */ }
@@ -644,6 +646,7 @@ function FileEditor({ projectId, fileId }: { projectId?: string; fileId?: string
       setFile(f);
       setContent(f.content);
       loaded(f.content);
+      lastUpdatedAt.current = f.updatedAt;
       checkPartNumbers();
       // Use executeEdits to preserve undo stack (Ctrl+Z works)
       monacoRef.current?.setContentWithUndo(f.content);
@@ -830,7 +833,7 @@ function FileEditor({ projectId, fileId }: { projectId?: string; fileId?: string
     if (!projectId || !fileId || (readOnly && !hasLocks)) return;
     setNotice('');
     try {
-      await saveNow(content);
+      await saveNow(content, true);
     } catch (e) {
       setNotice(e instanceof Error ? e.message : tr('editor.err_save'));
     }
