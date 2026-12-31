@@ -8,7 +8,7 @@ import { useI18nStore } from '../store/i18n.js';
 import { useIsMobile } from '../hooks/useIsMobile.js';
 import Header from '../components/Layout/Header.js';
 import ShareDialog from '../components/Projects/ShareDialog.js';
-import { confirmDialog } from '../components/ConfirmDialog.js';
+import { chooseDialog, confirmDialog, promptDialog } from '../components/ConfirmDialog.js';
 import { plmProjectUrl } from '../config/payanda.js';
 import { loadEditor, preloadEditorWhenIdle } from './lazy-pages.js';
 import type { Project, SysMLFile, Startup, ProjectType, ProjectShareInvitation, ProjectShareAwaiting } from '@systemodel/shared-types';
@@ -228,7 +228,7 @@ export default function ProjectsPage() {
 
   const createFile = async () => {
     if (!selectedProject) return;
-    const baseName = prompt(tr('projects.prompt_file_name'));
+    const baseName = await promptDialog({ message: tr('projects.prompt_file_name') });
     if (!baseName || !baseName.trim()) return;
     // Strip any extension the user typed — backend enforces .sysml anyway
     let name = baseName.trim().replace(/\.sysml$/i, '');
@@ -298,7 +298,7 @@ export default function ProjectsPage() {
   // ─── Project actions ─────────────────────────────────────────────────────
 
   const createSubproject = async (parent: Project) => {
-    const name = prompt(tr('projects.prompt_subproject_name'));
+    const name = await promptDialog({ message: tr('projects.prompt_subproject_name') });
     if (!name?.trim()) return;
     try {
       await api.projects.create(name.trim(), undefined, parent.id);
@@ -310,7 +310,7 @@ export default function ProjectsPage() {
   };
 
   const renameProject = async (project: Project) => {
-    const newName = prompt(tr('projects.prompt_rename_project'), project.name);
+    const newName = await promptDialog({ message: tr('projects.prompt_rename_project'), value: project.name });
     if (!newName || newName === project.name) return;
     try {
       const updated = await api.projects.rename(project.id, newName.trim());
@@ -449,12 +449,8 @@ export default function ProjectsPage() {
     if (!selectedProject) return;
     const targets = collectProjects(projects).filter((tt) => tt.id !== selectedProject.id);
     if (targets.length === 0) { setError(tr('projects.err_no_other_projects')); return; }
-    const choice = prompt(
-      tr('projects.prompt_move_header') + '\n' + targets.map((tt, i) => `  ${i + 1}. ${tt.label}`).join('\n') + '\n\n' + tr('projects.prompt_enter_number'),
-    );
-    if (!choice) return;
-    const idx = parseInt(choice, 10) - 1;
-    if (isNaN(idx) || idx < 0 || idx >= targets.length) { setError(tr('projects.err_invalid_selection')); return; }
+    const idx = await chooseDialog({ message: tr('projects.prompt_move_header'), options: targets.map((tt) => tt.label) });
+    if (idx === null) return;
     try {
       await api.files.move(selectedProject.id, file.id, targets[idx].id);
       setFiles((prev) => prev.filter((f) => f.id !== file.id));
@@ -467,7 +463,7 @@ export default function ProjectsPage() {
     if (!selectedProject) return;
     // Show current base name (without .sysml) for editing
     const currentBase = file.name.replace(/\.sysml$/i, '');
-    const newBase = prompt(tr('projects.prompt_rename_file'), currentBase);
+    const newBase = await promptDialog({ message: tr('projects.prompt_rename_file'), value: currentBase });
     if (!newBase || !newBase.trim()) return;
     let name = newBase.trim().replace(/\.sysml$/i, '');
     const dotIdx = name.lastIndexOf('.');
@@ -516,12 +512,8 @@ export default function ProjectsPage() {
     // Only show user-owned (non-system) projects as targets
     const userProjects = collectProjects(projects.filter(p => !p.isSystem));
     if (userProjects.length === 0) { setError(tr('projects.err_create_project_first')); return; }
-    const choice = prompt(
-      tr('projects.prompt_copy_header') + '\n' + userProjects.map((tt, i) => `  ${i + 1}. ${tt.label}`).join('\n') + '\n\n' + tr('projects.prompt_enter_number'),
-    );
-    if (!choice) return;
-    const idx = parseInt(choice, 10) - 1;
-    if (isNaN(idx) || idx < 0 || idx >= userProjects.length) { setError(tr('projects.err_invalid_selection')); return; }
+    const idx = await chooseDialog({ message: tr('projects.prompt_copy_header'), options: userProjects.map((tt) => tt.label) });
+    if (idx === null) return;
     try {
       // Read the file content, then create a copy in the target project
       const sourceFile = await api.files.get(selectedProject.id, file.id);

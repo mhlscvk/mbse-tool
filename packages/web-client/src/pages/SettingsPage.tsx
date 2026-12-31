@@ -2,7 +2,7 @@ import React, { useState, useEffect, useCallback } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import Header from '../components/Layout/Header.js';
-import { confirmDialog } from '../components/ConfirmDialog.js';
+import { confirmDialog, promptDialog } from '../components/ConfirmDialog.js';
 import { formatDate, formatDateTime } from '../utils/locale.js';
 import { api, type McpTokenInfo, type McpTokenCreated, type BugReportInfo, type StartupInvitation, type OAuthConnection } from '../services/api-client.js';
 import type { AiKeyInfo } from '../services/api-client.js';
@@ -944,7 +944,7 @@ function StartupsSection() {
   };
 
   const renameStartup = async (s: Startup) => {
-    const name = prompt(tr('settings.prompt_rename_enterprise'), s.name);
+    const name = await promptDialog({ message: tr('settings.prompt_rename_enterprise'), value: s.name });
     if (!name || name === s.name) return;
     try {
       const updated = await api.startups.update(s.id, { name: name.trim() });

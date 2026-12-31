@@ -1,10 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { act, cleanup, createEvent, fireEvent, render, screen } from '@testing-library/react';
 import { MemoryRouter, useNavigate } from 'react-router-dom';
 
 vi.mock('react-i18next', () => ({ useTranslation: () => ({ t: (k: string) => k }) }));
 
-import { confirmDialog, ConfirmDialogHost } from './ConfirmDialog';
+import { chooseDialog, confirmDialog, ConfirmDialogHost, promptDialog } from './ConfirmDialog';
 
 const action = vi.fn();
 const pageKeys = vi.fn();
@@ -87,6 +87,15 @@ describe('confirmDialog', () => {
     expect(action).not.toHaveBeenCalled();
   });
 
+  it('the second click of a double click on OK does not reach the page below', async () => {
+    await ask();
+    await click(ok());
+    await click(screen.getByText('sil'), 2);
+    closed();
+    await click(screen.getByText('sil'));
+    expect(screen.getByRole('alertdialog')).toBeInTheDocument();
+  });
+
   it('refuses a second question while one is open', async () => {
     await ask();
     await expect(confirmDialog({ message: 'x' })).resolves.toBe(false);
@@ -112,5 +121,88 @@ describe('confirmDialog', () => {
     const error = vi.spyOn(console, 'error').mockImplementation(() => {});
     await expect(confirmDialog({ message: 'x' })).resolves.toBe(false);
     expect(error).toHaveBeenCalled();
+  });
+});
+
+describe('promptDialog and chooseDialog', () => {
+  const answers = vi.fn();
+  const open = async (question: () => Promise<unknown>) => {
+    answers.mockReset();
+    render(<MemoryRouter><button>aç</button><ConfirmDialogHost /></MemoryRouter>);
+    screen.getByText('aç').focus();
+    await act(async () => { void question().then(answers); });
+  };
+  const text = () => screen.getByRole<HTMLInputElement>('textbox');
+
+  it('starts with the current name selected and returns the text as typed', async () => {
+    await open(() => promptDialog({ message: 'Yeni ad:', value: 'Eski' }));
+    expect(screen.getByRole('dialog')).toHaveAccessibleName('Yeni ad:');
+    expect(text()).toHaveAccessibleName('Yeni ad:');
+    expect(text()).toHaveFocus();
+    expect([text().value, text().selectionStart, text().selectionEnd]).toEqual(['Eski', 0, 4]);
+    fireEvent.change(text(), { target: { value: ' Yeni ' } });
+    expect(answers).not.toHaveBeenCalled();
+    await click(ok());
+    expect(answers.mock.calls).toEqual([[' Yeni ']]);
+    expect(screen.getByText('aç')).toHaveFocus();
+  });
+
+  it('tells an empty text from Cancel, as prompt() does', async () => {
+    await open(() => promptDialog({ message: 'Ad:' }));
+    await click(ok());
+    expect(answers).toHaveBeenLastCalledWith('');
+    cleanup();
+    await open(() => promptDialog({ message: 'Ad:' }));
+    await act(async () => { fireEvent.keyDown(text(), { key: 'Escape' }); });
+    expect(answers).toHaveBeenLastCalledWith(null);
+  });
+
+  it.each([['composing', { isComposing: true }], ['Safari, just after composing', { keyCode: 229 }]])(
+    'keys of an input method are not answers (%s)', async (_name, extra) => {
+      await open(() => promptDialog({ message: 'Ad:', value: 'ğ' }));
+      // Cancelled: the browser does not submit the form.
+      expect(fireEvent.keyDown(text(), { key: 'Enter', ...extra })).toBe(false);
+      await act(async () => { fireEvent.keyDown(text(), { key: 'Escape', ...extra }); });
+      expect(screen.getByRole('dialog')).toBeInTheDocument();
+      expect(fireEvent.keyDown(text(), { key: 'Enter' })).toBe(true);
+    });
+
+  it('lets the mouse place the caret in the text, and Tab goes round', async () => {
+    await open(() => promptDialog({ message: 'Ad:' }));
+    const press = createEvent.mouseDown(text());
+    fireEvent(text(), press);
+    expect(press.defaultPrevented).toBe(false);
+    for (const next of [cancel(), ok(), text()]) {
+      fireEvent.keyDown(document.activeElement!, { key: 'Tab' });
+      expect(next).toHaveFocus();
+    }
+    fireEvent.keyDown(text(), { key: 'Tab', shiftKey: true });
+    expect(ok()).toHaveFocus();
+  });
+
+  it('gives the index of the chosen option; nothing is chosen at first', async () => {
+    await open(() => chooseDialog({ message: 'Nereye:', options: ['A', 'B', 'B'] }));
+    expect(screen.getByRole('radiogroup')).toHaveAccessibleName('Nereye:');
+    const options = screen.getAllByRole<HTMLInputElement>('radio');
+    expect(options.map((o) => o.checked)).toEqual([false, false, false]);
+    expect(options[0]).toHaveFocus();
+    expect(ok()).toBeDisabled();
+    await act(async () => { fireEvent.submit(screen.getByRole('dialog')); });
+    expect(answers).not.toHaveBeenCalled();
+    await click(options[2]);
+    expect(options[2]).toHaveFocus();
+    // One Tab stop for the list: the chosen option.
+    for (const next of [cancel(), ok(), options[2]]) {
+      fireEvent.keyDown(document.activeElement!, { key: 'Tab' });
+      expect(next).toHaveFocus();
+    }
+    await click(ok());
+    expect(answers.mock.calls).toEqual([[2]]);
+  });
+
+  it('is null when the list is cancelled', async () => {
+    await open(() => chooseDialog({ message: 'Nereye:', options: ['A'] }));
+    await click(cancel());
+    expect(answers.mock.calls).toEqual([[null]]);
   });
 });
