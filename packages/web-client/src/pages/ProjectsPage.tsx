@@ -1,5 +1,5 @@
 import React, { useEffect, useState, useRef, useCallback } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useLocation, useNavigate } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { api } from '../services/api-client.js';
 import { useAuthStore } from '../store/auth.js';
@@ -10,6 +10,7 @@ import Header from '../components/Layout/Header.js';
 import ShareDialog from '../components/Projects/ShareDialog.js';
 import { plmProjectUrl } from '../config/payanda.js';
 import { loadEditor, preloadEditorWhenIdle } from './lazy-pages.js';
+import type { OpenedPlanProject } from './NewPlanProjectPage.js';
 import type { Project, SysMLFile, Startup, ProjectType, ProjectShareInvitation, ProjectShareAwaiting } from '@systemodel/shared-types';
 
 // ─── Context Menu ────────────────────────────────────────────────────────────
@@ -85,6 +86,7 @@ function MoreButton({ label, color, onOpen, style }: {
 
 export default function ProjectsPage() {
   const navigate = useNavigate();
+  const location = useLocation();
   const user = useAuthStore((s) => s.user);
   const isAdmin = user?.role === 'admin';
   const t = useTheme();
@@ -97,6 +99,7 @@ export default function ProjectsPage() {
   const [creating, setCreating] = useState(false);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
+  const [notice, setNotice] = useState('');
   const [contextMenu, setContextMenu] = useState<ContextMenuState | null>(null);
   const [collapsed, setCollapsed] = useState<Record<string, boolean>>({});
   const [projectFilter, setProjectFilter] = useState<'all' | 'SYSTEM' | 'STARTUP' | 'USER' | 'SHARED'>('all');
@@ -206,6 +209,18 @@ export default function ProjectsPage() {
       setError(e instanceof Error ? e.message : tr('projects.err_load_files'));
     }
   };
+
+  // Coming from the plan form: open the project it made, or the one this plan already had.
+  useEffect(() => {
+    const opened = location.state as OpenedPlanProject | null;
+    if (loading || !opened?.openProject) return;
+    const project = findProject(projects, opened.openProject);
+    if (project) {
+      selectProject(project);
+      setNotice(tr(opened.created ? 'plan_project.created' : 'plan_project.existing', { name: project.name }));
+    }
+    navigate('.', { replace: true, state: null });
+  }, [loading, location.state]);
 
   const createProject = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -690,6 +705,7 @@ export default function ProjectsPage() {
                 {creating ? '...' : '+'}
               </button>
             </form>
+            {notice && <div role="status" style={{ marginTop: 8, color: t.success, fontSize: 11, overflowWrap: 'anywhere' }}>{notice}</div>}
             {error && (
               <div style={{ marginTop: 8, color: t.error, fontSize: 11, wordBreak: 'break-word' }}>
                 {error}

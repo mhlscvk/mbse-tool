@@ -9,12 +9,13 @@ import BugReportButton from './components/BugReportButton.js';
 import LoginPage from './pages/LoginPage.js';
 import ProjectsPage from './pages/ProjectsPage.js';
 import LandingPage from './pages/LandingPage.js';
-import { loadEditor, loadOAuthConsent, loadSettings, loadTraining } from './pages/lazy-pages.js';
+import { loadEditor, loadNewPlanProject, loadOAuthConsent, loadSettings, loadTraining } from './pages/lazy-pages.js';
 
 const EditorPage = lazy(loadEditor);
 const TrainingPage = lazy(loadTraining);
 const SettingsPage = lazy(loadSettings);
 const OAuthConsentPage = lazy(loadOAuthConsent);
+const NewPlanProjectPage = lazy(loadNewPlanProject);
 
 function PageLoading() {
   const { t } = useTranslation();
@@ -54,6 +55,8 @@ export default function App() {
           <Route path="/" element={<LandingPage />} />
           <Route path="/login" element={<LoginPage />} />
           <Route path="/projects" element={<ProtectedRoute><ProjectsPage /></ProtectedRoute>} />
+          {/* Form opened by a plan's link; handles its own sign-in redirect (keeps ?name=&plan_draft=) */}
+          <Route path="/projects/new" element={<NewPlanProjectPage />} />
           <Route path="/projects/:projectId/files/:fileId" element={<ProtectedRoute><EditorPage /></ProtectedRoute>} />
           <Route path="/settings" element={<ProtectedRoute><SettingsPage /></ProtectedRoute>} />
           <Route path="/training" element={<TrainingPage />} />

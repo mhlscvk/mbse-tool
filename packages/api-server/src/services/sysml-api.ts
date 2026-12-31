@@ -2,7 +2,8 @@
  * Read side of the SysML v2 API (Systems Modeling API and Services 1.0,
  * read-only subset): projects, the single `main` branch, commits, elements,
  * roots and relationships. Response shapes follow the OMG OpenAPI schemas;
- * the additions are `x-systemodel-parse` on commits and standard library
+ * the additions are `x-systemodel-plan-draft` on projects opened from a plan
+ * draft, `x-systemodel-parse` on commits and standard library
  * element summaries from elements/{id} (see sysml-library.ts).
  *
  * Access: listing = projects the caller owns plus projects of startups they
@@ -78,7 +79,10 @@ export function paginate<T>(sorted: T[], key: (t: T) => string, page: Page): Pag
 
 // ── Projects ────────────────────────────────────────────────────────────────
 
-type ProjectRow = { id: string; name: string; description: string | null; createdAt: Date; updatedAt: Date; sysmlUuid: string | null };
+type ProjectRow = {
+  id: string; name: string; description: string | null; createdAt: Date; updatedAt: Date; sysmlUuid: string | null;
+  planDraft?: { draftId: string } | null;
+};
 
 function projectJson(p: ProjectRow) {
   const id = p.sysmlUuid ?? projectUuid(p.id);
@@ -90,10 +94,14 @@ function projectJson(p: ProjectRow) {
     defaultBranch: { '@id': mainBranchUuid(id) },
     description: p.description ?? null,
     name: p.name,
+    ...(p.planDraft ? { 'x-systemodel-plan-draft': p.planDraft.draftId } : {}),
   };
 }
 
-const PROJECT_SELECT = { id: true, name: true, description: true, createdAt: true, updatedAt: true, sysmlUuid: true } as const;
+const PROJECT_SELECT = {
+  id: true, name: true, description: true, createdAt: true, updatedAt: true, sysmlUuid: true,
+  planDraft: { select: { draftId: true } },
+} as const;
 
 /**
  * Backfill of a system field: keeps updatedAt (Prisma's @updatedAt would set it

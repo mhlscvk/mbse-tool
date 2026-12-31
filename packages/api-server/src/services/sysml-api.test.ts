@@ -76,6 +76,13 @@ describe('projects', () => {
     });
   });
 
+  it('shows the plan draft only on a project opened from one', async () => {
+    p.project.findUnique.mockResolvedValue({ ...PROJECT, planDraft: { draftId: 'pd-1' } });
+    expect(await api.getProject(PID, 'u1')).toMatchObject({ '@id': PID, 'x-systemodel-plan-draft': 'pd-1' });
+    p.project.findUnique.mockResolvedValue({ ...PROJECT, planDraft: null });
+    expect(await api.getProject(PID, 'u1')).not.toHaveProperty('x-systemodel-plan-draft');
+  });
+
   it('backfilling the API id (listing, lookup by internal id) keeps updatedAt', async () => {
     const legacy = { ...PROJECT, sysmlUuid: null };
     p.project.findMany.mockResolvedValue([legacy]);
