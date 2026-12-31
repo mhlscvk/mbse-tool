@@ -2,6 +2,7 @@ import React, { useState, useEffect, useCallback } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import Header from '../components/Layout/Header.js';
+import { confirmDialog } from '../components/ConfirmDialog.js';
 import { formatDate, formatDateTime } from '../utils/locale.js';
 import { api, type McpTokenInfo, type McpTokenCreated, type BugReportInfo, type StartupInvitation, type OAuthConnection } from '../services/api-client.js';
 import type { AiKeyInfo } from '../services/api-client.js';
@@ -932,7 +933,7 @@ function StartupsSection() {
   };
 
   const deleteStartup = async (s: Startup) => {
-    if (!confirm(tr('settings.confirm_delete_enterprise', { name: s.name }))) return;
+    if (!(await confirmDialog({ message: tr('settings.confirm_delete_enterprise', { name: s.name }), danger: true }))) return;
     try {
       await api.startups.delete(s.id);
       if (selected?.id === s.id) { setSelected(null); setMembers([]); }
@@ -981,7 +982,7 @@ function StartupsSection() {
   };
 
   const removeMember = async (userId: string, name: string) => {
-    if (!selected || !confirm(tr('settings.confirm_remove_member', { name }))) return;
+    if (!selected || !(await confirmDialog({ message: tr('settings.confirm_remove_member', { name }), danger: true }))) return;
     try {
       await api.startups.members.remove(selected.id, userId);
       await fetchMembers(selected.id);
@@ -991,7 +992,7 @@ function StartupsSection() {
   };
 
   const revokeInvitation = async (invId: string, email: string) => {
-    if (!selected || !confirm(tr('settings.confirm_revoke_invitation', { email }))) return;
+    if (!selected || !(await confirmDialog({ message: tr('settings.confirm_revoke_invitation', { email }), danger: true }))) return;
     try {
       await api.startups.invitations.revoke(selected.id, invId);
       setInvitations(prev => prev.filter(i => i.id !== invId));
@@ -1401,7 +1402,7 @@ function BugReportsSection() {
   };
 
   const deleteReport = async (id: string) => {
-    if (!confirm(tr('settings.confirm_delete_bug_report'))) return;
+    if (!(await confirmDialog({ message: tr('settings.confirm_delete_bug_report'), danger: true }))) return;
     try {
       await api.bugReports.delete(id);
       fetchReports();

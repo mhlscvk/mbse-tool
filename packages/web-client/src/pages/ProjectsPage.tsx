@@ -8,6 +8,7 @@ import { useI18nStore } from '../store/i18n.js';
 import { useIsMobile } from '../hooks/useIsMobile.js';
 import Header from '../components/Layout/Header.js';
 import ShareDialog from '../components/Projects/ShareDialog.js';
+import { confirmDialog } from '../components/ConfirmDialog.js';
 import { plmProjectUrl } from '../config/payanda.js';
 import { loadEditor, preloadEditorWhenIdle } from './lazy-pages.js';
 import type { Project, SysMLFile, Startup, ProjectType, ProjectShareInvitation, ProjectShareAwaiting } from '@systemodel/shared-types';
@@ -148,7 +149,7 @@ export default function ProjectsPage() {
   };
 
   const withdrawAcceptance = async (inv: ProjectShareInvitation) => {
-    if (!confirm(tr('share.confirm_withdraw', { name: inv.projectName }))) return;
+    if (!(await confirmDialog({ message: tr('share.confirm_withdraw', { name: inv.projectName }), danger: true }))) return;
     setError('');
     try {
       await api.projectShares.leave(inv.id);
@@ -172,7 +173,7 @@ export default function ProjectsPage() {
   };
 
   const rejectAwaiting = async (a: ProjectShareAwaiting) => {
-    if (!confirm(tr('share.confirm_remove', { email: a.email }))) return;
+    if (!(await confirmDialog({ message: tr('share.confirm_remove', { email: a.email }), danger: true }))) return;
     setError('');
     try {
       await api.projects.shares.revoke(a.projectId, a.id);
@@ -185,7 +186,7 @@ export default function ProjectsPage() {
   };
 
   const declineInvitation = async (inv: ProjectShareInvitation) => {
-    if (!confirm(tr('share.confirm_decline', { name: inv.projectName }))) return;
+    if (!(await confirmDialog({ message: tr('share.confirm_decline', { name: inv.projectName }), danger: true }))) return;
     setError('');
     try {
       await api.projectShares.decline(inv.id);
@@ -325,7 +326,7 @@ export default function ProjectsPage() {
     const msg = hasChildren
       ? tr('projects.confirm_delete_project_with_children', { name: project.name })
       : tr('projects.confirm_delete_project', { name: project.name });
-    if (!confirm(msg)) return;
+    if (!(await confirmDialog({ message: msg, danger: true }))) return;
     try {
       await api.projects.delete(project.id);
       await refreshProjects();
@@ -343,7 +344,7 @@ export default function ProjectsPage() {
     const msg = linked
       ? tr('projects.confirm_payanda_link', { name: project.name })
       : tr('projects.confirm_payanda_unlink', { name: project.name });
-    if (!confirm(msg)) return;
+    if (!(await confirmDialog({ message: msg, danger: !linked }))) return;
     try {
       const updated = await api.projects.setPayandaLink(project.id, linked);
       if (selectedProject?.id === project.id) setSelectedProject({ ...selectedProject, payandaLinked: updated.payandaLinked });
@@ -355,7 +356,7 @@ export default function ProjectsPage() {
 
   const leaveShare = async (project: Project) => {
     if (!project.shareId) return;
-    if (!confirm(tr('share.confirm_leave', { name: project.name }))) return;
+    if (!(await confirmDialog({ message: tr('share.confirm_leave', { name: project.name }), danger: true }))) return;
     try {
       await api.projectShares.leave(project.shareId);
       await refreshProjects();
@@ -485,7 +486,7 @@ export default function ProjectsPage() {
 
   const deleteFile = async (file: SysMLFile) => {
     if (!selectedProject) return;
-    if (!confirm(tr('projects.confirm_delete_file', { name: file.name }))) return;
+    if (!(await confirmDialog({ message: tr('projects.confirm_delete_file', { name: file.name }), danger: true }))) return;
     try {
       await api.files.delete(selectedProject.id, file.id);
       setFiles((prev) => prev.filter((f) => f.id !== file.id));

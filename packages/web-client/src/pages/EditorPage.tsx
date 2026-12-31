@@ -11,6 +11,7 @@ import DiagramViewer from '../components/Diagram/DiagramViewer.js';
 import ElementPanel from '../components/Diagram/ElementPanel.js';
 import AiAssistant from '../components/AI/AiAssistant.js';
 import Header from '../components/Layout/Header.js';
+import { confirmDialog } from '../components/ConfirmDialog.js';
 import { useLocalStorage } from '../hooks/useLocalStorage.js';
 import { useIsMobile } from '../hooks/useIsMobile.js';
 import { usePartNumberCheck } from '../hooks/usePartNumberCheck.js';
@@ -507,12 +508,13 @@ export default function EditorPage() {
 
   const handleCheckIn = async (elementName: string) => {
     if (!projectId || !fileId) return;
-    const save = confirm(tr('editor.confirm_save_and_check_in', { element: elementName }));
+    const save = await confirmDialog({ message: tr('editor.confirm_save_and_check_in', { element: elementName }) });
     if (!save) return;
     try {
       clearTimeout(saveTimer.current);
       setSaving(true);
-      await saveFile(projectId, fileId, content);
+      // The text now, not when the question was asked: an AI edit may have arrived meanwhile.
+      await saveFile(projectId, fileId, contentRef.current);
       setSaving(false);
       await api.elementLocks.checkIn(projectId, fileId, elementName);
       setLocks(prev => prev.filter(l => l.elementName !== elementName));

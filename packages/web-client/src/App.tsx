@@ -6,6 +6,7 @@ import { useI18nStore } from './store/i18n.js';
 import { SUPPORTED_LANGUAGES, type SupportedLanguage } from './i18n/index.js';
 import ErrorBoundary from './components/ErrorBoundary.js';
 import BugReportButton from './components/BugReportButton.js';
+import { ConfirmDialogHost } from './components/ConfirmDialog.js';
 import LoginPage from './pages/LoginPage.js';
 import ProjectsPage from './pages/ProjectsPage.js';
 import LandingPage from './pages/LandingPage.js';
@@ -63,6 +64,7 @@ export default function App() {
         </Routes>
         </Suspense>
         <AuthenticatedBugButton />
+        <ConfirmDialogHost />
       </BrowserRouter>
     </ErrorBoundary>
   );
