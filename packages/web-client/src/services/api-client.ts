@@ -8,6 +8,8 @@ export class ApiError extends Error {
     public readonly code: string,
     message: string,
     public readonly status: number,
+    /** 409 of a file save: the version the file has now. */
+    public readonly currentVersion?: string,
   ) {
     super(message);
     this.name = 'ApiError';
@@ -51,7 +53,7 @@ async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
       // map to a stable translation key in errors.* namespace.
       const rawCode = (json.error as string | undefined) ?? `Status${res.status}`;
       const code = rawCode.replace(/\s+/g, '');
-      throw new ApiError(code, json.message ?? `Request failed: ${res.status}`, res.status);
+      throw new ApiError(code, json.message ?? `Request failed: ${res.status}`, res.status, json.currentVersion);
     }
     return json.data as T;
   } finally {
@@ -150,9 +152,10 @@ export const api = {
       }),
     get: (projectId: string, fileId: string) =>
       request<import('@systemodel/shared-types').SysMLFile>(`/projects/${projectId}/files/${fileId}`),
-    update: (projectId: string, fileId: string, content: string) =>
+    /** Refused with a 409 when the file no longer has `baseVersion`. */
+    update: (projectId: string, fileId: string, content: string, baseVersion?: string) =>
       request<import('@systemodel/shared-types').SysMLFile>(`/projects/${projectId}/files/${fileId}`, {
-        method: 'PUT', body: JSON.stringify({ content }),
+        method: 'PUT', body: JSON.stringify({ content, baseVersion }),
       }),
     /** Checks the part numbers of the saved file; only warns, a save never depends on it. */
     partNumbers: (projectId: string, fileId: string) =>

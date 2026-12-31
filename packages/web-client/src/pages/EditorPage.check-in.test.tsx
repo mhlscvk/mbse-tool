@@ -78,7 +78,7 @@ describe('EditorPage: check in', () => {
     await act(async () => { type('package M { part def Yeni; }'); });
     await act(async () => { fireEvent.click(screen.getByText('common.ok')); });
     expect(calls.mock.calls).toEqual([
-      ['save', 'p1', 'f1', 'package M { part def Yeni; }'],
+      ['save', 'p1', 'f1', 'package M { part def Yeni; }', undefined],
       ['checkIn', 'p1', 'f1', 'Motor'],
     ]);
   });

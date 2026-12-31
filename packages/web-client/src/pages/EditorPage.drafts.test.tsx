@@ -4,7 +4,7 @@ import { MemoryRouter, Route, Routes, useNavigate } from 'react-router-dom';
 
 /** Text that could not be saved stays in the tab for the same user; signing out leaves no model text behind. */
 const server = vi.hoisted(() => ({
-  file: { id: 'f1', name: 'M.sysml', content: '', updatedAt: '' },
+  file: { id: 'f1', name: 'M.sysml', content: '', version: '' },
   sent: [] as string[],
   answer: null as null | (() => Promise<void>),
 }));
@@ -20,7 +20,7 @@ vi.mock('../services/api-client.js', () => ({
       update: async (_p: string, _f: string, text: string) => {
         await server.answer?.();
         server.sent.push(text);
-        server.file = { ...server.file, content: text, updatedAt: `own-${server.sent.length}` };
+        server.file = { ...server.file, content: text, version: `own-${server.sent.length}` };
         return { ...server.file };
       },
       partNumbers: async () => ({ applies: false, unchecked: null, issues: [] }),
@@ -88,7 +88,7 @@ const loseSession = async () => {
 beforeEach(() => {
   vi.useFakeTimers();
   sessionStorage.clear();
-  Object.assign(server, { file: { id: 'f1', name: 'M.sysml', content: 'ilk', updatedAt: 't0' }, sent: [], answer: null });
+  Object.assign(server, { file: { id: 'f1', name: 'M.sysml', content: 'ilk', version: 't0' }, sent: [], answer: null });
   signIn('u1');
   vi.spyOn(console, 'error').mockImplementation(() => {});
 });
@@ -112,7 +112,7 @@ describe('EditorPage: text that was not saved when the session ended', () => {
 
   it('says so when the file has changed since', async () => {
     await loseSession();
-    server.file = { ...server.file, content: 'onların', updatedAt: 't1' };
+    server.file = { ...server.file, content: 'onların', version: 't1' };
     await settle(() => signIn('u1'));
     expect(screen.getByRole('dialog')).toHaveTextContent('editor.draft_found_changed');
     await choose('editor.draft_restore');
@@ -142,7 +142,7 @@ describe('EditorPage: text that was not saved when the session ended', () => {
 
   it('is not asked about when the save had arrived after all, or arrives after leaving', async () => {
     await loseSession();
-    server.file = { ...server.file, content: 'kayıp', updatedAt: 't1' };
+    server.file = { ...server.file, content: 'kayıp', version: 't1' };
     await settle(() => signIn('u1'));
     expect(screen.queryByRole('dialog')).toBeNull();
     await type('çıkarken');

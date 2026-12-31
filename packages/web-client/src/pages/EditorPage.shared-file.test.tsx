@@ -1,10 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { act, cleanup, render, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { MemoryRouter, Route, Routes, useNavigate } from 'react-router-dom';
 
 /** An enterprise file: written only with an element checked out, and changed by other people meanwhile. */
 const server = vi.hoisted(() => ({
-  file: { id: 'f1', name: 'M.sysml', content: '', updatedAt: '' },
+  file: { id: 'f1', name: 'M.sysml', content: '', version: '' },
   locks: [] as { id: string; elementName: string; lockedBy: string }[],
   sent: [] as string[],
   refuse: false,
@@ -20,10 +20,11 @@ vi.mock('../services/api-client.js', () => ({
     files: {
       get: async () => { const f = { ...server.file }; return server.hold ? server.hold(f) : f; },
       list: async () => [],
-      update: async (_p: string, _f: string, text: string) => {
+      update: async (_p: string, _f: string, text: string, base?: string) => {
         if (server.refuse) throw new Error('Failed to fetch');
+        if (base !== server.file.version) throw Object.assign(new Error('Conflict'), { currentVersion: server.file.version });
         server.sent.push(text);
-        server.file = { ...server.file, content: text, updatedAt: `own-${server.sent.length}` };
+        server.file = { ...server.file, content: text, version: `own-${server.sent.length}` };
         return { ...server.file };
       },
       partNumbers: async () => ({ applies: false, unchecked: null, issues: [] }),
@@ -47,6 +48,7 @@ vi.mock('../components/AI/AiAssistant.js', () => ({ default: () => null }));
 vi.mock('../components/Layout/Header.js', () => ({ default: (p: { onSave: () => void }) => { save = p.onSave; return null; } }));
 
 import EditorPage from './EditorPage';
+import { ConfirmDialogHost } from '../components/ConfirmDialog';
 import { useAuthStore } from '../store/auth';
 
 function Go() { go = useNavigate(); return null; }
@@ -54,13 +56,17 @@ const settle = (run: () => void = () => {}) => act(async () => { run(); });
 const wait = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
 const type = (text: string) => settle(() => editor.onChange(text));
 const text = () => screen.getByTestId('text').textContent;
-const someoneSaves = (content: string) => { server.file = { ...server.file, content, updatedAt: `other-${content}` }; };
+const someoneSaves = (content: string) => { server.file = { ...server.file, content, version: `other-${content}` }; };
+const choose = async (option: string) => {
+  await settle(() => fireEvent.click(screen.getByLabelText(option)));
+  await settle(() => fireEvent.click(screen.getByRole('button', { name: 'common.ok' })));
+};
 const lock = () => server.locks.push({ id: 'l', elementName: 'Motor', lockedBy: 'u1' });
 
 beforeEach(() => {
   vi.useFakeTimers();
   sessionStorage.clear();
-  Object.assign(server, { file: { id: 'f1', name: 'M.sysml', content: 'ilk', updatedAt: 't0' }, locks: [], sent: [], refuse: false, hold: null });
+  Object.assign(server, { file: { id: 'f1', name: 'M.sysml', content: 'ilk', version: 't0' }, locks: [], sent: [], refuse: false, hold: null });
   useAuthStore.setState({ token: 't', user: { id: 'u1', email: 'u@x.com', name: 'U', role: 'editor' } as never });
   vi.spyOn(console, 'error').mockImplementation(() => {});
 });
@@ -73,6 +79,7 @@ const open = async () => {
         <Route path="*" element={null} />
       </Routes>
       <Go />
+      <ConfirmDialogHost />
     </MemoryRouter>,
   );
   await settle();
@@ -144,6 +151,8 @@ describe('EditorPage: a file others can change', () => {
     await wait(5000);
     expect(server.sent).toEqual([]);
     await settle(() => save());
+    expect(server.sent).toEqual([]);
+    await choose('editor.choose_mine');
     expect(server.sent).toEqual(['benim, devam']);
     await type('benim, sonra');
     await wait(2000);
@@ -184,5 +193,87 @@ describe('EditorPage: a file others can change', () => {
     await settle(() => arrive());
     expect(text()).toBe('benim');
     expect(screen.queryByRole('alert')).toBeNull();
+  });
+
+  describe('changed by someone else while the user has an element checked out', () => {
+    const editing = async () => {
+      lock();
+      await open();
+      someoneSaves('onların');
+      await type('benim');
+      await wait(2000);
+    };
+
+    it('is not written over: the text stays, with a notice, and nothing more is sent', async () => {
+      await editing();
+      await type('benim, devam');
+      await wait(5000);
+      expect(server.sent).toEqual([]);
+      expect(server.file.content).toBe('onların');
+      expect(text()).toBe('benim, devam');
+      expect(screen.getByRole('alert')).toHaveTextContent('editor.changed_by_other');
+      expect(screen.getByText('editor.save_failed')).toBeTruthy();
+    });
+
+    it("the user can write their own version, and is asked again when the file changed once more", async () => {
+      await editing();
+      await settle(() => save());
+      someoneSaves('üçüncü');
+      await choose('editor.choose_mine');
+      expect(server.sent).toEqual([]);
+      await settle(() => save());
+      await choose('editor.choose_mine');
+      expect(server.sent).toEqual(['benim']);
+      expect(screen.queryByRole('alert')).toBeNull();
+    });
+
+    it("the user can take the other version, and Undo does not bring back text from before it", async () => {
+      lock();
+      await open();
+      await type('bir');
+      await wait(2000);
+      expect(screen.getByTitle('editor.undo_title')).toBeEnabled();
+      someoneSaves('onların');
+      await type('iki');
+      await wait(2000);
+      await settle(() => save());
+      await choose('editor.choose_theirs');
+      expect(text()).toBe('onların');
+      expect(screen.queryByRole('alert')).toBeNull();
+      expect(screen.getByText('common.saved')).toBeTruthy();
+      expect(screen.getByTitle('editor.undo_title')).toBeDisabled();
+      await type('onların ve benim');
+      await wait(2000);
+      expect(server.sent).toEqual(['bir', 'onların ve benim']);
+    });
+
+    it('a cancelled question changes nothing; text left behind is offered again as written on another version', async () => {
+      await editing();
+      await settle(() => save());
+      await settle(() => fireEvent.click(screen.getByRole('button', { name: 'common.cancel' })));
+      expect(text()).toBe('benim');
+      await settle(() => go('/projects'));
+      expect(server.sent).toEqual([]);
+      await settle(() => go('/projects/p1/files/f1'));
+      expect(screen.getByRole('dialog')).toHaveTextContent('editor.draft_found_changed');
+      await choose('editor.draft_restore');
+      await settle(() => save());
+      expect(screen.getByRole('dialog')).toHaveTextContent('editor.choose_version');
+      expect(server.sent).toEqual([]);
+    });
+  });
+
+  it('the undo history of an older version is dropped when the file is opened again', async () => {
+    lock();
+    await open();
+    await type('bir');
+    await wait(2000);
+    await settle(() => go('/projects'));
+    await settle(() => go('/projects/p1/files/f1'));
+    expect(screen.getByTitle('editor.undo_title')).toBeEnabled();
+    await settle(() => go('/projects'));
+    someoneSaves('onların');
+    await settle(() => go('/projects/p1/files/f1'));
+    expect(screen.getByTitle('editor.undo_title')).toBeDisabled();
   });
 });

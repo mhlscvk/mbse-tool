@@ -2,7 +2,7 @@ import React, { useEffect, useState, useCallback, useRef, useMemo } from 'react'
 import { useTranslation } from 'react-i18next';
 import { findNodeByName, getNodeSourceRange } from '../utils/sysml-helpers.js';
 import { useParams, useNavigate } from 'react-router-dom';
-import { api } from '../services/api-client.js';
+import { api, type ApiError } from '../services/api-client.js';
 import { diagramClient } from '../services/diagram-client.js';
 import MonacoEditor from '../components/Editor/MonacoEditor.js';
 import type { EditorMarker, EditorMarkerFix, MonacoEditorHandle } from '../components/Editor/MonacoEditor.js';
@@ -49,21 +49,30 @@ function FileEditor({ projectId, fileId }: { projectId?: string; fileId?: string
 
   // Part numbers are checked after the save, on their own: the save neither waits nor fails for them.
   const { report: partNumbers, check: checkPartNumbers } = usePartNumberCheck(projectId, fileId);
-  const lastUpdatedAt = useRef<string | null>(null); // the version on the server that this page knows
+  const versionRef = useRef<string | undefined>(); // of the text on the server, as far as this page knows
   // Whose text this is: stays the same when the session ends while the file is open
   const [ownerId] = useState(() => useAuthStore.getState().user?.id);
   const [draft] = useState(() => draftStore(ownerId, fileId));
-  const { status: saveStatus, loaded, reread, hold, edited, saveNow, flush } = useFileSaves(async (text) => {
+  const { status: saveStatus, loaded, reread, hold, held, edited, saveNow, flush } = useFileSaves(async (text) => {
     if (!projectId || !fileId) return;
-    lastUpdatedAt.current = (await api.files.update(projectId, fileId, text)).updatedAt;
+    try {
+      setVersion((await api.files.update(projectId, fileId, text, versionRef.current)).version);
+    } catch (e) {
+      const current = (e as Partial<ApiError>)?.currentVersion;
+      if (!current) throw e;
+      versionRef.current = current; // what a Save now replaces
+      setNotice(tr('editor.changed_by_other'));
+      throw new HeldError();
+    }
     checkPartNumbers();
-  }, (text) => { if (text === null) draft.clear(); else draft.write({ text, version: lastUpdatedAt.current }); });
+  }, (text) => { if (text === null) draft.clear(); else draft.write({ text, version: held() === 'changed' ? null : versionRef.current ?? null }); });
   const saving = saveStatus === 'saving';
 
   // ─── Content history (undo/redo, max 10 snapshots, persisted) ───────────
   const MAX_HISTORY = 10;
   const historyKey = editorTextKey('history', ownerId, fileId);
   const redoKey = editorTextKey('redo', ownerId, fileId);
+  const versionKey = editorTextKey('version', ownerId, fileId);
   const historyRef = useRef<string[]>([]);
   const redoStackRef = useRef<string[]>([]);
   const [canUndo, setCanUndo] = useState(false);
@@ -83,6 +92,21 @@ function FileEditor({ projectId, fileId }: { projectId?: string; fileId?: string
     if (h.length > MAX_HISTORY) h.shift();
     redoStackRef.current = [];
     setCanUndo(h.length > 0);
+    setCanRedo(false);
+    persistStacks();
+  }, [persistStacks]);
+
+  /** The text on screen is this version. The undo history belongs to it. */
+  const setVersion = useCallback((version: string | undefined) => {
+    versionRef.current = version;
+    try { sessionStorage.setItem(versionKey, version ?? ''); } catch { /* storage full: the history is dropped next time */ }
+  }, [versionKey]);
+
+  /** Undo replaces the whole text: a step from before someone else's change would remove that change. */
+  const clearHistory = useCallback(() => {
+    historyRef.current = [];
+    redoStackRef.current = [];
+    setCanUndo(false);
     setCanRedo(false);
     persistStacks();
   }, [persistStacks]);
@@ -466,7 +490,8 @@ function FileEditor({ projectId, fileId }: { projectId?: string; fileId?: string
         setFile(f);
         setContent(f.content);
         loaded(f.content);
-        lastUpdatedAt.current = f.updatedAt;
+        if (sessionStorage.getItem(versionKey) !== (f.version ?? '')) clearHistory();
+        setVersion(f.version);
         diagramClient.sendText(`file://${fileId}`, f.content, viewType, showInherited);
         // Restore AI change highlighting if preAiContent was persisted
         const savedPreAi = sessionStorage.getItem(preAiStorageKey);
@@ -540,7 +565,7 @@ function FileEditor({ projectId, fileId }: { projectId?: string; fileId?: string
       await api.elementLocks.checkIn(projectId, fileId, elementName);
       setLocks(prev => prev.filter(l => l.elementName !== elementName));
     } catch (e) {
-      setNotice(e instanceof HeldError ? tr('editor.save_first') : e instanceof Error ? e.message : tr('editor.err_check_in'));
+      setNotice(e instanceof HeldError ? tr(held() === 'changed' ? 'editor.changed_by_other' : 'editor.save_first') : e instanceof Error ? e.message : tr('editor.err_check_in'));
     }
   };
 
@@ -563,18 +588,16 @@ function FileEditor({ projectId, fileId }: { projectId?: string; fileId?: string
       if (hasMyLocks) return;
 
       try {
-        const known = lastUpdatedAt.current;
+        const known = versionRef.current;
         const latest = await api.files.get(projectId, fileId);
         // Nothing new, or this page saved or loaded meanwhile and the answer is older than that
-        if (!openRef.current || !known || lastUpdatedAt.current !== known || latest.updatedAt === known) return;
+        if (!openRef.current || !known || versionRef.current !== known || latest.version === known) return;
         const next = reread(latest.content);
         if (next === 'keep') {
-          lastUpdatedAt.current = latest.updatedAt;
+          versionRef.current = latest.version;
           setNotice(tr('editor.changed_by_other'));
         } else if (next === 'show') {
-          lastUpdatedAt.current = latest.updatedAt;
-          setFile(latest);
-          setContent(latest.content);
+          showOtherVersion(latest);
           diagramClient.sendText(`file://${fileId}`, latest.content, viewType, showInherited);
         }
       } catch { /* ignore */ }
@@ -647,12 +670,13 @@ function FileEditor({ projectId, fileId }: { projectId?: string; fileId?: string
         preAiContentRef.current = currentContent;
         sessionStorage.setItem(preAiStorageKey, currentContent);
       }
+      if (held()) setNotice(''); // it was about the text that is replaced now
       const hunks = computeDiffHunks(preAiContentRef.current, f.content);
       setAiChangeHunks(hunks);
       setFile(f);
       setContent(f.content);
       loaded(f.content);
-      lastUpdatedAt.current = f.updatedAt;
+      setVersion(f.version);
       checkPartNumbers();
       // Use executeEdits to preserve undo stack (Ctrl+Z works)
       monacoRef.current?.setContentWithUndo(f.content);
@@ -837,9 +861,41 @@ function FileEditor({ projectId, fileId }: { projectId?: string; fileId?: string
   const handleSave = async () => {
     const hasLocks = myLockedElements.size > 0;
     if (!projectId || !fileId || (readOnly && !hasLocks)) return;
+    if (held() === 'changed') {
+      const choice = await chooseDialog({
+        message: tr('editor.choose_version', { file: file?.name }),
+        options: [tr('editor.choose_mine'), tr('editor.choose_theirs')],
+      });
+      if (choice === null || !openRef.current) return;
+      if (choice === 1) { await takeOtherVersion(); return; }
+    }
     setNotice('');
     try {
-      await saveNow(content, true);
+      await saveNow(contentRef.current, true);
+    } catch (e) {
+      if (e instanceof HeldError) return; // changed once more: the notice says so
+      setNotice(e instanceof Error ? e.message : tr('editor.err_save'));
+    }
+  };
+
+  /** Someone else's version takes the place of the text on screen. */
+  const showOtherVersion = (latest: SysMLFile) => {
+    clearHistory();
+    setVersion(latest.version);
+    setFile(latest);
+    setContent(latest.content);
+    contentRef.current = latest.content;
+  };
+
+  const takeOtherVersion = async () => {
+    if (!projectId || !fileId) return;
+    try {
+      const latest = await api.files.get(projectId, fileId);
+      if (!openRef.current) return;
+      loaded(latest.content);
+      showOtherVersion(latest);
+      setNotice('');
+      diagramClient.sendText(`file://${fileId}`, latest.content, viewType, showInherited);
     } catch (e) {
       setNotice(e instanceof Error ? e.message : tr('editor.err_save'));
     }
@@ -850,7 +906,7 @@ function FileEditor({ projectId, fileId }: { projectId?: string; fileId?: string
     const left = draft.read();
     if (!left) return;
     if (left.text === f.content) { draft.clear(); return; } // its save had arrived after all
-    const changed = left.version !== f.updatedAt;
+    const changed = left.version !== (f.version ?? null);
     const choice = await chooseDialog({
       message: tr(changed ? 'editor.draft_found_changed' : 'editor.draft_found', { file: f.name }),
       options: [tr('editor.draft_restore'), tr('editor.draft_delete')],
@@ -858,9 +914,9 @@ function FileEditor({ projectId, fileId }: { projectId?: string; fileId?: string
     if (choice === null || !openRef.current) return; // asked again when the file is next opened
     draft.clear();
     if (choice !== 0) return;
-    pushHistory(contentRef.current);
+    if (!changed) pushHistory(contentRef.current);
     setContent(left.text);
-    hold(left.text);
+    hold(left.text, changed ? 'changed' : 'draft');
     setNotice(tr(changed ? 'editor.draft_restored_changed' : 'editor.draft_restored'));
     diagramClient.sendText(`file://${fileId}`, left.text, viewType, showInherited);
   };

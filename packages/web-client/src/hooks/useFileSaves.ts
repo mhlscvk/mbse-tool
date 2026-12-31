@@ -2,7 +2,10 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 
 const AUTOSAVE_DEBOUNCE_MS = 1500;
 
-/** Not sent: the text waits for the user to press Save (someone else changed the file, or it is a restored draft). */
+/** Why text is not sent on its own: someone else changed the file, or it is a restored draft. */
+export type HoldReason = 'changed' | 'draft';
+
+/** Not sent: the text waits for the user to press Save. Thrown by `send` when the server has another version. */
 export class HeldError extends Error {}
 
 export type SaveStatus = 'saved' | 'unsaved' | 'saving' | 'failed';
@@ -24,7 +27,7 @@ export function useFileSaves(send: (text: string) => Promise<unknown>, keep: (te
     server: null as string | null,
     pending: null as string | null,
     due: false,
-    held: false,
+    held: null as HoldReason | null,
     kept: false,
     running: null as Promise<void> | null,
     timer: undefined as ReturnType<typeof setTimeout> | undefined,
@@ -42,6 +45,7 @@ export function useFileSaves(send: (text: string) => Promise<unknown>, keep: (te
           try {
             await sendRef.current(text);
           } catch (e) {
+            if (e instanceof HeldError) { s.held = 'changed'; s.server = null; throw e; }
             if (s.pending !== text && s.due) continue; // a newer text is waiting: it decides
             throw e;
           }
@@ -64,7 +68,7 @@ export function useFileSaves(send: (text: string) => Promise<unknown>, keep: (te
     clearTimeout(s.timer);
     s.server = text;
     s.pending = null;
-    s.held = false;
+    s.held = null;
     setStatus('saved');
   }, [s]);
 
@@ -78,16 +82,16 @@ export function useFileSaves(send: (text: string) => Promise<unknown>, keep: (te
     if (text === s.server) return 'ignore';
     clearTimeout(s.timer);
     s.server = text;
-    s.held = true;
+    s.held = 'changed';
     setStatus('failed');
     return 'keep';
   }, [s, loaded]);
 
   /** Text the server does not have, shown again: it is sent only when the user presses Save. */
-  const hold = useCallback((text: string) => {
+  const hold = useCallback((text: string, reason: HoldReason) => {
     clearTimeout(s.timer);
     s.pending = text;
-    s.held = true;
+    s.held = reason;
     setStatus('unsaved');
   }, [s]);
 
@@ -113,7 +117,7 @@ export function useFileSaves(send: (text: string) => Promise<unknown>, keep: (te
   const saveNow = useCallback((text: string, replace = false) => {
     if (s.held && !replace && text === s.server) { loaded(text); return Promise.resolve(); } // undone back to it
     s.pending = text;
-    if (replace) s.held = false;
+    if (replace) s.held = null;
     return run();
   }, [s, run, loaded]);
 
@@ -130,5 +134,7 @@ export function useFileSaves(send: (text: string) => Promise<unknown>, keep: (te
     };
   }, [s, run]);
 
-  return { status, loaded, reread, hold, edited, saveNow, flush };
+  const held = useCallback(() => s.held, [s]);
+
+  return { status, held, loaded, reread, hold, edited, saveNow, flush };
 }

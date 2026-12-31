@@ -1,13 +1,14 @@
 /**
  * Model text the editor keeps in this tab only (sessionStorage): the undo history, the text before an AI edit,
- * and a draft: text that was not saved when the page was left, e.g. because the session had expired.
+ * the file's
+ * version that history belongs to, and a draft: text that was not saved when the page was left, e.g. because the session had expired.
  * Every key has the user's id, so someone else signing in in the same tab does not get it.
  */
 const PREFIX = 'systemodel:editor:';
 const LEGACY_PREFIXES = ['systemodel:history:', 'systemodel:redo:', 'systemodel:ai-pre:'];
-type Kind = 'history' | 'redo' | 'ai-pre' | 'draft';
+type Kind = 'history' | 'redo' | 'ai-pre' | 'draft' | 'version';
 
-/** `version`: the file's `updatedAt` that the text was written on. */
+/** `version`: the version of the file that the text was written on; null when the file is known to have another. */
 export interface Draft { text: string; version: string | null }
 
 export const editorTextKey = (kind: Kind, userId: string | undefined, fileId: string | undefined) =>
