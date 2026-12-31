@@ -56,6 +56,20 @@ function ContextMenu({ menu, onClose }: { menu: ContextMenuState; onClose: () =>
   );
 }
 
+/** Downloads a file of the API; a refusal is an error with the server's reason, not a file. */
+async function saveDownload(url: string, fileName: string): Promise<void> {
+  const res = await fetch(url, { headers: { Authorization: `Bearer ${useAuthStore.getState().token}` } });
+  if (!res.ok) {
+    const body = await res.json().catch(() => null) as { message?: string } | null;
+    throw new Error(body?.message ?? `HTTP ${res.status}`);
+  }
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(await res.blob());
+  a.download = fileName;
+  a.click();
+  URL.revokeObjectURL(a.href);
+}
+
 // ─── Main Page ───────────────────────────────────────────────────────────────
 
 /** Opens the right-click menu of a row or card on phones, which have no right click. */
@@ -375,17 +389,8 @@ export default function ProjectsPage() {
   };
 
   const downloadProject = (project: Project) => {
-    const token = useAuthStore.getState().token;
-    const url = api.projects.download(project.id);
-    fetch(url, { headers: { Authorization: `Bearer ${token}` } })
-      .then((r) => r.blob())
-      .then((blob) => {
-        const a = document.createElement('a');
-        a.href = URL.createObjectURL(blob);
-        a.download = `${project.name}.json`;
-        a.click();
-        URL.revokeObjectURL(a.href);
-      })
+    setError('');
+    saveDownload(api.projects.download(project.id), `${project.name}.json`)
       .catch((e) => setError(e instanceof Error ? e.message : tr('projects.err_download_project')));
   };
 
@@ -500,17 +505,8 @@ export default function ProjectsPage() {
 
   const downloadFile = (file: SysMLFile) => {
     if (!selectedProject) return;
-    const token = useAuthStore.getState().token;
-    const url = api.files.download(selectedProject.id, file.id);
-    fetch(url, { headers: { Authorization: `Bearer ${token}` } })
-      .then((r) => r.blob())
-      .then((blob) => {
-        const a = document.createElement('a');
-        a.href = URL.createObjectURL(blob);
-        a.download = file.name;
-        a.click();
-        URL.revokeObjectURL(a.href);
-      })
+    setError('');
+    saveDownload(api.files.download(selectedProject.id, file.id), file.name)
       .catch((e) => setError(e instanceof Error ? e.message : tr('projects.err_download_file')));
   };
 

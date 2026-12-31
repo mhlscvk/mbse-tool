@@ -72,3 +72,19 @@ describe('a late answer does not replace the newer one', () => {
     expect(screen.queryByText('Birincinin')).toBeNull();
   });
 });
+
+describe('a refused download', () => {
+  it.each(['Birinci', 'p1.sysml'])('of %s saves no file and says why', async (name) => {
+    const createObjectURL = vi.fn(() => 'blob:x');
+    vi.stubGlobal('URL', Object.assign(URL, { createObjectURL, revokeObjectURL: vi.fn() }));
+    vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {});
+    vi.stubGlobal('fetch', async () => new Response(JSON.stringify({ error: 'Not Found', message: 'File not found' }), { status: 404 }));
+    await open(<ProjectsPage />);
+    await settle(() => { fireEvent.click(screen.getByText('Birinci')); });
+    await settle(() => { fireEvent.contextMenu(screen.getAllByText(name)[0]); });
+    await settle(() => { fireEvent.click(screen.getByText('projects.menu_download')); });
+    await settle();
+    expect(createObjectURL).not.toHaveBeenCalled();
+    expect(screen.getByText('File not found')).toBeInTheDocument();
+  });
+});
