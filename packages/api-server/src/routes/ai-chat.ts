@@ -2,7 +2,8 @@ import { Router, type IRouter } from 'express';
 import { z } from 'zod';
 import { requireAuth, type AuthRequest } from '../middleware/auth.js';
 import { createProvider, type ChatMessage } from '../ai/providers.js';
-import { executeToolCall } from '../ai/tools.js';
+import { executeToolCall, type SeenVersions } from '../ai/tools.js';
+import { contentVersion } from '../lib/content-version.js';
 import { SYSTEM_PROMPT } from '../ai/system-prompt.js';
 import { decryptApiKey } from '../ai/encryption.js';
 import { prisma } from '../db.js';
@@ -231,6 +232,10 @@ router.post('/chat', requireAuth, async (req: AuthRequest, res) => {
       content: m.content,
     }));
 
+    // The model edits the text it was given: the file as the editor shows it, later as read_file returned it
+    const seen: SeenVersions = new Map();
+    if (context?.fileId && context.fileContent != null) seen.set(context.fileId, contentVersion(context.fileContent));
+
     // Tool call loop (free tier gets fewer rounds to limit token consumption)
     const maxRounds = isFreeTier ? MAX_FREE_TIER_TOOL_ROUNDS : MAX_TOOL_ROUNDS;
     let totalInputTokens = 0;
@@ -251,7 +256,7 @@ router.post('/chat', requireAuth, async (req: AuthRequest, res) => {
 
           for (const call of event.calls) {
             send('tool_call', { id: call.id, name: call.name, args: call.args });
-            const result = await executeToolCall(userId, call.name, call.args, req.userRole);
+            const result = await executeToolCall(userId, call.name, call.args, req.userRole, seen);
             send('tool_result', { id: call.id, name: call.name, result: result.result, isError: result.isError });
             collectedToolCalls.push({ name: call.name, args: call.args, result: result.result, isError: result.isError });
             conversation.push({

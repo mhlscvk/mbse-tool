@@ -265,8 +265,8 @@ export async function updateFileContent(
   const { file: updated, written } = baseVersion === undefined
     ? { file: await prisma.sysMLFile.update({ where: { id: fileId }, data: { content, size } }), written: true }
     : await replaceVersion(fileId, content, size, baseVersion);
-  if (!written) return Object.assign(updated, { commitId: null });
-  mcpEvents.emitFileChange({ fileId, userId, action: 'updated', source });
+  if (written) mcpEvents.emitFileChange({ fileId, userId, action: 'updated', source });
+  // Unchanged content gives the commit the project already has.
   const commitId = await projectChanged(updated.projectId, { source, userId, note: `update ${updated.name}` });
   return Object.assign(updated, { commitId });
 }
@@ -380,7 +380,7 @@ export async function applyEdit(
   userId: string,
   source?: 'mcp' | 'ai_chat' | 'rest',
   userRole?: string,
-  opts: { expectedContent?: string } = {},
+  opts: { expectedContent?: string; baseVersion?: string } = {},
 ) {
   // Verify access before the transaction (assertProjectAccess can't run inside $transaction)
   const { assertProjectAccess } = await import('../lib/auth-helpers.js');
@@ -391,6 +391,7 @@ export async function applyEdit(
   if (access.isSystem && !access.isAdmin) return { error: 'Error: System files are read-only', commitId: null };
   if (access.shareRole === 'VIEWER') return { error: 'Error: This project is shared with you read-only', commitId: null };
 
+  let version: string | undefined; // of the text that was written
   const result = await prisma.$transaction(async (tx) => {
     const file = await tx.sysMLFile.findUnique({
       where: { id: fileId },
@@ -402,12 +403,23 @@ export async function applyEdit(
       return 'Error: The file changed while the edit was being checked; read it again and retry';
     }
 
+    // The positions were read from another version: they may point at other text by now.
+    if (opts.baseVersion !== undefined && contentVersion(file.content) !== opts.baseVersion) {
+      throw FileChanged(contentVersion(file.content));
+    }
+
     const edited = computeEdit(file.content, startLine, startColumn, endLine, endColumn, newText);
     if ('error' in edited) return edited.error;
     const newContent = edited.content;
     const newSize = Buffer.byteLength(newContent, 'utf8');
 
-    await tx.sysMLFile.update({ where: { id: fileId }, data: { content: newContent, size: newSize } });
+    if (opts.baseVersion === undefined) {
+      await tx.sysMLFile.update({ where: { id: fileId }, data: { content: newContent, size: newSize } });
+    } else {
+      const { count } = await tx.sysMLFile.updateMany({ where: { id: fileId, content: file.content }, data: { content: newContent, size: newSize } });
+      if (count !== 1) throw Conflict('The file changed while it was being edited; nothing was saved');
+    }
+    version = contentVersion(newContent);
     return null; // success
   });
 
@@ -415,7 +427,7 @@ export async function applyEdit(
 
   mcpEvents.emitFileChange({ fileId, userId, action: 'updated', source });
   const commitId = await projectChanged(check.projectId, { source, userId, note: `edit ${check.name}` });
-  return { error: null, commitId };
+  return { error: null, commitId, version };
 }
 
 export async function searchFiles(projectId: string, query: string) {

@@ -6,7 +6,7 @@ import { asyncHandler, NotFound } from '../lib/errors.js';
 import { contentVersion } from '../lib/content-version.js';
 import { prisma } from '../db.js';
 import * as fileOps from '../services/file-ops.js';
-import { fileName, fileContent } from '../config/schemas.js';
+import { fileName, fileContent, fileVersion } from '../config/schemas.js';
 import { syncFileToDisk, removeFileFromDisk, renameFileOnDisk } from '../services/examples-sync.js';
 import { mcpEvents, type FileChangeEvent } from '../mcp/events.js';
 import { partNumberReport } from '../extensions/routes.js';
@@ -86,7 +86,7 @@ router.post('/:fileId/sse-token', asyncHandler(async (req: AuthRequest, res) => 
 
 const fileCreateSchema = z.object({ name: fileName, content: fileContent });
 // `baseVersion`: the `version` the text was written on; the save is refused when the file has another one by now.
-const fileUpdateSchema = z.object({ content: fileContent, baseVersion: z.string().regex(/^[0-9a-f]{64}$/).optional() });
+const fileUpdateSchema = z.object({ content: fileContent, baseVersion: fileVersion.optional() });
 const withVersion = <T extends { content: string }>(file: T) => ({ ...file, version: contentVersion(file.content) });
 const fileRenameSchema = z.object({ name: fileName });
 

@@ -77,7 +77,6 @@ describe('saving a file with a base version', () => {
     await call({ content: 'bir', baseVersion: version });
     expect((await call({ content: 'bir', baseVersion: version })).status).toBe(200);
     expect(db.writes).toBe(1);
-    expect(projectChanged).toHaveBeenCalledTimes(1);
   });
 
   it('without a base version the file is replaced as before; a malformed one is a bad request', async () => {

@@ -38,6 +38,7 @@ The Systemodel MCP server has a `sysml_api_get` tool that answers the same GET p
 
 - **When a commit is made:** saving any file of a project freezes **all** of the project's files into one commit.
   - Each MCP or AI chat write (`update_file`, `apply_edit`, `create_file`) makes its own commit at once. The tool response includes its `commitId`.
+  - MCP `read_file` gives the file's version (the sha256 of its content). `update_file` takes it as `baseVersion` and refuses the write when the file has changed since; without it the file is replaced as it is.
   - Web editor saves within 2 seconds of each other are combined into one commit.
   - A save that leaves every file unchanged creates no commit. Writes return the current head instead.
 - **Parsing:** elements are produced in the background by the OMG SysML v2 Pilot Implementation (`jupyter-sysml-kernel` 0.63.1, unmodified). While a commit is being parsed, `x-systemodel-parse.status` is `pending`. The element endpoints wait up to 20 s for a pending commit before answering `503`.

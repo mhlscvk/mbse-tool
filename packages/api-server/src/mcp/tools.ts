@@ -13,6 +13,9 @@ import { refusalText } from '../services/common-errors.js';
 import { resolveProjectRef } from '../services/project-ref.js';
 import { sharedProjectsFor } from '../services/project-share-ops.js';
 import { assertProjectAccess } from '../lib/auth-helpers.js';
+import { contentVersion } from '../lib/content-version.js';
+import { FileChanged } from '../lib/errors.js';
+import { fileVersion } from '../config/schemas.js';
 import * as sysmlApi from '../services/sysml-api.js';
 import { commitParseStatus } from '../services/sysml-commits.js';
 import { extensionGuide, EXTENSION_WRITE_HINT } from '../extensions/mcp.js';
@@ -149,7 +152,7 @@ export function registerTools(server: McpServer, userId: string, userRole?: stri
   // ─── read_file ──────────────────────────────────────────────────────────────
   server.tool(
     'read_file',
-    'Read the content of a SysML file with line numbers',
+    'Read the content of a SysML file with line numbers, and its version (update_file takes it as baseVersion)',
     { fileId: z.string().describe('The file ID') },
     async ({ fileId }) => {
       try {
@@ -158,7 +161,7 @@ export function registerTools(server: McpServer, userId: string, userRole?: stri
         const numbered = lines
           .map((line: string, i: number) => `${String(i + 1).padStart(4, ' ')} | ${line}`)
           .join('\n');
-        return mcpText(`File: ${file.name} (${lines.length} lines)\n\n${numbered}`);
+        return mcpText(`File: ${file.name} (${lines.length} lines)\nVersion: ${contentVersion(file.content)}\n\n${numbered}`);
       } catch {
         return mcpText('Error: File not found or access denied', true);
       }
@@ -169,20 +172,26 @@ export function registerTools(server: McpServer, userId: string, userRole?: stri
   server.tool(
     'update_file',
     'Replace the entire content of a SysML file. The response includes the SysML v2 API commitId of this write '
-      + '(GET /api/sysml/v2/projects/{projectId}/commits/{commitId}).' + WRITE_GATE_NOTE + EXTENSION_WRITE_HINT + STRUCTURAL_HINT,
+      + '(GET /api/sysml/v2/projects/{projectId}/commits/{commitId}). Pass the version read_file gave as baseVersion, so that '
+      + 'a change someone saved meanwhile is not overwritten.' + WRITE_GATE_NOTE + EXTENSION_WRITE_HINT + STRUCTURAL_HINT,
     {
       fileId: z.string().describe('The file ID'),
       content: z.string().describe('New SysML content (replaces entire file)'),
+      baseVersion: fileVersion.optional().describe('The version from read_file that the new content is based on; '
+        + 'the write is refused when the file has changed since. Without it the file is replaced whatever it is'),
     },
-    async ({ fileId, content }) => {
+    async ({ fileId, content, baseVersion }) => {
       try {
         const file = await fileOps.readFileWithAccessCheck(fileId, userId, userRole);
         await fileOps.assertOwnedPersonalFile(fileId, userId);
         fileOps.assertContentSize(content);
+        // Before the check, which takes seconds; the write below compares once more.
+        const current = contentVersion(file.content);
+        if (baseVersion !== undefined && baseVersion !== current && file.content !== content) throw FileChanged(current);
         const gate = await checkWrite(file.projectId, { fileId: file.id, fileName: file.name, content });
         if (!gate.ok) return mcpText(gateRefusal(gate), true);
-        const updated = await fileOps.updateFileContent(fileId, content, userId, 'mcp');
-        return mcpText(`File "${updated.name}" updated (${updated.size} bytes). ${gateNote(gate)}`
+        const updated = await fileOps.updateFileContent(fileId, content, userId, 'mcp', baseVersion);
+        return mcpText(`File "${updated.name}" updated (${updated.size} bytes), version ${contentVersion(updated.content)}. ${gateNote(gate)}`
           + await diagnosticsBlock(updated.id, updated.name, updated.projectId)
           + await commitBlock(updated.commitId));
       } catch (err) {
