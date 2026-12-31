@@ -130,6 +130,8 @@ export interface SysMLFile {
   size: number;
   createdAt: string;
   updatedAt: string;
+  /** Identifies the content; sent back as `baseVersion` with a save. Only when one file is read or saved. */
+  version?: string;
 }
 
 export interface Startup {

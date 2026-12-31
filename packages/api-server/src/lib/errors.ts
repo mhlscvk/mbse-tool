@@ -5,6 +5,8 @@ export class AppError extends Error {
     public status: number,
     public code: string,
     message: string,
+    /** Extra fields of the JSON answer. */
+    public details?: Record<string, string>,
   ) {
     super(message);
   }
@@ -15,6 +17,9 @@ export const Forbidden = (msg = 'System projects are read-only') => new AppError
 export const BadRequest = (msg: string) => new AppError(400, 'Bad Request', msg);
 export const PayloadTooLarge = (msg: string) => new AppError(413, 'Payload Too Large', msg);
 export const Conflict = (msg: string) => new AppError(409, 'Conflict', msg);
+/** A save was based on another version than the file has now: nothing was written. */
+export const FileChanged = (currentVersion: string) =>
+  new AppError(409, 'Conflict', 'The file has changed since this version was read; nothing was saved', { currentVersion });
 export const ServiceUnavailable = (msg: string) => new AppError(503, 'Service Unavailable', msg);
 
 /** Wraps an async route handler — eliminates try/catch in every route. */

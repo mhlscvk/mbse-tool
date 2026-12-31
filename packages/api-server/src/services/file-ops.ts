@@ -9,7 +9,8 @@ import {
   MAX_SEARCH_FILES,
   MAX_LINE_PREVIEW_LENGTH,
 } from '../config/constants.js';
-import { NotFound, BadRequest, PayloadTooLarge, Forbidden, Conflict } from '../lib/errors.js';
+import { NotFound, BadRequest, PayloadTooLarge, Forbidden, Conflict, FileChanged } from '../lib/errors.js';
+import { contentVersion } from '../lib/content-version.js';
 import { generateFileDisplayId } from '../lib/id-generator.js';
 
 // ── Pure business logic — no Express, no MCP SDK ─────────────────────────────
@@ -231,17 +232,40 @@ export async function createFile(
   return Object.assign(file, { commitId });
 }
 
+/**
+ * Writes only over the version the caller read, else 409 with the version the file has now. The write compares the
+ * content itself, so of two saves at the same time only one succeeds. Content the file already has is not written again.
+ */
+async function replaceVersion(fileId: string, content: string, size: number, baseVersion: string) {
+  return prisma.$transaction(async (tx) => {
+    const read = async () => {
+      const file = await tx.sysMLFile.findUnique({ where: { id: fileId } });
+      if (!file) throw NotFound('File');
+      return file;
+    };
+    const current = await read();
+    if (current.content === content) return { file: current, written: false }; // e.g. a save whose answer was lost
+    if (contentVersion(current.content) !== baseVersion) throw FileChanged(contentVersion(current.content));
+    const { count } = await tx.sysMLFile.updateMany({ where: { id: fileId, content: current.content }, data: { content, size } });
+    const file = await read();
+    if (count !== 1) throw FileChanged(contentVersion(file.content));
+    return { file, written: true };
+  });
+}
+
+/** Without `baseVersion` the content is replaced whatever it is. */
 export async function updateFileContent(
   fileId: string,
   content: string,
   userId: string,
   source?: 'mcp' | 'ai_chat' | 'rest',
+  baseVersion?: string,
 ) {
   const size = assertContentSize(content);
-  const updated = await prisma.sysMLFile.update({
-    where: { id: fileId },
-    data: { content, size },
-  });
+  const { file: updated, written } = baseVersion === undefined
+    ? { file: await prisma.sysMLFile.update({ where: { id: fileId }, data: { content, size } }), written: true }
+    : await replaceVersion(fileId, content, size, baseVersion);
+  if (!written) return Object.assign(updated, { commitId: null });
   mcpEvents.emitFileChange({ fileId, userId, action: 'updated', source });
   const commitId = await projectChanged(updated.projectId, { source, userId, note: `update ${updated.name}` });
   return Object.assign(updated, { commitId });

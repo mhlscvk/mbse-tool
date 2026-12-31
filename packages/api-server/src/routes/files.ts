@@ -3,6 +3,7 @@ import { z } from 'zod';
 import { requireAuth, type AuthRequest } from '../middleware/auth.js';
 import { assertProjectAccess, assertWriteAccess } from '../lib/auth-helpers.js';
 import { asyncHandler, NotFound } from '../lib/errors.js';
+import { contentVersion } from '../lib/content-version.js';
 import { prisma } from '../db.js';
 import * as fileOps from '../services/file-ops.js';
 import { fileName, fileContent } from '../config/schemas.js';
@@ -84,7 +85,9 @@ router.post('/:fileId/sse-token', asyncHandler(async (req: AuthRequest, res) => 
 }));
 
 const fileCreateSchema = z.object({ name: fileName, content: fileContent });
-const fileUpdateSchema = z.object({ content: fileContent });
+// `baseVersion`: the `version` the text was written on; the save is refused when the file has another one by now.
+const fileUpdateSchema = z.object({ content: fileContent, baseVersion: z.string().regex(/^[0-9a-f]{64}$/).optional() });
+const withVersion = <T extends { content: string }>(file: T) => ({ ...file, version: contentVersion(file.content) });
 const fileRenameSchema = z.object({ name: fileName });
 
 // List files (read — allowed for system projects)
@@ -110,7 +113,7 @@ router.get('/:fileId', asyncHandler(async (req: AuthRequest, res) => {
   const access = await assertProjectAccess(req.params.projectId, req.userId!, req.userRole);
   if (!access.allowed) throw NotFound('Project');
   const file = await fileOps.getFile(req.params.fileId, req.params.projectId);
-  res.json({ data: file });
+  res.json({ data: withVersion(file) });
 }));
 
 // Part numbers of the saved file, checked for the editor's warnings. Its own request, so a save never
@@ -126,11 +129,11 @@ router.get('/:fileId/part-numbers', asyncHandler(async (req: AuthRequest, res) =
 router.put('/:fileId', asyncHandler(async (req: AuthRequest, res) => {
   const access = await assertProjectAccess(req.params.projectId, req.userId!, req.userRole);
   assertWriteAccess(access);
-  const { content } = fileUpdateSchema.parse(req.body);
+  const { content, baseVersion } = fileUpdateSchema.parse(req.body);
   await fileOps.getFile(req.params.fileId, req.params.projectId);
-  const updated = await fileOps.updateFileContent(req.params.fileId, content, req.userId!);
+  const updated = await fileOps.updateFileContent(req.params.fileId, content, req.userId!, undefined, baseVersion);
   if (access.isSystem) syncFileToDisk(updated.id);
-  res.json({ data: updated });
+  res.json({ data: withVersion(updated) });
 }));
 
 // Rename file (blocked for system projects unless admin)

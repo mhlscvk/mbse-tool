@@ -23,6 +23,7 @@ export function errorHandler(
       error: err.code,
       message: err.message,
       statusCode: err.status,
+      ...err.details,
     });
     return;
   }
