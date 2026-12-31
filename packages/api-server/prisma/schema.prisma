@@ -38,6 +38,7 @@ model User {
   oauthTokens     OAuthToken[]
   sentProjectShares     ProjectShare[] @relation("ProjectShareInviter")
   receivedProjectShares ProjectShare[] @relation("ProjectShareRecipient")
+  planDrafts      ProjectPlanDraft[]
 
   @@map("users")
 }
@@ -111,11 +112,26 @@ model Project {
   sysmlIdScheme Int?
   sysmlCommits  SysmlCommit[]
   shares        ProjectShare[]
+  planDraft     ProjectPlanDraft?
 
   @@index([ownerId])
   @@index([parentId])
   @@index([startupId])
   @@map("projects")
+}
+
+/// The plan draft a project was opened from (extensions/payanda/plan-draft.ts): an opaque id another platform
+/// gave out. One project per user and draft.
+model ProjectPlanDraft {
+  project   Project  @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  projectId String   @id
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  userId    String   // the project's owner
+  draftId   String
+  createdAt DateTime @default(now())
+
+  @@unique([userId, draftId])
+  @@map("project_plan_drafts")
 }
 
 /// A personal (USER) project shared by its owner with one e-mail address.

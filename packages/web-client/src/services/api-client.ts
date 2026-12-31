@@ -98,6 +98,11 @@ export const api = {
       request<import('@systemodel/shared-types').Project>('/projects', {
         method: 'POST', body: JSON.stringify({ name, description, parentId, projectType, startupId }),
       }),
+    /** Personal project of a plan draft, linked as its link says; `created: false`: this draft already had one. */
+    createFromPlan: (name: string, planDraft: string) =>
+      request<{ id: string; created: boolean }>('/projects/from-plan', {
+        method: 'POST', body: JSON.stringify({ name, planDraft }),
+      }),
     get: (id: string) => request<import('@systemodel/shared-types').Project>(`/projects/${id}`),
     rename: (id: string, name: string, description?: string) =>
       request<import('@systemodel/shared-types').Project>(`/projects/${id}`, {

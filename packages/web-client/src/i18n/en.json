@@ -743,6 +743,19 @@
     "start_over": "Start Over",
     "go_to_projects": "Go to Projects"
   },
+  "plan_project": {
+    "title": "New project from a plan",
+    "explain": "A link brought you here with a project name and a plan draft. Nothing has been created yet. If you create it, the project opens among your personal projects and is linked to Payanda, which shows it to the people who can read it in Systemodel.",
+    "name": "Project name",
+    "draft": "Plan draft:",
+    "draft_note": "Systemodel does not check this plan; Payanda matches it to the project.",
+    "create": "Create and link to Payanda",
+    "working": "Creating…",
+    "created": "\"{{name}}\" was created and linked to Payanda.",
+    "existing": "This plan already had a project, so no new one was created: \"{{name}}\".",
+    "bad_link": "This link has no valid plan draft, so a project cannot be created from it. Get a new link from your plan.",
+    "to_projects": "Go to Projects"
+  },
   "oauth": {
     "title": "Connect to Systemodel",
     "asks": "{{client}} wants to use your Systemodel account.",

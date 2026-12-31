@@ -743,6 +743,19 @@
     "start_over": "Baştan başla",
     "go_to_projects": "Projelere git"
   },
+  "plan_project": {
+    "title": "Plandan yeni proje",
+    "explain": "Buraya proje adı ve plan taslağı taşıyan bir bağlantıyla geldin. Henüz hiçbir şey oluşturulmadı. Oluşturursan proje kişisel projelerin arasında açılır ve Payanda'ya bağlanır; Payanda onu Systemodel'de okuyabilen kişilere gösterir.",
+    "name": "Proje adı",
+    "draft": "Plan taslağı:",
+    "draft_note": "Systemodel bu planı denetlemez; projeyle eşlemeyi Payanda yapar.",
+    "create": "Oluştur ve Payanda'ya bağla",
+    "working": "Oluşturuluyor…",
+    "created": "\"{{name}}\" oluşturuldu ve Payanda'ya bağlandı.",
+    "existing": "Bu planın zaten bir projesi var, yenisi oluşturulmadı: \"{{name}}\".",
+    "bad_link": "Bu bağlantıda geçerli bir plan taslağı yok, bu yüzden proje oluşturulamaz. Planından yeni bir bağlantı al.",
+    "to_projects": "Projelere git"
+  },
   "oauth": {
     "title": "Systemodel’e bağlan",
     "asks": "{{client}}, Systemodel hesabını kullanmak istiyor.",

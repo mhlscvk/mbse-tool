@@ -6,7 +6,8 @@ import { isAdmin } from '../lib/auth-helpers.js';
 import { asyncHandler, NotFound, Forbidden, BadRequest } from '../lib/errors.js';
 import { MAX_PROJECT_DEPTH } from '../config/constants.js';
 import { generateProjectDisplayId, generateFileDisplayId, projectOwnerRef } from '../lib/id-generator.js';
-import { setPayandaLink } from '../extensions/routes.js';
+import { createProjectFromPlan, setPayandaLink } from '../extensions/routes.js';
+import { planDraftId } from '../config/schemas.js';
 import { projectUuid } from '../lib/sysml-uuid.js';
 import * as shareOps from '../services/project-share-ops.js';
 
@@ -18,6 +19,11 @@ const createSchema = z.object({
   parentId: z.string().optional(),
   projectType: z.enum(['SYSTEM', 'STARTUP', 'USER']).optional(),
   startupId: z.string().optional(),
+});
+
+const fromPlanSchema = z.object({
+  name: z.string().trim().pipe(createSchema.shape.name),
+  planDraft: planDraftId,
 });
 
 router.use(requireAuth);
@@ -196,6 +202,13 @@ router.post('/', asyncHandler(async (req: AuthRequest, res) => {
     },
   });
   res.status(201).json({ data: project });
+}));
+
+// Personal project opened from a plan draft and linked to Payanda; the same draft again answers the same project
+router.post('/from-plan', asyncHandler(async (req: AuthRequest, res) => {
+  const body = fromPlanSchema.parse(req.body);
+  const project = await createProjectFromPlan(req.userId!, body.name, body.planDraft);
+  res.status(project.created ? 201 : 200).json({ data: project });
 }));
 
 // Get single project (own, system, or startup member)

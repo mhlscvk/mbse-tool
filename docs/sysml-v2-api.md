@@ -11,7 +11,7 @@ Authentication: `Authorization: Bearer <token>`, using either a session JWT or a
 | Endpoint | Notes |
 | --- | --- |
 | `GET /projects` | Projects you own, plus projects of startups you belong to. Other users' projects are never listed. |
-| `GET /projects/{projectId}` | Includes `defaultBranch`. `projectId` is the project's API UUID; the internal Systemodel id is accepted too. |
+| `GET /projects/{projectId}` | Includes `defaultBranch`, and `x-systemodel-plan-draft` on a project opened from a plan draft (see [below](#projects-opened-from-a-plan-draft)). `projectId` is the project's API UUID; the internal Systemodel id is accepted too. |
 | `GET /projects/{projectId}/branches` | One branch, `main`. Its `head` is the newest commit. |
 | `GET /projects/{projectId}/branches/{branchId}` | |
 | `GET /projects/{projectId}/commits` | Newest first. |
@@ -25,6 +25,26 @@ Authentication: `Authorization: Bearer <token>`, using either a session JWT or a
 - **Paging:** `page[size]` (default 100, max 1000), `page[after]`, `page[before]`. The `Link` header carries `rel="next"` / `rel="prev"`.
 - **Errors:** errors use the standard shape `{"@type": "Error", "description": "…"}`.
 - **Other methods:** any method other than GET returns `405`.
+
+## Projects opened from a plan draft
+
+A platform that plans a project before it exists can send the user here to open it, and find the new project afterwards.
+
+1. The platform gives the user a link: `https://systemodel.com/projects/new?name=<name>&plan_draft=<id>` (both URL-encoded).
+   - `plan_draft` (required): an id of the platform's own, 1–64 characters of `A-Z a-z 0-9 _ -`. It should be hard to guess. Another shape is refused.
+   - `name` (optional): the suggested project name, plain text; the user can change it (1–200 characters).
+2. The user signs in if needed and sees a form. Opening the link creates nothing. The form's button creates a personal project, linked to Payanda and carrying the id.
+3. The project then has one more field in `GET /projects` and `GET /projects/{projectId}`:
+
+```json
+"x-systemodel-plan-draft": "pd_2026-7f3a"
+```
+
+- **Presence:** the field is a string, never `null`, and is absent on every other project. It never changes and goes with the project. Everyone who can read the project sees it.
+- **Not verified:** Systemodel does not know the draft and asks nobody about it. Anyone can open a project with any id, so the platform must check that the draft belongs to the project's owner before it matches the two.
+- **One project per user and draft:** the same user following the link again gets the project that exists, as it is: its name stays and a removed Payanda link is not set again. After that project is deleted, the link creates a new one. The same id used by two users gives two projects; neither user is told about the other.
+- **Event:** linking writes `proje.erisim-degisti` to the event stream (`/events/v1`), in the transaction that creates the project. The project has no files or commits yet.
+- **Schema note:** like `x-systemodel-parse` on commits, the field is a deliberate extension of the OMG `Project` schema.
 
 ## MCP access
 
