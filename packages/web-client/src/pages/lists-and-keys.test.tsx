@@ -88,3 +88,36 @@ describe('a refused download', () => {
     expect(screen.getByText('File not found')).toBeInTheDocument();
   });
 });
+
+describe('the Projects page with the keyboard only', () => {
+  it('selects a project, keeps the focus on it, and opens a file', async () => {
+    await open(<ProjectsPage />);
+    row('Birinci').focus();
+    await settle(() => { fireEvent.keyDown(row('Birinci'), { key: 'Enter' }); });
+    expect(row('Birinci')).toHaveFocus();
+    row('p1.sysml').focus();
+    await settle(() => { fireEvent.keyDown(row('p1.sysml'), { key: 'Enter' }); });
+    expect(screen.getByTestId('where')).toHaveTextContent('/projects/p1/files/f-p1');
+  });
+
+  it('folds and unfolds subprojects', async () => {
+    await open(<ProjectsPage />);
+    await settle(() => { fireEvent.keyDown(row('Birinci'), { key: 'ArrowLeft' }); });
+    expect(screen.queryByText('Alt')).toBeNull();
+    await settle(() => { fireEvent.keyDown(row('Birinci'), { key: 'ArrowRight' }); });
+    expect(screen.getByText('Alt')).toBeInTheDocument();
+  });
+
+  it('moves in the menu, and Escape gives the focus back', async () => {
+    await open(<ProjectsPage />);
+    row('Birinci').focus();
+    await settle(() => { fireEvent.contextMenu(row('Birinci')); });
+    const items = screen.getAllByRole('menuitem');
+    expect(items[0]).toHaveFocus();
+    fireEvent.keyDown(items[0], { key: 'ArrowDown' });
+    expect(items[1]).toHaveFocus();
+    await settle(() => { fireEvent.keyDown(items[1], { key: 'Escape' }); });
+    expect(screen.queryByRole('menuitem')).toBeNull();
+    expect(row('Birinci')).toHaveFocus();
+  });
+});

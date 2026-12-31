@@ -29,9 +29,26 @@ function ContextMenu({ menu, onClose }: { menu: ContextMenuState; onClose: () =>
     return () => document.removeEventListener('mousedown', handle);
   }, [onClose]);
 
+  // The keyboard starts on the first item; whatever had the focus gets it back.
+  const opener = useRef(document.activeElement as HTMLElement | null);
+  useEffect(() => { (ref.current?.firstElementChild as HTMLElement | null)?.focus({ preventScroll: true }); }, []);
+  const choose = (item: ContextMenuItem) => { opener.current?.focus({ preventScroll: true }); item.onClick(); onClose(); };
+  const onKeyDown = (e: React.KeyboardEvent) => {
+    const all = Array.from(ref.current?.children ?? []) as HTMLElement[];
+    const at = all.indexOf(document.activeElement as HTMLElement);
+    if (e.key === 'ArrowDown') all[(at + 1) % all.length].focus();
+    else if (e.key === 'ArrowUp') all[(at <= 0 ? all.length : at) - 1].focus();
+    else if ((e.key === 'Enter' || e.key === ' ') && at >= 0) choose(menu.items[at]);
+    else if (e.key === 'Escape' || e.key === 'Tab') { opener.current?.focus({ preventScroll: true }); onClose(); }
+    else return;
+    e.preventDefault();
+  };
+
   return (
     <div
       ref={ref}
+      role="menu"
+      onKeyDown={onKeyDown}
       style={{
         position: 'fixed', left: menu.x, top: menu.y, zIndex: 9999,
         background: t.bgSecondary, border: `1px solid ${t.btnBorder}`, borderRadius: 4,
@@ -41,7 +58,9 @@ function ContextMenu({ menu, onClose }: { menu: ContextMenuState; onClose: () =>
       {menu.items.map((item, i) => (
         <div
           key={i}
-          onClick={() => { item.onClick(); onClose(); }}
+          role="menuitem"
+          tabIndex={-1}
+          onClick={() => choose(item)}
           style={{
             padding: '6px 16px', fontSize: 12, cursor: 'pointer',
             color: item.danger ? t.error : t.text,
@@ -54,6 +73,21 @@ function ContextMenu({ menu, onClose }: { menu: ContextMenuState; onClose: () =>
       ))}
     </div>
   );
+}
+
+/** Lets a row or card that is clicked be used with Enter and Space too; keys of a button inside it are left alone. */
+function clickable(run: () => void, onKey?: (key: string) => boolean) {
+  return {
+    role: 'button',
+    tabIndex: 0,
+    onClick: run,
+    onKeyDown: (e: React.KeyboardEvent) => {
+      if (e.target !== e.currentTarget) return;
+      if (e.key === 'Enter' || e.key === ' ') run();
+      else if (!onKey?.(e.key)) return;
+      e.preventDefault();
+    },
+  };
 }
 
 /** Downloads a file of the API; a refusal is an error with the server's reason, not a file. */
@@ -553,15 +587,24 @@ export default function ProjectsPage() {
 
   // ─── Project Tree Item ───────────────────────────────────────────────────
 
-  const ProjectTreeItem = useCallback(({ project, depth }: { project: Project; depth: number }) => {
+  // A function, not a component: a component made anew on every render would lose the keyboard focus.
+  const projectRow = (project: Project, depth: number): React.ReactElement => {
     const hasChildren = project.children && project.children.length > 0;
     const isCollapsed = collapsed[project.id] ?? false;
     const isSelected = selectedProject?.id === project.id;
 
+    const fold = (key: string) => {
+      if (!hasChildren || key !== (isCollapsed ? 'ArrowRight' : 'ArrowLeft')) return false;
+      toggleCollapse(project.id);
+      return true;
+    };
+
     return (
-      <>
+      <React.Fragment key={project.id}>
         <div
-          onClick={() => selectProject(project)}
+          {...clickable(() => selectProject(project), fold)}
+          aria-current={isSelected}
+          aria-expanded={hasChildren ? !isCollapsed : undefined}
           onContextMenu={(e) => onProjectContextMenu(e, project)}
           style={{
             paddingLeft: 12 + depth * 16,
@@ -582,6 +625,7 @@ export default function ProjectsPage() {
         >
           {hasChildren ? (
             <span
+              aria-hidden
               onClick={(e) => { e.stopPropagation(); toggleCollapse(project.id); }}
               style={{ cursor: 'pointer', fontSize: 9, width: 14, textAlign: 'center', userSelect: 'none', color: t.textSecondary }}
             >
@@ -622,12 +666,10 @@ export default function ProjectsPage() {
               style={{ marginLeft: (project._count?.files ?? 0) > 0 ? 0 : 'auto', marginTop: -8, marginBottom: -8, marginRight: -12 }} />
           )}
         </div>
-        {hasChildren && !isCollapsed && project.children!.map((child) => (
-          <ProjectTreeItem key={child.id} project={child} depth={depth + 1} />
-        ))}
-      </>
+        {hasChildren && !isCollapsed && project.children!.map((child) => projectRow(child, depth + 1))}
+      </React.Fragment>
     );
-  }, [collapsed, selectedProject, onProjectContextMenu, t, mobile]);
+  };
 
   // The selected project as the latest list has it (share count and Payanda id change after a share or a link).
   const findProject = (nodes: Project[], id: string): Project | null => {
@@ -794,7 +836,7 @@ export default function ProjectsPage() {
                     {system.length > 0 && (
                       <>
                         <div style={{ padding: '6px 12px', fontSize: 10, color: t.textMuted, textTransform: 'uppercase', letterSpacing: 0.5, background: t.bgTertiary }}>{tr('projects.section_system')}</div>
-                        {system.map(p => <ProjectTreeItem key={p.id} project={p} depth={0} />)}
+                        {system.map(p => projectRow(p, 0))}
                       </>
                     )}
                     {enterprise.length > 0 && (
@@ -802,25 +844,25 @@ export default function ProjectsPage() {
                         <div style={{ padding: '6px 12px', fontSize: 10, color: t.textMuted, textTransform: 'uppercase', letterSpacing: 0.5, background: t.bgTertiary, display: 'flex', alignItems: 'center', gap: 6 }}>
                           <span>&#128274;</span> {tr('projects.section_enterprise')} <span style={{ fontWeight: 400, textTransform: 'none', fontSize: 9 }}>{tr('projects.section_enterprise_restricted')}</span>
                         </div>
-                        {enterprise.map(p => <ProjectTreeItem key={p.id} project={p} depth={0} />)}
+                        {enterprise.map(p => projectRow(p, 0))}
                       </>
                     )}
                     {personal.length > 0 && (
                       <>
                         <div style={{ padding: '6px 12px', fontSize: 10, color: t.textMuted, textTransform: 'uppercase', letterSpacing: 0.5, background: t.bgTertiary }}>{tr('projects.section_personal')}</div>
-                        {personal.map(p => <ProjectTreeItem key={p.id} project={p} depth={0} />)}
+                        {personal.map(p => projectRow(p, 0))}
                       </>
                     )}
                     {sharedWithMe.length > 0 && (
                       <>
                         <div style={{ padding: '6px 12px', fontSize: 10, color: t.textMuted, textTransform: 'uppercase', letterSpacing: 0.5, background: t.bgTertiary }}>{tr('share.section_shared')}</div>
-                        {sharedWithMe.map(p => <ProjectTreeItem key={p.id} project={p} depth={0} />)}
+                        {sharedWithMe.map(p => projectRow(p, 0))}
                       </>
                     )}
                   </>
                 );
               }
-              return filtered.map(p => <ProjectTreeItem key={p.id} project={p} depth={0} />);
+              return filtered.map(p => projectRow(p, 0));
             })()}
           </div>
         </div>
@@ -913,7 +955,7 @@ export default function ProjectsPage() {
                 {[...files].sort((a, b) => a.name.localeCompare(b.name)).map((file) => (
                   <div
                     key={file.id}
-                    onClick={() => openFile(file)}
+                    {...clickable(() => openFile(file))}
                     onContextMenu={(e) => onFileContextMenu(e, file)}
                     style={{
                       background: t.bgSecondary, border: `1px solid ${t.border}`, borderRadius: 6,
