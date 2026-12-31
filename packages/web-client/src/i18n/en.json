@@ -41,6 +41,8 @@
     "err_check_out": "Failed to check out element",
     "err_check_in": "Failed to check in element",
     "err_send_lock_request": "Failed to send lock request",
+    "save_failed": "Not saved",
+    "unsaved": "Not saved yet",
     "err_save": "Save failed",
     "confirm_save_and_check_in": "Save changes and check in \"{{element}}\"?\n\nClick OK to save & check in, or Cancel to keep editing.",
     "lock_user_unknown": "other",

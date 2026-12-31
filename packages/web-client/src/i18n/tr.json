@@ -41,6 +41,8 @@
     "err_check_out": "Eleman alınamadı",
     "err_check_in": "Eleman iade edilemedi",
     "err_send_lock_request": "Kilit isteği gönderilemedi",
+    "save_failed": "Kaydedilemedi",
+    "unsaved": "Henüz kaydedilmedi",
     "err_save": "Kaydedilemedi",
     "confirm_save_and_check_in": "Değişiklikler kaydedilip \"{{element}}\" iade edilsin mi?\n\nKaydedip iade etmek için Tamam'a, düzenlemeye devam etmek için İptal'e tıklayın.",
     "lock_user_unknown": "başkası",

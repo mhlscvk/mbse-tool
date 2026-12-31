@@ -15,13 +15,13 @@ import { confirmDialog } from '../components/ConfirmDialog.js';
 import { useLocalStorage } from '../hooks/useLocalStorage.js';
 import { useIsMobile } from '../hooks/useIsMobile.js';
 import { usePartNumberCheck } from '../hooks/usePartNumberCheck.js';
+import { useFileSaves } from '../hooks/useFileSaves.js';
 import { useAuthStore } from '../store/auth.js';
 import { useTheme } from '../store/theme.js';
 import { useRecentFilesStore } from '../store/recent-files.js';
 import type { SysMLFile, SModelRoot, SNode, SEdge, DiagramDiagnostic, ViewType, ElementLock } from '@systemodel/shared-types';
 import { computeDiffHunks, type DiffHunk } from '../utils/line-diff.js';
 
-const AUTOSAVE_DEBOUNCE_MS = 1500;
 const MIN_PANE_PCT = 15; // minimum pane width as % of container
 // Sibling files sent to the diagram service (its message cap is 10 MB).
 const DIAGRAM_CONTEXT_MAX_FILES = 200;
@@ -40,19 +40,18 @@ function FileEditor({ projectId, fileId }: { projectId?: string; fileId?: string
   const [file, setFile] = useState<SysMLFile | null>(null);
   const [content, setContent] = useState('');
   const [diagram, setDiagram] = useState<SModelRoot | null>(null);
-  const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
   const [readOnly, setReadOnly] = useState(false);
-  const saveTimer = useRef<ReturnType<typeof setTimeout>>();
   const monacoRef = useRef<MonacoEditorHandle>(null);
 
   // Part numbers are checked after the save, on their own: the save neither waits nor fails for them.
   const { report: partNumbers, check: checkPartNumbers } = usePartNumberCheck(projectId, fileId);
-  const saveFile = useCallback(async (...args: Parameters<typeof api.files.update>) => {
-    const saved = await api.files.update(...args);
+  const { status: saveStatus, loaded, edited, saveNow } = useFileSaves(async (text) => {
+    if (!projectId || !fileId) return;
+    await api.files.update(projectId, fileId, text);
     checkPartNumbers();
-    return saved;
-  }, [checkPartNumbers]);
+  });
+  const saving = saveStatus === 'saving';
 
   // ─── Content history (undo/redo, max 10 snapshots, persisted) ───────────
   const MAX_HISTORY = 10;
@@ -436,7 +435,7 @@ function FileEditor({ projectId, fileId }: { projectId?: string; fileId?: string
       setDiagnostics([{ severity: 'error', message: msg, line: 1, column: 1 }]);
     });
     const unsubClear = diagramClient.onClear(() => setDiagram(null));
-    return () => { unsub(); unsubErr(); unsubClear(); diagramClient.disconnect(); clearTimeout(saveTimer.current); dividerCleanupRef.current?.(); };
+    return () => { unsub(); unsubErr(); unsubClear(); diagramClient.disconnect(); dividerCleanupRef.current?.(); };
   }, []);
 
   useEffect(() => {
@@ -459,6 +458,7 @@ function FileEditor({ projectId, fileId }: { projectId?: string; fileId?: string
         if (!openRef.current) return;
         setFile(f);
         setContent(f.content);
+        loaded(f.content);
         diagramClient.sendText(`file://${fileId}`, f.content, viewType, showInherited);
         // Restore AI change highlighting if preAiContent was persisted
         const savedPreAi = sessionStorage.getItem(`systemodel:ai-pre:${fileId}`);
@@ -524,15 +524,11 @@ function FileEditor({ projectId, fileId }: { projectId?: string; fileId?: string
     const save = await confirmDialog({ message: tr('editor.confirm_save_and_check_in', { element: elementName }) });
     if (!save) return;
     try {
-      clearTimeout(saveTimer.current);
-      setSaving(true);
       // The text now, not when the question was asked: an AI edit may have arrived meanwhile.
-      await saveFile(projectId, fileId, contentRef.current);
-      setSaving(false);
+      await saveNow(contentRef.current);
       await api.elementLocks.checkIn(projectId, fileId, elementName);
       setLocks(prev => prev.filter(l => l.elementName !== elementName));
     } catch (e) {
-      setSaving(false);
       setError(e instanceof Error ? e.message : tr('editor.err_check_in'));
     }
   };
@@ -566,6 +562,7 @@ function FileEditor({ projectId, fileId }: { projectId?: string; fileId?: string
           lastUpdatedAt.current = latest.updatedAt;
           setFile(latest);
           setContent(latest.content);
+          loaded(latest.content);
           diagramClient.sendText(`file://${fileId}`, latest.content, viewType, showInherited);
         }
       } catch { /* ignore */ }
@@ -642,6 +639,7 @@ function FileEditor({ projectId, fileId }: { projectId?: string; fileId?: string
       setAiChangeHunks(hunks);
       setFile(f);
       setContent(f.content);
+      loaded(f.content);
       checkPartNumbers();
       // Use executeEdits to preserve undo stack (Ctrl+Z works)
       monacoRef.current?.setContentWithUndo(f.content);
@@ -649,7 +647,7 @@ function FileEditor({ projectId, fileId }: { projectId?: string; fileId?: string
     } catch {
       // Silently ignore — file may have been deleted
     }
-  }, [projectId, fileId, viewType, showInherited, preAiStorageKey, pushHistory, checkPartNumbers]);
+  }, [projectId, fileId, viewType, showInherited, preAiStorageKey, pushHistory, checkPartNumbers, loaded]);
 
   const clearAiTracking = useCallback(() => {
     preAiContentRef.current = null;
@@ -719,11 +717,9 @@ function FileEditor({ projectId, fileId }: { projectId?: string; fileId?: string
       // Revert all — restore original content
       clearAiTracking();
       setContent(preContent);
+      saveNow(preContent).catch((e) => console.error('Save failed:', e)); // the status bar says so too
       monacoRef.current?.setContentWithUndo(preContent);
       diagramClient.sendText(`file://${fileId}`, preContent, viewType, showInherited);
-      if (projectId && fileId) {
-        saveFile(projectId, fileId, preContent).catch(() => {});
-      }
     } else {
       // Revert individual hunk — splice old lines back in
       const hunk = aiChangeHunks.find(h => h.id === hunkId);
@@ -745,13 +741,11 @@ function FileEditor({ projectId, fileId }: { projectId?: string; fileId?: string
         setAiChangeHunks(newHunks);
       }
       setContent(newContent);
+      saveNow(newContent).catch((e) => console.error('Save failed:', e)); // the status bar says so too
       monacoRef.current?.setContentWithUndo(newContent);
       diagramClient.sendText(`file://${fileId}`, newContent, viewType, showInherited);
-      if (projectId && fileId) {
-        saveFile(projectId, fileId, newContent).catch(() => {});
-      }
     }
-  }, [content, aiChangeHunks, projectId, fileId, viewType, showInherited, clearAiTracking, saveFile]);
+  }, [content, aiChangeHunks, projectId, fileId, viewType, showInherited, clearAiTracking, saveNow]);
 
   // ─── Undo / Redo handlers (must be after clearAiTracking) ──────────────
   const handleUndo = useCallback(() => {
@@ -763,11 +757,9 @@ function FileEditor({ projectId, fileId }: { projectId?: string; fileId?: string
     setCanRedo(true);
     persistStacks();
     setContent(prev);
+    saveNow(prev).catch((e) => console.error('Save failed:', e)); // the status bar says so too
     monacoRef.current?.setContentWithUndo(prev);
     diagramClient.sendText(`file://${fileId}`, prev, viewType, showInherited);
-    if (projectId && fileId) {
-      saveFile(projectId, fileId, prev).catch(() => {});
-    }
     const preContent = preAiContentRef.current;
     if (preContent) {
       if (prev === preContent) {
@@ -778,7 +770,7 @@ function FileEditor({ projectId, fileId }: { projectId?: string; fileId?: string
         if (newHunks.length === 0) clearAiTracking();
       }
     }
-  }, [content, projectId, fileId, viewType, showInherited, clearAiTracking, persistStacks, saveFile]);
+  }, [content, projectId, fileId, viewType, showInherited, clearAiTracking, persistStacks, saveNow]);
 
   const handleRedo = useCallback(() => {
     const r = redoStackRef.current;
@@ -789,11 +781,9 @@ function FileEditor({ projectId, fileId }: { projectId?: string; fileId?: string
     setCanRedo(r.length > 0);
     persistStacks();
     setContent(next);
+    saveNow(next).catch((e) => console.error('Save failed:', e)); // the status bar says so too
     monacoRef.current?.setContentWithUndo(next);
     diagramClient.sendText(`file://${fileId}`, next, viewType, showInherited);
-    if (projectId && fileId) {
-      saveFile(projectId, fileId, next).catch(() => {});
-    }
     const preContent = preAiContentRef.current;
     if (preContent) {
       if (next === preContent) {
@@ -804,10 +794,7 @@ function FileEditor({ projectId, fileId }: { projectId?: string; fileId?: string
         if (newHunks.length === 0) clearAiTracking();
       }
     }
-  }, [content, projectId, fileId, viewType, showInherited, clearAiTracking, persistStacks, saveFile]);
-
-  const aiChangeHunksRef = useRef(aiChangeHunks);
-  aiChangeHunksRef.current = aiChangeHunks;
+  }, [content, projectId, fileId, viewType, showInherited, clearAiTracking, persistStacks, saveNow]);
 
   const handleChange = useCallback((value: string) => {
     // Allow edits when user has checked-out elements (MonacoEditor handles per-element restriction)
@@ -830,37 +817,17 @@ function FileEditor({ projectId, fileId }: { projectId?: string; fileId?: string
       }
     }
 
-    // Suppress autosave while AI changes are pending review (AI tools already saved to server)
-    if (aiChangeHunksRef.current.length > 0) return;
-
-    // Debounced autosave — push snapshot before saving
-    clearTimeout(saveTimer.current);
-    const prevContent = content;
-    saveTimer.current = setTimeout(async () => {
-      if (!projectId || !fileId) return;
-      pushHistory(prevContent);
-      setSaving(true);
-      try {
-        await saveFile(projectId, fileId, value);
-      } catch (e) {
-        console.error('Autosave failed:', e);
-      } finally {
-        setSaving(false);
-      }
-    }, AUTOSAVE_DEBOUNCE_MS);
-  }, [projectId, fileId, readOnly, viewType, showInherited, myLockedElements, clearAiTracking, content, pushHistory, saveFile]);
+    // Debounced autosave — push snapshot before saving. Text the server already has (an AI edit) is not sent again.
+    edited(value, () => pushHistory(content));
+  }, [fileId, readOnly, viewType, showInherited, myLockedElements, clearAiTracking, content, pushHistory, edited]);
 
   const handleSave = async () => {
     const hasLocks = myLockedElements.size > 0;
     if (!projectId || !fileId || (readOnly && !hasLocks)) return;
-    clearTimeout(saveTimer.current);
-    setSaving(true);
     try {
-      await saveFile(projectId, fileId, content);
+      await saveNow(content);
     } catch (e) {
       setError(e instanceof Error ? e.message : tr('editor.err_save'));
-    } finally {
-      setSaving(false);
     }
   };
 
@@ -1278,7 +1245,12 @@ function FileEditor({ projectId, fileId }: { projectId?: string; fileId?: string
       }}>
         <span>SysML v2</span>
         <span style={{ opacity: 0.5 }}>|</span>
-        <span>{saving ? tr('common.saving') : tr('common.saved')}</span>
+        <span style={saveStatus === 'failed' ? { background: t.error, padding: '0 6px', borderRadius: 3 } : undefined}>
+          {saving ? tr('common.saving')
+            : saveStatus === 'failed' ? tr('editor.save_failed')
+            : saveStatus === 'unsaved' ? tr('editor.unsaved')
+            : tr('common.saved')}
+        </span>
         <span style={{ opacity: 0.5 }}>|</span>
         <button
           onClick={handleUndo}

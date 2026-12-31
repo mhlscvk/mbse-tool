@@ -99,3 +99,64 @@ describe('EditorPage: another file is opened', () => {
     expect(screen.getByTestId('text').textContent).toBe('package f2 {}');
   });
 });
+
+describe('EditorPage: saving', () => {
+  it('saves what was just typed when the page is left', async () => {
+    await open();
+    await type('package f1 { part x; }');
+    await settle(() => go('/projects'));
+    await wait(2000);
+    expect(sent).toEqual([['f1', 'package f1 { part x; }']]);
+  });
+
+  it('saves it into its own file when another file is opened', async () => {
+    await open();
+    await type('package f1 { part x; }');
+    await settle(() => go('/projects/p1/files/f2'));
+    await type('package f2 { part y; }');
+    await wait(2000);
+    expect(sent).toEqual([['f1', 'package f1 { part x; }'], ['f2', 'package f2 { part y; }']]);
+  });
+
+  it('asks before the tab is closed with unsaved text, and only then', async () => {
+    await open();
+    const closing = () => { const e = new Event('beforeunload', { cancelable: true }); window.dispatchEvent(e); return e.defaultPrevented; };
+    expect(closing()).toBe(false);
+    await type('package f1 { part x; }');
+    expect(closing()).toBe(true);
+    await wait(2000);
+    expect(closing()).toBe(false);
+  });
+
+  it('sends saves one after the other, so an older one cannot land last', async () => {
+    const held: Held[] = [];
+    h.update = (_p, f, text) => new Promise((r, fail) => { held.push({ file: f, text, done: () => r(file(f)), fail }); });
+    await open();
+    await type('bir');
+    await wait(1600);
+    await type('iki');
+    await wait(1600);
+    await type('uc');
+    await wait(1600);
+    expect(held.map((x) => x.text)).toEqual(['bir']);
+    await settle(() => held[0].done());
+    expect(held.map((x) => x.text)).toEqual(['bir', 'uc']); // "iki" is already out of date
+    expect(screen.queryByText('common.saved')).toBeNull();
+    await settle(() => held[1].done());
+    expect(screen.getByText('common.saved')).toBeInTheDocument();
+  });
+
+  it('does not say "saved" when the save failed, and Save tries again', async () => {
+    const ok = h.update;
+    h.update = async () => { throw new Error('Failed to fetch'); };
+    await open();
+    await type('package f1 { part x; }');
+    await wait(1600);
+    expect(screen.queryByText('common.saved')).toBeNull();
+    expect(screen.getByText('editor.save_failed')).toBeInTheDocument();
+    h.update = ok;
+    await settle(() => save());
+    expect(sent).toEqual([['f1', 'package f1 { part x; }']]);
+    expect(screen.getByText('common.saved')).toBeInTheDocument();
+  });
+});
