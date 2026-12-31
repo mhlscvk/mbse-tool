@@ -1,5 +1,5 @@
 // Mühendislik görünümü sözleşmesi (sozlesme/gorunum/v1): yanıt şemaya izdüşürülür, şemada olmayan alan çıkmaz.
-// Desteklenen şema alt kümesi: $ref (#/$defs/…), anyOf [şema, null], type (dizi olabilir), enum, required,
+// Desteklenen şema alt kümesi: $ref (#/$defs/…), anyOf (herhangi bir dal yeter), type (dizi olabilir), enum, required,
 // properties, items.
 import { readFileSync } from 'node:fs';
 
@@ -37,8 +37,14 @@ function typeOf(value: unknown): string {
 export function validateView(value: unknown, doc = viewSchema(), schema: Schema = { $ref: '#/$defs/EngineeringView' }, path = '$'): string[] {
   const s = resolveSchema(doc, schema);
   if (s.anyOf) {
-    const branch = value === null ? s.anyOf.find((b) => b.type === 'null') : s.anyOf.find((b) => b.type !== 'null');
-    return branch ? validateView(value, doc, branch, path) : [`${path}: null olamaz`];
+    const errors = s.anyOf.map((b) => validateView(value, doc, b, path));
+    if (errors.some((e) => e.length === 0)) return [];
+    if (value === null) return [`${path}: null olamaz`];
+    // tek dal varsa hatanın yeri onun içindedir; birden çoksa hangisinin istendiği bilinmez, tek ileti yeter
+    const real = s.anyOf.flatMap((b, i) => (b.type === 'null' ? [] : [i]));
+    if (real.length === 1) return errors[real[0]];
+    const names = real.map((i) => s.anyOf![i].$ref?.split('/').pop() ?? ([] as string[]).concat(s.anyOf![i].type ?? '?').join('|'));
+    return [`${path}: ${names.join('|')} bekleniyordu, ${typeOf(value)} geldi`];
   }
   const actual = typeOf(value);
   if (s.type) {
@@ -66,7 +72,11 @@ export function validateView(value: unknown, doc = viewSchema(), schema: Schema 
 export function projectView(value: unknown, doc = viewSchema(), schema: Schema = { $ref: '#/$defs/EngineeringView' }): unknown {
   if (value === null || value === undefined) return value ?? null;
   const s = resolveSchema(doc, schema);
-  if (s.anyOf) return projectView(value, doc, s.anyOf.find((b) => b.type !== 'null')!);
+  if (s.anyOf) {
+    const real = s.anyOf.filter((b) => b.type !== 'null');
+    const branch = real.length > 1 ? real.find((b) => validateView(value, doc, b).length === 0) : real[0];
+    return branch ? projectView(value, doc, branch) : value;
+  }
   if (Array.isArray(value)) return s.items ? value.map((v) => projectView(v, doc, s.items!)) : value;
   if (typeof value === 'object' && s.properties) {
     const record = value as Record<string, unknown>;

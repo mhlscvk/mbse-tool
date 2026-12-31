@@ -6,6 +6,8 @@ import * as fileOps from '../services/file-ops.js';
 import * as diagnosticsOps from '../services/diagnostics-ops.js';
 import { checkWrite, gateNote, gateRefusal } from '../services/write-gate.js';
 import * as structural from '../services/structural-ops.js';
+import * as changes from '../services/structural-changes.js';
+import { LEVELS } from '../extensions/index.js';
 import { createUserProject } from '../services/project-ops.js';
 import { refusalText } from '../services/common-errors.js';
 import { resolveProjectRef } from '../services/project-ref.js';
@@ -57,7 +59,8 @@ const WRITE_GATE_NOTE = ' Before saving, the change is checked with the Systemod
 
 /** Appended to the descriptions of update_file, apply_edit and create_file. */
 const STRUCTURAL_HINT = ' For structural changes prefer the structural tools, which change only the lines needed and take part '
-  + 'numbers from Payanda themselves: add_part (a part usage, optionally with a new part def), move_part, allocate_function, mark_payanda_item.';
+  + 'numbers from Payanda themselves: add_part (a part usage, optionally with a new part def), move_part, allocate_function, mark_payanda_item, '
+  + 'remove_part, rename_element, set_level, add_verification_case.';
 
 /** Appended to the structural tools' descriptions. */
 const STRUCTURAL_NOTE = ' Elements are found by name; a qualified name (Pkg::Name) picks one when a name is used twice. '
@@ -399,7 +402,7 @@ export function registerTools(server: McpServer, userId: string, userRole?: stri
       : '';
     if (!out.saved) return mcpText(`${plan.summary.join(' ')}\n\n${gateRefusal(out.gate)}${reserved}`, true);
     const primary = out.files.find(f => f.id === plan.primaryFileId) ?? out.files[0];
-    const resolution = plan.model.resolved ? '' : ` ${structural.TEXT_LEVEL_NOTE}`;
+    const resolution = plan.model.resolved || plan.namesResolved ? '' : ` ${structural.TEXT_LEVEL_NOTE}`;
     return mcpText(`Saved. ${plan.summary.join(' ')} ${gateNote(out.gate)}${resolution}`
       + `\nFiles changed: ${out.files.map(f => f.name).join(', ')}.`
       + await diagnosticsBlock(primary.id, primary.name, projectId)
@@ -460,6 +463,115 @@ export function registerTools(server: McpServer, userId: string, userRole?: stri
         await fileOps.assertOwnedPersonalProject(projectId, userId);
         const plan = await structural.planMovePart(projectId, { from, usage, to });
         return await runStructural(projectId, plan, `move_part ${usage} from ${from} to ${to}`);
+      } catch (err) {
+        return mcpText(refusalText(errorMessage(err)), true);
+      }
+    },
+  );
+
+  // ─── remove_part ────────────────────────────────────────────────────────────
+  server.tool(
+    'remove_part',
+    'Remove a part from the model: either a part usage from its parent (parent + usage) or a part def (partDef). Refused, with '
+      + 'the list of what is bound to it, while anything else refers to it or it holds links itself (part usages, allocations, '
+      + 'satisfy and verification links, connections, design, production, change or evidence records): nothing is cut silently. '
+      + 'A Payanda part is removed only as a draft of its first revision; one that is released, in review or whose state cannot '
+      + 'be read is refused (it leaves the product through an MDE in Payanda plm). The same holds for the parent and the type of '
+      + 'a part usage. Ask the user before removing a part they did not name. Needs the SysML Pilot and a model without errors.' + STRUCTURAL_NOTE,
+    {
+      projectId: z.string().describe(PROJECT_ID),
+      partDef: z.string().min(1).max(500).optional().describe('The part def to remove (not with parent/usage)'),
+      parent: z.string().min(1).max(500).optional().describe('Part def that holds the part usage to remove'),
+      usage: z.string().min(1).max(200).optional().describe('Name of the part usage to remove from the parent'),
+    },
+    async ({ projectId, partDef, parent, usage }) => {
+
+      projectId = await resolveProjectRef(projectId, userId);
+      try {
+        await fileOps.assertOwnedPersonalProject(projectId, userId);
+        const plan = await changes.planRemovePart(projectId, { partDef, parent, usage });
+        return await runStructural(projectId, plan, partDef ? `remove_part ${partDef}` : `remove_part ${usage} from ${parent}`);
+      } catch (err) {
+        return mcpText(refusalText(errorMessage(err)), true);
+      }
+    },
+  );
+
+  // ─── rename_element ─────────────────────────────────────────────────────────
+  server.tool(
+    'rename_element',
+    'Rename any named element (part def, usage, attribute, port, requirement, action, package …): its declaration and every '
+      + 'reference to it in all files of the project, as the SysML Pilot resolves them. Comments, docs and texts with the same '
+      + 'word are not changed, nor are short names (<\'ID\'>) and part numbers. Refused when the new name is taken or would '
+      + 'make any reference lead to another element. Needs the SysML Pilot and a model without errors.' + STRUCTURAL_NOTE,
+    {
+      projectId: z.string().describe(PROJECT_ID),
+      element: z.string().min(1).max(500).describe('The element now, e.g. "Cover", "Cover::mass" or "Lib::Cover"'),
+      newName: z.string().min(1).max(200).describe('New name: letters, digits and _, not starting with a digit'),
+    },
+    async ({ projectId, element, newName }) => {
+
+      projectId = await resolveProjectRef(projectId, userId);
+      try {
+        await fileOps.assertOwnedPersonalProject(projectId, userId);
+        const plan = await changes.planRenameElement(projectId, { element, newName });
+        return await runStructural(projectId, plan, `rename_element ${element} to ${newName}`);
+      } catch (err) {
+        return mcpText(refusalText(errorMessage(err)), true);
+      }
+    },
+  );
+
+  // ─── set_level ──────────────────────────────────────────────────────────────
+  server.tool(
+    'set_level',
+    'Set the decomposition level of a part def: writes `@Kademe { tur = KademeTuru::<level>; }` or changes the level it has. '
+      + 'A level that is already set is reported and nothing is written.' + STRUCTURAL_NOTE,
+    {
+      projectId: z.string().describe(PROJECT_ID),
+      partDef: z.string().min(1).max(500).describe('The part def'),
+      level: z.enum(LEVELS).describe('sistemlerSistemi (system of systems), sistem (system), altSistem (subsystem), bilesen (component)'),
+    },
+    async ({ projectId, partDef, level }) => {
+
+      projectId = await resolveProjectRef(projectId, userId);
+      try {
+        await fileOps.assertOwnedPersonalProject(projectId, userId);
+        const plan = await changes.planSetLevel(projectId, { partDef, level });
+        if ('already' in plan) return mcpText(plan.already);
+        return await runStructural(projectId, plan, `set_level ${partDef} ${level}`);
+      } catch (err) {
+        return mcpText(refusalText(errorMessage(err)), true);
+      }
+    },
+  );
+
+  // ─── add_verification_case ──────────────────────────────────────────────────
+  server.tool(
+    'add_verification_case',
+    'Add a verification case for a part def: a `verification def <\'ID\'> Name` with the part as its subject, the requirements '
+      + 'it verifies and optional simple criteria, and its usage, next to the part def. The part def and the requirements must '
+      + 'exist. It writes no result and no evidence: those come from the test. Needs the SysML Pilot and a model without errors.' + STRUCTURAL_NOTE,
+    {
+      projectId: z.string().describe(PROJECT_ID),
+      id: z.string().min(1).max(100).describe('Short name of the case, unique in the project, e.g. "PAN-VC-011"'),
+      name: z.string().min(1).max(200).describe('Name of the verification def, starting with a capital letter, e.g. "KutleDogrulama"'),
+      partDef: z.string().min(1).max(500).describe('The part def under test'),
+      requirements: z.array(z.string().min(1).max(500)).min(1).describe('Requirement usages it verifies, by name or short name'),
+      doc: z.string().max(5000).optional().describe('What is tested and how'),
+      criteria: z.array(z.object({
+        feature: z.string().describe('Attribute of the part def, e.g. "mass"'),
+        op: z.string().describe('<=, >=, <, > or =='),
+        value: z.string().describe('Number, with a unit where it has one, e.g. "0.9 [s]"'),
+      })).optional().describe('Pass criteria from the requirements; never invent a value'),
+    },
+    async ({ projectId, id, name, partDef, requirements, doc, criteria }) => {
+
+      projectId = await resolveProjectRef(projectId, userId);
+      try {
+        await fileOps.assertOwnedPersonalProject(projectId, userId);
+        const plan = await changes.planAddVerificationCase(projectId, { id, name, partDef, requirements, doc, criteria });
+        return await runStructural(projectId, plan, `add_verification_case ${id} for ${partDef}`);
       } catch (err) {
         return mcpText(refusalText(errorMessage(err)), true);
       }

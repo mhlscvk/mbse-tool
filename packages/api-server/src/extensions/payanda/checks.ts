@@ -463,19 +463,28 @@ export function payandaItemChanges(
   const qualifiedOf = (d: PartDef, r: ResolvedView | undefined) => r?.view.partDefinitions.find(v =>
     v.name === d.name && v.loc?.file === d.key && v.loc.line === position(d.content, d.nameStart).line)?.qualifiedName;
   const was_ = allPartDefs(before).filter(d => d.item);
-  const byQualified = new Map(was_.flatMap(d => {
+  const byQualified = new Map<string, PartDef[]>();
+  for (const d of was_) {
     const q = qualifiedOf(d, views?.before);
-    return q ? [[q, d] as const] : [];
-  }));
+    if (q) byQualified.set(q, [...(byQualified.get(q) ?? []), d]);
+  }
   const byName = new Map(was_.map(d => [d.name, d]));
   const now_ = allPartDefs(after);
+  const nowQualified = new Map(now_.map(d => [d, qualifiedOf(d, views?.after)]));
   const unique = (list: PartDef[], name: string) => list.filter(d => d.name === name).length === 1;
   /** The saved part this part def was, if any. */
   const savedPart = (d: PartDef) => {
-    const q = qualifiedOf(d, views?.after);
+    const q = nowQualified.get(d);
     if (!q || !byQualified.size) return byName.get(d.name);
+    const saved = byQualified.get(q);
+    if (saved) {
+      // A name defined twice: the part numbers tell the parts apart; one that has none left to be is a new part.
+      const same = now_.filter(o => o !== d && nowQualified.get(o) === q);
+      return saved.find(w => w.item!.partNumber && w.item!.partNumber === d.item?.partNumber)
+        ?? saved.find(w => !same.some(o => o.item?.partNumber && o.item.partNumber === w.item!.partNumber));
+    }
     // Another package: a different part, unless the name is unique on both sides (the part def moved).
-    return byQualified.get(q) ?? (unique(was_, d.name) && unique(now_, d.name) ? byName.get(d.name) : undefined);
+    return unique(was_, d.name) && unique(now_, d.name) ? byName.get(d.name) : undefined;
   };
   const out = new Map<string, PayandaDiagnostic[]>();
   const add = (d: PartDef, start: number, end: number, message: string) => {

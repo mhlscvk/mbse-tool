@@ -27,6 +27,7 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 import org.eclipse.emf.ecore.resource.Resource;
+import org.eclipse.emf.ecore.util.EcoreUtil;
 import org.eclipse.xtext.nodemodel.INode;
 import org.eclipse.xtext.util.LineAndColumn;
 import org.eclipse.xtext.nodemodel.util.NodeModelUtils;
@@ -72,6 +73,7 @@ final class ViewExporter {
 		}
 
 		flows = new FlowReader(usable);
+		Set<Element> triggersOnly = triggersOnly(all);
 		// Every @PayandaItem and every `attribute partNumber` outside a mark, wherever written (additive to v1:
 		// the rules that read the view need the ones that are not on a part def).
 		List<Map<String, Object>> marks = new ArrayList<>(), plainPartNumbers = new ArrayList<>();
@@ -86,7 +88,7 @@ final class ViewExporter {
 			if (e instanceof Relationship && !(e instanceof Feature)) continue;
 
 			if (e instanceof org.omg.sysml.lang.sysml.Package p && !(e instanceof LibraryPackage)) {
-				if (p.getName() != null && owner(e) == null) packages.add(p.getQualifiedName());
+				if (p.getName() != null && owner(e) == null) packages.add(qualifiedName(p));
 				continue;
 			}
 			if (e instanceof org.omg.sysml.lang.sysml.Package) continue;
@@ -136,6 +138,8 @@ final class ViewExporter {
 			} else if (e instanceof PortUsage || e instanceof StateUsage
 					|| e instanceof AttributeUsage && owner(e) instanceof PartDefinition) {
 				// read as part of the owning part definition
+			} else if (triggersOnly.contains(e)) {
+				// its name is the trigger in the flow of the state
 			} else if (e instanceof Definition || e instanceof Usage) {
 				report(e, "unsupported-kind", null);
 			}
@@ -215,7 +219,7 @@ final class ViewExporter {
 			else if (f instanceof PortUsage p) {
 				Map<String, Object> pm = new LinkedHashMap<>();
 				pm.put("name", p.getName());
-				pm.put("type", p.getType().isEmpty() ? null : p.getType().get(0).getQualifiedName());
+				pm.put("type", p.getType().isEmpty() ? null : qualifiedName(p.getType().get(0)));
 				ports.add(pm);
 			} else if (f instanceof StateUsage s) {
 				if (s.getName() != null) states.add(s.getName());
@@ -460,7 +464,7 @@ final class ViewExporter {
 		Map<String, Object> m = new LinkedHashMap<>();
 		m.put("id", ids.get(v));
 		m.put("name", v.getName());
-		m.put("qualifiedName", v.getQualifiedName());
+		m.put("qualifiedName", qualifiedName(v));
 		m.put("shortName", v.getShortName());
 		Type subject = null;
 		if (v.getSubjectParameter() != null && !v.getSubjectParameter().getType().isEmpty()) {
@@ -545,6 +549,27 @@ final class ViewExporter {
 		return false;
 	}
 
+	/** The attribute definitions that are named only as what a transition accepts (`accept OlcumZamani`). */
+	private static Set<Element> triggersOnly(List<Element> all) {
+		Set<Element> candidates = new HashSet<>(), triggers = new HashSet<>(), others = new HashSet<>();
+		for (Element e : all) if (e instanceof AttributeDefinition && NodeModelUtils.getNode(e) != null) candidates.add(e);
+		if (candidates.isEmpty()) return candidates;
+		for (Element e : all) {
+			Element to = e instanceof Specialization g ? g.getGeneral()
+					: e instanceof Membership m && !(e instanceof OwningMembership) ? m.getMemberElement() : null;
+			if (to == null || !candidates.contains(to) || EcoreUtil.isAncestor(to, e)) continue;
+			(e instanceof FeatureTyping t && isTrigger(t.getTypedFeature()) ? triggers : others).add(to);
+		}
+		triggers.removeAll(others);
+		return triggers;
+	}
+
+	/** The payload of the `accept` of a transition. */
+	private static boolean isTrigger(Feature payload) {
+		return payload != null && owner(payload) instanceof AcceptActionUsage a && owner(a) instanceof TransitionUsage t
+				&& t.getTriggerAction().contains(a);
+	}
+
 	private void report(Element e, String reason, String message) {
 		report(e, reason, owner(e), message);
 	}
@@ -556,7 +581,7 @@ final class ViewExporter {
 		m.put("id", ids.get(e));
 		m.put("kind", e.eClass().getName());
 		m.put("reason", reason);
-		m.put("owner", o == null ? null : o.getQualifiedName());
+		m.put("owner", o == null ? null : qualifiedName(o));
 		m.put("name", e.getName());
 		m.put("message", message);
 		m.put("loc", loc(e));
@@ -568,11 +593,27 @@ final class ViewExporter {
 		return p == null || p.eContainer() == null ? null : p; // a file's root namespace is no owner
 	}
 
+	/**
+	 * The qualified name of e. The pilot gives none to a member whose name an earlier member of the same
+	 * namespace has (nor to anything inside it): such an element gets the name it would have without the
+	 * other one, so qualified names are not unique in the view; ids are. Null only for an element without a
+	 * name, or inside one.
+	 */
+	private static String qualifiedName(Element e) {
+		String known = e.getQualifiedName();
+		if (known != null) return known;
+		Namespace in = e.getOwningNamespace();
+		if (e.getName() == null || in == null) return null;
+		if (in.getOwner() == null) return e.escapedName();
+		String outer = qualifiedName(in);
+		return outer == null ? null : outer + "::" + e.escapedName();
+	}
+
 	private Map<String, Object> base(Element e, boolean withQualified) {
 		Map<String, Object> m = new LinkedHashMap<>();
 		m.put("id", ids.get(e));
 		m.put("name", e.getName());
-		if (withQualified) m.put("qualifiedName", e.getQualifiedName());
+		if (withQualified) m.put("qualifiedName", qualifiedName(e));
 		return m;
 	}
 
@@ -581,7 +622,8 @@ final class ViewExporter {
 		Map<String, Object> m = new LinkedHashMap<>();
 		m.put("id", ids.get(e) != null ? ids.get(e) : e.getElementId());
 		m.put("name", e.getName() != null ? e.getName() : "");
-		if (e.getQualifiedName() != null) m.put("qualifiedName", e.getQualifiedName());
+		String qualified = qualifiedName(e);
+		if (qualified != null) m.put("qualifiedName", qualified);
 		return m;
 	}
 
@@ -627,7 +669,7 @@ final class ViewExporter {
 
 	private static String path(Feature f) {
 		if (f == null) return null;
-		if (f.getChainingFeature().isEmpty()) return f.getQualifiedName();
+		if (f.getChainingFeature().isEmpty()) return qualifiedName(f);
 		StringBuilder b = new StringBuilder();
 		for (Feature c : f.getChainingFeature()) {
 			if (b.length() > 0) b.append('.');

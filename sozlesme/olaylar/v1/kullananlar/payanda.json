@@ -1,0 +1,5 @@
+{
+  "kullanan": "payanda",
+  "kaynak": "mvp/payanda_mvp/olay_akisi.py",
+  "kullanim": { "GET /events/v1": ["olaylar.tur", "olaylar.proje", "olaylar.commit", "sonraki"] }
+}

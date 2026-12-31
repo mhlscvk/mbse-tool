@@ -23,7 +23,7 @@ const files = readdirSync(dir).filter(f => f.endsWith('.sysml')).sort()
   .map(name => ({ name, content: readFileSync(join(dir, name), 'utf8') }));
 
 let failed = 0;
-const check = (ok, msg) => { console.log(`${ok ? 'PASS' : 'FAIL'}  ${msg}`); if (!ok) failed++; };
+const check = (ok, msg, seen) => { console.log(`${ok ? 'PASS' : 'FAIL'}  ${msg}${ok || !seen ? '' : `: ${seen}`}`); if (!ok) failed++; };
 
 async function waitReady() {
   for (let i = 0; i < 60; i++) {
@@ -37,6 +37,23 @@ async function waitReady() {
   throw new Error('pilot not ready');
 }
 
+// Every view of this run goes through the server's own contract check: one it refuses is never stored or served.
+// view-contract.ts has only types to strip, which node does itself from 22.18 on; an older node skips this check and says so.
+let contract = null;
+try {
+  contract = await import('../../api-server/src/lib/view-contract.ts');
+} catch (e) {
+  if (!['ERR_UNKNOWN_FILE_EXTENSION', 'ERR_UNSUPPORTED_NODE_MODULES_TYPE_STRIPPING'].includes(e?.code)) throw e;
+}
+const offContract = [];
+let viewsSeen = 0;
+function checkContract(r) {
+  if (!contract || !Array.isArray(r.partDefinitions)) return;
+  const { status, files: parsed, issues, ms: _ms, ...view } = r;
+  viewsSeen++;
+  offContract.push(...contract.validateView(contract.projectView({ ...view, projectId: view.projectId ?? 'p', commitId: view.commitId ?? 'c', parse: { status, files: parsed ?? [], issues: issues ?? [] } })));
+}
+
 async function parse(fs, extra = {}) {
   const t = Date.now();
   const res = await fetch(`${url}/parse`, {
@@ -47,6 +64,7 @@ async function parse(fs, extra = {}) {
   if (!res.ok) throw new Error(`HTTP ${res.status}: ${await res.text()}`);
   const r = await res.json();
   r.ms = Date.now() - t;
+  if (extra.view) checkContract(r);
   return r;
 }
 
@@ -176,6 +194,24 @@ await checkLocate(files.map(f => ({ ...f, content: f.content.replace(/\r?\n/g, '
 await checkLocate(files.map(f => ({ ...f, content: f.content.replace('// COMMENT-MARKER', '// Türkçe şğİ 😀 yorum') })),
   'locate non-ASCII');
 
+// references: every declared name and every reference, with offsets into the content as sent (MCP rename_element, remove_part).
+{
+  const content = ["package 'Çatı' {", '  // 😀 Cover', "  package Lib { part def <'C1'> Cover { attribute mass : ScalarValues::Real; } }",
+    '  private import Lib::*;', '  part def Lid :> Lib::Cover { attribute :>> mass; }', '  part c : C1; part l : Lid;',
+    '  attribute m = c.mass + l.mass;', '}', ''].join('\r\n');
+  const r = await parse([{ name: 'refs.sysml', content }], { references: true });
+  const named = n => r.elements.find(e => e.name === n);
+  const written = r.references.flatMap(x => x.names).map(n => [content.slice(n.start, n.end), n.to, n.library]);
+  const to = (text, el) => written.filter(w => w[0] === text && w[1] === el.n).length;
+  const redefined = r.elements.find(e => e.namedBy === named('mass').n);
+  check(r.status === 'ok' && content.slice(named('Cover').nameStart, named('Cover').nameEnd) === 'Cover' && named('Cover').shortName === 'C1',
+    'references: a declaration with its name range (CRLF, emoji)');
+  check(to('Cover', named('Cover')) === 1 && to('C1', named('Cover')) === 1 && to('Lib', named('Lib')) === 2,
+    'references: name, short name and the package in a qualified name');
+  check(redefined && to('mass', redefined) === 1 && to('mass', named('mass')) === 2, 'references: a redefinition is named by the redefined feature');
+  check(written.some(w => w[0] === 'Real' && w[1] === null && w[2] === 'ScalarValues::Real'), 'references: a library element by its name');
+}
+
 // Regression: a broken file that names a library package (error recovery
 // exported "ScalarValues") used to drop the library from the index for
 // every later request until a restart.
@@ -237,6 +273,15 @@ for (const clash of [
   const rc = await parse([{ name: 'Clash.sysml', content: clash }], { issuesOnly: true });
   check(rc.status === 'failed' && rc.issues.some(i => /name of a standard library package/.test(i.message)),
     `library-name clash is rejected: ${clash.split('\n')[0]}`);
+  check(rc.issues.some(i => /Rename it\.$/.test(i.message)), 'a package named like a library package is told to rename');
+}
+// `import ScalarValues::*;` without visibility is a syntax error whose recovery leaves an element named
+// ScalarValues. It is not a package to rename: the message says `private import`.
+for (const line of ['  import ScalarValues::*;', '  import ISQ::*;', '  import ScalarValues::Real;', '  import all ScalarValues::*;', '  /* c */ import ScalarValues::*;']) {
+  const ri = await parse([{ name: 'Import.sysml', content: ['package ImportCheck {', '  part def A;', line, '}', ''].join('\n') }], { issuesOnly: true });
+  const text = ri.issues.map(i => `${i.line}: ${i.message}`).join(' | ');
+  check(ri.status === 'failed' && /private import/.test(text) && !/Rename it/.test(text), `${line.trim()} is told to write private import (${text})`);
+  check(ri.issues.some(i => i.line === 3 && /private import/.test(i.message)), `${line.trim()}: reported on the import's line`);
 }
 {
   // Copies of the library's own files (the Examples project used to ship them)
@@ -402,5 +447,223 @@ check((await waitReady()).status === 'ok', 'service healthy after library-name c
     'view: a requirement inside a part def is listed, not reported as unmapped');
 }
 
+{
+  // The same name defined twice: the pilot gives the later one no qualified name; the view must still have it.
+  const ask = async () => ({ ...await parse([
+    { name: 'd.sysml', content: [
+      'package Dup {',
+      '  part def Twice { attribute a : ScalarValues::Real; attribute a : ScalarValues::Real; part v : Other; }',
+      '  part def Twice { port p : Pt; perform action run : Run; }',
+      '  part def Twice;',
+      '  part def Other; port def Pt; port def Pt;',
+      '  requirement def ReqT; requirement def ReqT;',
+      "  requirement <'R-1'> r : ReqT; requirement <'R-2'> r : ReqT;",
+      '  action def Run; action def Run;',
+      '  part system : Twice { satisfy r; } part system : Twice;',
+      "  verification def <'V-1'> Check { subject s : Twice; objective { verify r; } }",
+      "  verification def <'V-2'> Check { subject s : Twice; objective { verify r; } }",
+      "  package Inner { part def 'My Part'; } package Inner { part def 'My Part'; part def Deep { part d : 'My Part'; } }",
+      '}'].join('\n') },
+    { name: 'e.sysml', content: 'package Root { part def X; }\npackage Root { part def X; }' },
+  ], { view: true }), ms: 0 });
+  const dup = await ask();
+  const lists = ['partDefinitions', 'requirements', 'requirementDefinitions', 'actionDefinitions', 'verifications'];
+  const named = lists.flatMap(k => dup[k] ?? []);
+  const count = qn => named.filter(e => e.qualifiedName === qn).length;
+  check(dup.status === 'ok' && named.length > 0 && named.every(e => typeof e.qualifiedName === 'string'),
+    'view: every definition has a qualified name when a name is defined twice',
+    named.filter(e => typeof e.qualifiedName !== 'string').map(e => e.name).join());
+  check(count('Dup::Twice') === 3 && count('Dup::r') === 2 && count('Dup::ReqT') === 2 && count('Dup::Run') === 2 && count('Dup::Check') === 2,
+    'view: same-named definitions all keep the name they were written with');
+  check(count("Dup::Inner::'My Part'") === 2 && count('Dup::Inner::Deep') === 1 && count('Root::X') === 2,
+    'view: definitions inside a same-named package are qualified by its name');
+  check(new Set(named.map(e => e.id)).size === named.length, 'view: same-named definitions have ids of their own');
+  check(dup.issues?.some(i => i.severity === 'warning' && /Duplicate/.test(i.message)), 'view: the duplicate name is still a warning');
+  check(JSON.stringify(await ask()) === JSON.stringify(dup), 'view: a model with duplicate names gives the same view again');
+}
+
+{
+  // `if`, `while`, `loop … until`, `for`: one action node with its condition and the flows of its branches or body.
+  const flowOf = (view) => view.partDefinitions?.find(p => p.name === 'Stove')?.flows?.[0];
+  const src = [
+    'package Blocks {',
+    '  private import ScalarValues::*;',
+    '  action def Heat {',
+    '    attribute t : Integer = 18; attribute goals : Integer[0..*];',
+    '    action first1 { assign t := 18; }',
+    '    then loop action named { assign t := t + 1; } until t >= 22;',
+    '    then action both while t < 30 { action a1; then action a2; } until t == 29;',
+    '    then action pick if t > 40 { action hot; } else if t > 20 { action warm; } else { action cold; }',
+    '    then action only if t > 5 { action nest while t < 9 { if t > 6 { assign t := 0; } } }',
+    '    then action count for i : Integer in 1..3 { assign t := t + i; }',
+    '    then action each for g in goals { }',
+    '    then action opaque if SequenceFunctions::size(goals) > 1 { action q; }',
+    '    then action mixed { assign t := 1; if t > 0 { assign t := 2; } }',
+    '    then action typed loop action : Step { } until t > 3;',
+    '    then action again loop action : Heat { } until t > 3;',
+    '    then done;',
+    '  }',
+    '  action def Step { action s1; then action s2; }',
+    '  part def Stove { perform action heat : Heat; }',
+    '}'].join('\n');
+  const view = await parse([{ name: 'b.sysml', content: src }], { view: true });
+  const flow = flowOf(view);
+  const n = Object.fromEntries((flow?.nodes ?? []).map(x => [x.id, x]));
+  check(view.status === 'ok' && flow.nodes.every(x => x.kind === 'action' || x.kind === 'done'), 'blocks: control actions stay action nodes',
+    JSON.stringify(view.issues?.filter(i => i.severity === 'error')));
+  const names = (b) => b?.nodes.map(x => x.name).join();
+  check(n.action2?.control === 'while' && n.action2.name === 'named' && !('condition' in n.action2) && n.action2.until === 't >= 22'
+    && n.action2.untilExpr?.isl === '>=' && n.action2.blocks.body.initial === 'action2.body.action1'
+    && n.action2.blocks.body.nodes[0].assigns[0].target === 't', 'blocks: loop until (a name after `loop action` is the body\'s)');
+  check(n.both?.condition === 't < 30' && n.both.until === 't == 29' && n.both.blocks.body.initial === 'both.body.a1'
+    && n.both.blocks.body.edges.length === 1 && n.both.blocks.body.edges[0].id === 'both.body.e1'
+    && n.both.blocks.body.edges[0].to === 'both.body.a2', 'blocks: while with until, steps in order');
+  const elseIf = n.pick?.blocks.else.nodes[0];
+  check(n.pick?.control === 'if' && names(n.pick.blocks.then) === 'hot' && n.pick.blocks.else.nodes.length === 1 && elseIf.control === 'if'
+    && elseIf.condition === 't > 20' && names(elseIf.blocks.then) === 'warm' && names(elseIf.blocks.else) === 'cold', 'blocks: else if is one if node in else');
+  const inner = n.only?.blocks.then.nodes[0];
+  check(n.only && !('else' in n.only.blocks) && inner.id === 'only.then.nest' && inner.control === 'while'
+    && inner.blocks.body.nodes[0].blocks.then.nodes[0].id === 'only.then.nest.body.action1.then.action1', 'blocks: a loop inside an if, no else');
+  check(n.count?.control === 'for' && n.count.variable === 'i' && n.count.sequence === '1 .. 3' && !('sequenceExpr' in n.count)
+    && n.count.blocks.body.nodes[0].assigns[0].value.b.ad === 'i', 'blocks: for over a range keeps the text only');
+  check(n.each?.sequenceExpr?.ad === 'goals' && n.each.blocks.body.nodes.length === 0 && n.each.blocks.body.initial === null, 'blocks: an empty body is an empty block');
+  check(n.opaque?.condition === 'size(goals) > 1' && !('conditionExpr' in n.opaque), 'blocks: a condition without a tree keeps its text only');
+  check(n.first1?.assigns?.[0].value.v === 18 && !('assigns' in n.mixed), 'blocks: assignments of an action, not when some depend on a condition');
+  check(names(n.typed?.blocks.body) === 's1,s2' && !('body' in (n.again?.blocks ?? { body: 1 })), 'blocks: a typed body is its definition, never itself again');
+  const ids = [], walk = (b) => { for (const x of b.nodes) { ids.push(x.id); Object.values(x.blocks ?? {}).forEach(walk); } b.edges.forEach(e => ids.push(e.id)); };
+  walk(flow);
+  check(new Set(ids).size === ids.length, 'blocks: node and edge ids are unique in the flow', String(ids.length));
+  const moved = await parse([{ name: 'b.sysml', content: src }, { name: 'z.sysml', content: 'package Z { part def Other; }' }], { view: true });
+  check(JSON.stringify(flowOf(moved)) === JSON.stringify(flow), 'blocks: the same flow when another file is added');
+}
+
+// Assignments of an action whose content is elsewhere: in its definition (names of the definition are those of the action) or in the action it refers to.
+{
+  const content = `package E4 {
+    action def Set { in goal : ScalarValues::Integer; attribute x : ScalarValues::Integer; assign x := goal + 1; }
+    action def Maybe { in c : ScalarValues::Boolean; attribute x : ScalarValues::Integer; if c { assign x := 2; } }
+    action def Self { attribute x : ScalarValues::Integer; assign x := 1; action again : Self; }
+    item def Pair { attribute left : ScalarValues::Integer; }
+    action def Write { in ref p : P; assign p.x := 4; } action def Own { item pair : Pair; assign pair.left := 4; }
+    action def Sub :> Set; action def Both :> Set { assign x := 9; }
+    part def P { attribute x : ScalarValues::Integer; attribute y : ScalarValues::Integer;
+      action ready { assign x := 7; } ref part others : P[*];
+      exhibit state s { entry; then a;
+        state a { entry action one : Set; do action : Maybe; exit action me : Self; }
+        state b { entry action sub : Sub; do action both : Both; exit ready; }
+        state d { entry action mine : Set { assign y := 8; } do action over : Set { assign x := 8; } }
+        state w { entry action wr : Write; do action own : Own; exit action mix { assign y := 1; action inner : Write; } }
+        state l { entry action each { for p : P in others { assign p.x := 1; } } }
+        transition first a do action eff : Set then b; transition first b then d; transition first d then w; }
+      perform action f { action g : Set; }
+      perform action h { action tour for p : P in others { assign p.x := 1; assign y := 2; } } } }`;
+  const v = await parse([{ name: 'e4.sysml', content }], { view: true });
+  const flows = v.partDefinitions[0].flows;
+  const [a, b, d, g, w, l, tour] = ['a', 'b', 'd', 'g', 'w', 'l', 'tour'].map(id => flows.flatMap(f => f.nodes).find(x => x.id === id));
+  const targets = list => (list ?? []).map(t => t.target ?? t).join();
+  check(v.status === 'ok' && targets(a.entryAssigns) === 'one.x' && a.entryAssigns[0].value.a.ad === 'one.goal' && targets(g.assigns) === 'g.x'
+    && targets(flows.flatMap(f => f.edges).find(e => e.effect).effectAssigns) === 'eff.x', 'typed action: the assignments of its definition, under the name of the action');
+  check(targets(a.doConditional) === 'Maybe.x' && !('doAssigns' in a), 'typed action: conditional ones in the definition');
+  check(targets(a.exitAssigns) === 'me.x', 'typed action: a definition that contains itself is read once');
+  check(targets(b.entryAssigns) === 'sub.x' && targets(b.doConditional) === 'both.x', 'typed action: inherited content; a second assignment in unknown order is not certain');
+  check(targets(b.exitAssigns) === 'x', 'referred action: its assignments, names as written');
+  check(targets(d.entryAssigns) === 'y,mine.x' && targets(d.doConditional) === 'over.x', 'typed action with a body of its own: certain when the order does not matter');
+  check(targets(w.entryConditional) === 'wr.p.x,…' && !('entryAssigns' in w) && targets(w.exitConditional) === 'y,inner.p.x,…',
+    'typed action: an element set through a parameter leaves every value uncertain', JSON.stringify(w));
+  const steps = tour?.blocks?.body?.nodes ?? [];
+  check(targets(l.entryConditional) === 'p.x,…' && targets(steps[0]?.conditional) === 'p.x,…' && !('assigns' in (steps[0] ?? {})) && targets(steps[1]?.assigns) === 'y',
+    'for: an element set through the loop variable leaves every value uncertain', JSON.stringify([l, tour]));
+  check(targets(w.doAssigns) === 'own.pair.left' && !('doConditional' in w), 'typed action: an item of its own is not a parameter', JSON.stringify(w));
+}
+
+// The steps of an entry / do / exit / effect with conditional assignments: a block next to the list of targets.
+{
+  const content = `package E5 {
+    action def Decide { attribute n : ScalarValues::Integer; first start; then assign n := 1; then if n > 0 { assign n := 2; } }
+    action def Outer { attribute x : ScalarValues::Integer; action step : Decide { assign x := 1; } }
+    part def P { attribute n : ScalarValues::Integer; attribute ok : ScalarValues::Boolean;
+      action other { assign n := 0; if ok { assign n := 1; } }
+      exhibit state s { entry; then a;
+        state a { entry action eval { first start; then assign n := 0; then action loop1 while n < 3 { assign n := n + 1; }
+            then if ok { assign n := 7; } else { assign n := 8; } }
+          do action typed : Decide; exit other; }
+        state b { entry action plain { assign n := 1; } do action far { in ref p : P; if ok { assign p.n := 1; } }
+          exit action both : Decide { if ok { assign n := 5; } } }
+        state c { entry action nested : Outer; }
+        transition first a do action eff { if ok { assign n := 4; } } then b; transition first b then c; } } }`;
+  const v = await parse([{ name: 'e5.sysml', content }], { view: true });
+  const flow = v.partDefinitions?.find(p => p.name === 'P')?.flows.find(f => f.name === 's') ?? { nodes: [], edges: [] };
+  const [a, b, c] = ['a', 'b', 'c'].map(id => flow.nodes.find(x => x.id === id) ?? {});
+  const ids = block => (block?.nodes ?? []).map(n => n.id).sort().join();
+  const e = a.entryBlock, loop = e?.nodes.find(n => n.control === 'while'), choice = e?.nodes.find(n => n.control === 'if');
+  check(v.status === 'ok' && a.entryConditional?.join() === 'n' && e?.initial === 'a.entry.start' && e.nodes.length === 4 && e.edges.length === 3
+    && loop?.id === 'a.entry.loop1' && loop.blocks.body.nodes[0].assigns[0].target === 'n' && loop.blocks.body.nodes[0].id.startsWith('a.entry.loop1.body.')
+    && choice?.blocks.then.nodes[0].assigns[0].value.v === 7 && choice.blocks.else.nodes[0].assigns[0].value.v === 8,
+    'entry block: assignments, loop and if as steps', JSON.stringify([v.issues, a]));
+  const typedIf = a.doBlock?.nodes.find(n => n.control === 'if');
+  check(a.doConditional?.join() === 'typed.n' && a.doBlock?.nodes.some(n => n.assigns?.[0].target === 'typed.n') && typedIf?.conditionExpr.a.ad === 'typed.n'
+    && typedIf.blocks.then.nodes[0].assigns[0].target === 'typed.n', 'do block: steps of the definition, under the name of the action', JSON.stringify(a.doBlock));
+  check(a.exitBlock?.nodes.length === 2 && a.exitBlock.initial === null, 'exit block: a referred action; no order in the model, no first step', JSON.stringify(a.exitBlock));
+  const eff = flow.edges.find(x => x.effect);
+  check(eff?.effectConditional?.join() === 'n' && ids(eff.effectBlock).startsWith(`${eff.id}.effect.`), 'effect block', JSON.stringify(eff));
+  check(b.entryAssigns && !('entryBlock' in b) && b.doConditional?.includes('…') && !('doBlock' in b) && b.exitConditional && !('exitBlock' in b),
+    'no block: certain assignments, one through a parameter, steps in two places', JSON.stringify(b));
+  check(c.entryConditional?.includes('nested.x') && c.entryConditional.includes('nested.step.n'),
+    'typed action in a definition: a name of the outer definition keeps its own path', JSON.stringify(c));
+}
+
+// true/false and texts in conditions and assignments (once refused by the server's contract check).
+{
+  const content = `package Sabit { part def P { attribute x : ScalarValues::Boolean; attribute m : ScalarValues::String;
+    exhibit state s { entry; then a; state a { entry action set { assign x := true; assign m := "a"; } } state b;
+      transition first a if m == "a" then b; transition first b if x == false then a; } } }`;
+  const v = await parse([{ name: 'sabit.sysml', content }], { view: true });
+  const f = v.partDefinitions?.[0].flows[0];
+  check(f?.nodes.find(n => n.id === 'a').entryAssigns.map(x => x.value.v).join() === 'true,a' && f.edges.map(e => e.guardExpr?.b.v).join() === 'a,false',
+    'view: boolean and text constants', JSON.stringify([v.issues, f]));
+}
+
+// An attribute def that is only what a transition accepts is read as the trigger: not reported as unread.
+{
+  const content = `package Tetik {
+    attribute def Tick; attribute def Both; attribute def Alone; attribute def Based :> Tick2; attribute def Tick2;
+    part def P { attribute b : Both;
+      exhibit state s { entry; then a; state a; state b1;
+        transition first a accept Tick then b1; transition first b1 accept t : Both then a; transition first a accept Tick2 then b1; } } }`;
+  const v = await parse([{ name: 'tetik.sysml', content }], { view: true });
+  check(v.status === 'ok' && (v.unmapped ?? []).map(u => u.name).sort().join() === 'Alone,Based,Both,Tick2'
+    && v.partDefinitions[0].flows[0].edges[0].trigger === 'Tick',
+    'view: an attribute def used only as a trigger is not reported, one with another use is', JSON.stringify([v.issues, v.unmapped]));
+}
+
+// Assignments of entry / do / exit / effect: only when they always run (no if, loop, decide or guard inside); the text stays.
+{
+  const content = `package E2 { part def P {
+    attribute x : ScalarValues::Integer; attribute y : ScalarValues::Integer; attribute c : ScalarValues::Boolean;
+    exhibit state s { entry; then a;
+      state a { entry action { assign y := 1; if c { assign x := 2; } else { assign x := 3; assign y := 4; } } do action { while c { assign x := 3; } } exit action { assign x := 4; } }
+      state b { entry action { first start; then decide; if c then p; if not c then q; action p assign x := 5; action q assign x := 6; }
+        exit action { action inner { if c { assign x := 7; } } } }
+      transition first a if c do action { if c { assign x := 8; } } then b;
+      transition first b do action { assign x := 9; } then a; }
+    perform action f { action g { first start; then decide; if c then p; if not c then q; action p assign x := 5; action q assign x := 6; }
+      action h { action h1 assign x := 1; then action h2 assign x := 2; } } } }`;
+  const v = await parse([{ name: 'e2.sysml', content }], { view: true });
+  const flows = v.partDefinitions[0].flows;
+  const node = id => flows.flatMap(f => f.nodes).find(x => x.id === id);
+  const [a, b, g, h] = ['a', 'b', 'g', 'h'].map(node);
+  const [toB, toA] = flows.find(f => f.kind === 'state').edges.filter(e => e.effect);
+  check(v.status === 'ok' && !('entryAssigns' in a) && !('doAssigns' in a) && a.entry && a.do, 'assigns: not of an entry with an if or a do with a loop, the text stays');
+  check(a.exitAssigns?.length === 1 && a.exitAssigns[0].value.v === 4 && toA.effectAssigns?.[0].value.v === 9, 'assigns: of an exit and an effect that always run');
+  check(!('effectAssigns' in toB) && toB.effect && !('exitAssigns' in b), 'assigns: not of an effect with an if, nor of one nested deeper');
+  check(JSON.stringify([a.entryConditional, a.doConditional, b.entryConditional, b.exitConditional, toB.effectConditional, g.conditional])
+    === '[["y","x"],["x"],["x"],["x"],["x"],["x"]]', 'assigns: the targets of conditional ones instead, once each, in the order of the text');
+  check(!('exitConditional' in a) && !('effectConditional' in toA) && !('conditional' in h),
+    'assigns: no list where all always run');
+  check(!('entryAssigns' in b) && !('assigns' in g) && h.assigns?.length === 2, 'assigns: not of the branches of a decide; steps in order are kept');
+}
+
+if (!contract) console.log(`SKIP  the server's contract check of the views: needs node 22.18 or newer, this is ${process.version}`);
+else check(viewsSeen > 0 && offContract.length === 0, `the server's contract check accepts every view of this run (${viewsSeen})`, offContract.slice(0, 5).join('; '));
 console.log(failed ?`\n${failed} check(s) FAILED` : '\nALL SMOKE CHECKS PASSED');
 process.exit(failed ? 1 : 0);

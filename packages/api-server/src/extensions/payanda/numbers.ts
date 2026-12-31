@@ -12,7 +12,9 @@
  *
  * Payanda down, slow, an old version without the endpoint or a bad answer →
  * `{ status: 'unavailable' }`; the gate then saves without the check and says
- * so. Never throws.
+ * so. A 401 is different: Payanda is up and refuses our token, so the two
+ * services are misconfigured and no number would ever be checked →
+ * `{ status: 'unauthorized' }`; the gate refuses new part numbers. Never throws.
  */
 import { createHmac } from 'crypto';
 import {
@@ -24,7 +26,8 @@ export type PartNumberStatus = 'ok' | 'not_issued' | 'used_elsewhere';
 
 export type NumberCheck =
   | { status: 'ok'; results: Map<string, PartNumberStatus> }
-  | { status: 'unavailable'; message: string };
+  | { status: 'unavailable'; message: string }
+  | { status: 'unauthorized' };
 
 const STATUSES = new Set<PartNumberStatus>(['ok', 'not_issued', 'used_elsewhere']);
 
@@ -62,6 +65,7 @@ export async function checkPartNumbers(projectId: string, numbers: readonly stri
     const timedOut = err instanceof Error && (err.name === 'TimeoutError' || err.name === 'AbortError');
     return { status: 'unavailable', message: timedOut ? 'Payanda did not answer in time' : 'Payanda unavailable' };
   }
+  if (res.status === 401) return { status: 'unauthorized' };
   if (!res.ok) return { status: 'unavailable', message: `Payanda answered ${res.status}` };
   try {
     const body = await res.json() as { results?: Record<string, unknown> };

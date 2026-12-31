@@ -47,7 +47,11 @@
     "problems_line_col": "Ln {{line}}, Col {{col}}",
     "apply_fix_title": "Apply: {{title}}",
     "status_no_problems": "No problems",
-    "status_lines_count": "{{count}} lines"
+    "status_lines_count": "{{count}} lines",
+    "part_number_not_issued": "Payanda did not give out part number {{number}}. The file is saved; take the number from Payanda.",
+    "part_number_used_elsewhere": "Part number {{number}} belongs to a part of another project. The file is saved; take a new one from Payanda.",
+    "part_number_unchecked_unavailable": "Part numbers could not be checked: Payanda did not answer. The file is saved.",
+    "part_number_unchecked_refused": "Part numbers could not be checked: Payanda refused the request (server setting). The file is saved; tell the administrator."
   },
   "auth": {
     "brand_tagline": "SysML v2 Modeling Platform",

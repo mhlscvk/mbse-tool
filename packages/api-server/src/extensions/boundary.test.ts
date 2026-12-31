@@ -39,6 +39,7 @@ const ALLOWED: string[] = [
   'packages/api-server/src/services/project-share-ops.ts',
   'packages/api-server/src/services/service-identity.ts',
   'packages/api-server/src/services/structural-ops.ts',
+  'packages/api-server/src/services/structural-changes.ts',
   'packages/api-server/src/services/sysml-api.ts',
   'packages/api-server/src/services/sysml-commits.ts',
   'packages/api-server/src/services/view-model.ts',

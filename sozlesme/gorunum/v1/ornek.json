@@ -84,7 +84,24 @@
               "name": "bosta",
               "kind": "state",
               "type": null,
-              "parent": null
+              "parent": null,
+              "do": "hazirla",
+              "doAssigns": [
+                {
+                  "target": "hazir",
+                  "value": {
+                    "k": "sabit",
+                    "v": true
+                  }
+                },
+                {
+                  "target": "mod",
+                  "value": {
+                    "k": "sabit",
+                    "v": "otomatik"
+                  }
+                }
+              ]
             },
             {
               "id": "calisiyor",
@@ -92,7 +109,61 @@
               "kind": "state",
               "type": null,
               "parent": null,
-              "entry": "baslat"
+              "entry": "baslat",
+              "entryConditional": [
+                "sicaklik"
+              ],
+              "entryBlock": {
+                "initial": "calisiyor.entry.soguksa",
+                "nodes": [
+                  {
+                    "id": "calisiyor.entry.soguksa",
+                    "name": "soguksa",
+                    "kind": "action",
+                    "type": null,
+                    "parent": null,
+                    "control": "if",
+                    "condition": "sicaklik < 18",
+                    "conditionExpr": {
+                      "k": "cift",
+                      "isl": "<",
+                      "a": {
+                        "k": "ad",
+                        "ad": "sicaklik"
+                      },
+                      "b": {
+                        "k": "sabit",
+                        "v": 18
+                      }
+                    },
+                    "blocks": {
+                      "then": {
+                        "initial": "calisiyor.entry.soguksa.then.action1",
+                        "nodes": [
+                          {
+                            "id": "calisiyor.entry.soguksa.then.action1",
+                            "name": "assign sicaklik := 18",
+                            "kind": "action",
+                            "type": null,
+                            "parent": null,
+                            "assigns": [
+                              {
+                                "target": "sicaklik",
+                                "value": {
+                                  "k": "sabit",
+                                  "v": 18
+                                }
+                              }
+                            ]
+                          }
+                        ],
+                        "edges": []
+                      }
+                    }
+                  }
+                ],
+                "edges": []
+              }
             }
           ],
           "edges": [
@@ -102,6 +173,249 @@
               "from": "bosta",
               "to": "calisiyor",
               "trigger": "Komut",
+              "guard": "hazir == true",
+              "effect": null,
+              "guardExpr": {
+                "k": "cift",
+                "isl": "==",
+                "a": {
+                  "k": "ad",
+                  "ad": "hazir"
+                },
+                "b": {
+                  "k": "sabit",
+                  "v": true
+                }
+              }
+            },
+            {
+              "id": "e2",
+              "name": "bitir",
+              "from": "calisiyor",
+              "to": "bosta",
+              "trigger": null,
+              "guard": "mod == \"bekle\"",
+              "effect": null,
+              "guardExpr": {
+                "k": "cift",
+                "isl": "==",
+                "a": {
+                  "k": "ad",
+                  "ad": "mod"
+                },
+                "b": {
+                  "k": "sabit",
+                  "v": "bekle"
+                }
+              }
+            }
+          ]
+        },
+        {
+          "name": "isitma",
+          "kind": "action",
+          "definition": "Isit",
+          "doc": null,
+          "initial": "bas",
+          "parallel": false,
+          "nodes": [
+            {
+              "id": "bas",
+              "name": "bas",
+              "kind": "action",
+              "type": null,
+              "parent": null,
+              "assigns": [
+                {
+                  "target": "sicaklik",
+                  "value": {
+                    "k": "sabit",
+                    "v": 18
+                  }
+                }
+              ]
+            },
+            {
+              "id": "action2",
+              "name": "isit",
+              "kind": "action",
+              "type": null,
+              "parent": null,
+              "control": "while",
+              "until": "sicaklik >= 22",
+              "untilExpr": {
+                "k": "cift",
+                "isl": ">=",
+                "a": {
+                  "k": "ad",
+                  "ad": "sicaklik"
+                },
+                "b": {
+                  "k": "sabit",
+                  "v": 22
+                }
+              },
+              "blocks": {
+                "body": {
+                  "initial": "action2.body.action1",
+                  "nodes": [
+                    {
+                      "id": "action2.body.action1",
+                      "name": "assign sicaklik := sicaklik + 1",
+                      "kind": "action",
+                      "type": null,
+                      "parent": null,
+                      "assigns": [
+                        {
+                          "target": "sicaklik",
+                          "value": {
+                            "k": "cift",
+                            "isl": "+",
+                            "a": {
+                              "k": "ad",
+                              "ad": "sicaklik"
+                            },
+                            "b": {
+                              "k": "sabit",
+                              "v": 1
+                            }
+                          }
+                        }
+                      ]
+                    }
+                  ],
+                  "edges": []
+                }
+              }
+            },
+            {
+              "id": "karar",
+              "name": "karar",
+              "kind": "action",
+              "type": null,
+              "parent": null,
+              "control": "if",
+              "condition": "sicaklik > 21",
+              "conditionExpr": {
+                "k": "cift",
+                "isl": ">",
+                "a": {
+                  "k": "ad",
+                  "ad": "sicaklik"
+                },
+                "b": {
+                  "k": "sabit",
+                  "v": 21
+                }
+              },
+              "blocks": {
+                "then": {
+                  "initial": "karar.then.yesil",
+                  "nodes": [
+                    {
+                      "id": "karar.then.yesil",
+                      "name": "yesil",
+                      "kind": "action",
+                      "type": null,
+                      "parent": null
+                    }
+                  ],
+                  "edges": []
+                },
+                "else": {
+                  "initial": "karar.else.kirmizi",
+                  "nodes": [
+                    {
+                      "id": "karar.else.kirmizi",
+                      "name": "kirmizi",
+                      "kind": "action",
+                      "type": null,
+                      "parent": null
+                    }
+                  ],
+                  "edges": []
+                }
+              }
+            },
+            {
+              "id": "say",
+              "name": "say",
+              "kind": "action",
+              "type": null,
+              "parent": null,
+              "control": "for",
+              "variable": "i",
+              "sequence": "1 .. 3",
+              "blocks": {
+                "body": {
+                  "initial": "say.body.action1",
+                  "nodes": [
+                    {
+                      "id": "say.body.action1",
+                      "name": "assign sicaklik := sicaklik + i",
+                      "kind": "action",
+                      "type": null,
+                      "parent": null,
+                      "assigns": [
+                        {
+                          "target": "sicaklik",
+                          "value": {
+                            "k": "cift",
+                            "isl": "+",
+                            "a": {
+                              "k": "ad",
+                              "ad": "sicaklik"
+                            },
+                            "b": {
+                              "k": "ad",
+                              "ad": "i"
+                            }
+                          }
+                        }
+                      ]
+                    }
+                  ],
+                  "edges": []
+                }
+              }
+            },
+            {
+              "id": "karma",
+              "name": "karma",
+              "kind": "action",
+              "type": null,
+              "parent": null,
+              "conditional": [
+                "sicaklik",
+                "hedef"
+              ]
+            }
+          ],
+          "edges": [
+            {
+              "id": "e1",
+              "name": null,
+              "from": "bas",
+              "to": "action2",
+              "trigger": null,
+              "guard": null,
+              "effect": null
+            },
+            {
+              "id": "e2",
+              "name": null,
+              "from": "action2",
+              "to": "karar",
+              "trigger": null,
+              "guard": null,
+              "effect": null
+            },
+            {
+              "id": "e3",
+              "name": null,
+              "from": "karar",
+              "to": "say",
+              "trigger": null,
               "guard": null,
               "effect": null
             }

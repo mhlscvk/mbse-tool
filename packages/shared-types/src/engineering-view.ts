@@ -36,10 +36,39 @@ export interface ViewFlowNode {
   exit?: string | null;
   initial?: string | null;
   parallel?: boolean;
+  /** Assignments of entry / do / exit; absent when some depend on a condition (`if`, a loop, `decide`): the text stays. */
   entryAssigns?: ViewAssign[];
   doAssigns?: ViewAssign[];
   exitAssigns?: ViewAssign[];
+  /** Targets of all assignments of entry / do / exit when some depend on a condition: none of these values is certain afterwards (do not read the text). A name `…`: something unknown was set, so no value at all is certain. */
+  entryConditional?: string[];
+  doConditional?: string[];
+  exitConditional?: string[];
+  /**
+   * The steps of entry / do / exit, only next to `…Conditional`: following them tells which assignments run. Absent when
+   * they could not all be read. `initial` null: the model gives no order for all steps. Ids start with `<node id>.entry.`.
+   */
+  entryBlock?: ViewFlowBlock;
+  doBlock?: ViewFlowBlock;
+  exitBlock?: ViewFlowBlock;
+  /** The action's own assignments; absent when an `if`, a loop or a `decide` is written inside it. */
+  assigns?: ViewAssign[];
+  /** The targets instead of `assigns`, when some of them depend on a condition. */
+  conditional?: string[];
+  /** An `if` or a loop (`loop … until` is `while`); kind stays `action`. */
+  control?: 'if' | 'while' | 'for';
+  condition?: string | null;
+  conditionExpr?: ViewExpr;
+  until?: string | null;
+  untilExpr?: ViewExpr;
+  variable?: string | null;
+  sequence?: string | null;
+  sequenceExpr?: ViewExpr;
+  /** `if`: then and else; loops: body. A branch that is not written is absent. */
+  blocks?: { then?: ViewFlowBlock; else?: ViewFlowBlock; body?: ViewFlowBlock };
 }
+/** A branch or body of a control action, or the steps of an entry / do / exit / effect; ids start with the owner's id. */
+export interface ViewFlowBlock { initial?: string | null; nodes: ViewFlowNode[]; edges: ViewFlowEdge[] }
 export interface ViewFlowEdge {
   id: string;
   name?: string | null;
@@ -49,7 +78,11 @@ export interface ViewFlowEdge {
   guard?: string | null;
   effect?: string | null;
   guardExpr?: ViewExpr;
+  /** Assignments of the effect; absent when some depend on a condition. */
   effectAssigns?: ViewAssign[];
+  effectConditional?: string[];
+  /** The steps of the effect (see entryBlock); ids start with `<edge id>.effect.`. */
+  effectBlock?: ViewFlowBlock;
 }
 /** A guard or value expression as a tree (units dropped); absent when it has no such form. */
 export type ViewExpr =

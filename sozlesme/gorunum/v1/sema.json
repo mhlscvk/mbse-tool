@@ -1062,6 +1062,115 @@
           "items": {
             "$ref": "#/$defs/Atama"
           }
+        },
+        "entryConditional": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "entry içindeki bazı atamalar koşula bağlıysa …Assigns yerine: bütün atamaların hedefleri (tekrarsız, yazılış sırasıyla); sonrasında hiçbirinin değeri kesin değildir; boş dizi yazılmaz"
+        },
+        "entryBlock": {
+          "$ref": "#/$defs/Blok"
+        },
+        "doConditional": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "do içindeki bazı atamalar koşula bağlıysa …Assigns yerine: bütün atamaların hedefleri (tekrarsız, yazılış sırasıyla); sonrasında hiçbirinin değeri kesin değildir; boş dizi yazılmaz"
+        },
+        "doBlock": {
+          "$ref": "#/$defs/Blok"
+        },
+        "exitConditional": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "exit içindeki bazı atamalar koşula bağlıysa …Assigns yerine: bütün atamaların hedefleri (tekrarsız, yazılış sırasıyla); sonrasında hiçbirinin değeri kesin değildir; boş dizi yazılmaz"
+        },
+        "exitBlock": {
+          "$ref": "#/$defs/Blok"
+        },
+        "assigns": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Atama"
+          },
+          "description": "eylemin kendi atamaları, yazılış sırasıyla; içinde eğer, döngü ya da decide varsa verilmez"
+        },
+        "conditional": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "eylem içindeki bazı atamalar koşula bağlıysa …Assigns yerine: bütün atamaların hedefleri (tekrarsız, yazılış sırasıyla); sonrasında hiçbirinin değeri kesin değildir; boş dizi yazılmaz"
+        },
+        "control": {
+          "type": "string",
+          "enum": [
+            "if",
+            "while",
+            "for"
+          ],
+          "description": "denetim eylemi; `loop … until` da while'dır. kind action kalır"
+        },
+        "condition": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "if, while"
+        },
+        "conditionExpr": {
+          "$ref": "#/$defs/Ifade"
+        },
+        "until": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "while: gövdeden sonra bakılan bitiş koşulu"
+        },
+        "untilExpr": {
+          "$ref": "#/$defs/Ifade"
+        },
+        "variable": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "for: döngü değişkeni"
+        },
+        "sequence": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "for: gezilen dizi ya da aralık"
+        },
+        "sequenceExpr": {
+          "$ref": "#/$defs/Ifade"
+        },
+        "blocks": {
+          "$ref": "#/$defs/Bloklar"
         }
       }
     },
@@ -1129,6 +1238,63 @@
           "type": "array",
           "items": {
             "$ref": "#/$defs/Atama"
+          }
+        },
+        "effectConditional": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "effect içindeki bazı atamalar koşula bağlıysa …Assigns yerine: bütün atamaların hedefleri (tekrarsız, yazılış sırasıyla); sonrasında hiçbirinin değeri kesin değildir; boş dizi yazılmaz"
+        },
+        "effectBlock": {
+          "$ref": "#/$defs/Blok"
+        }
+      }
+    },
+    "Bloklar": {
+      "type": "object",
+      "description": "if: then ve else; while ve for: body. Yazılmamış dal yoktur, boş gövdenin nodes'u boştur; else if, else bloğunda tek bir if düğümüdür",
+      "properties": {
+        "then": {
+          "$ref": "#/$defs/Blok"
+        },
+        "else": {
+          "$ref": "#/$defs/Blok"
+        },
+        "body": {
+          "$ref": "#/$defs/Blok"
+        }
+      }
+    },
+    "Blok": {
+      "type": "object",
+      "description": "denetim eyleminin bir dalı ya da gövdesi (karar.then.yesil), ya da entry/do/exit/effect eyleminin adımları (calisiyor.entry.dongu; yalnız …Conditional ile birlikte, hepsi okunabildiyse); kimlikler sahibin kimliğiyle başlar; initial null: bütün adımların sırası modelde yok",
+      "required": [
+        "nodes",
+        "edges"
+      ],
+      "properties": {
+        "initial": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "nodes": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/FlowNode"
+          }
+        },
+        "edges": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/FlowEdge"
           }
         }
       }

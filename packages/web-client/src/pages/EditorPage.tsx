@@ -6,12 +6,14 @@ import { api } from '../services/api-client.js';
 import { diagramClient } from '../services/diagram-client.js';
 import MonacoEditor from '../components/Editor/MonacoEditor.js';
 import type { EditorMarker, EditorMarkerFix, MonacoEditorHandle } from '../components/Editor/MonacoEditor.js';
+import PartNumberNotice from '../components/Editor/PartNumberNotice.js';
 import DiagramViewer from '../components/Diagram/DiagramViewer.js';
 import ElementPanel from '../components/Diagram/ElementPanel.js';
 import AiAssistant from '../components/AI/AiAssistant.js';
 import Header from '../components/Layout/Header.js';
 import { useLocalStorage } from '../hooks/useLocalStorage.js';
 import { useIsMobile } from '../hooks/useIsMobile.js';
+import { usePartNumberCheck } from '../hooks/usePartNumberCheck.js';
 import { useAuthStore } from '../store/auth.js';
 import { useTheme } from '../store/theme.js';
 import { useRecentFilesStore } from '../store/recent-files.js';
@@ -37,6 +39,14 @@ export default function EditorPage() {
   const [readOnly, setReadOnly] = useState(false);
   const saveTimer = useRef<ReturnType<typeof setTimeout>>();
   const monacoRef = useRef<MonacoEditorHandle>(null);
+
+  // Part numbers are checked after the save, on their own: the save neither waits nor fails for them.
+  const { report: partNumbers, check: checkPartNumbers } = usePartNumberCheck(projectId, fileId);
+  const saveFile = useCallback(async (...args: Parameters<typeof api.files.update>) => {
+    const saved = await api.files.update(...args);
+    checkPartNumbers();
+    return saved;
+  }, [checkPartNumbers]);
 
   // ─── Content history (undo/redo, max 10 snapshots, persisted) ───────────
   const MAX_HISTORY = 10;
@@ -502,7 +512,7 @@ export default function EditorPage() {
     try {
       clearTimeout(saveTimer.current);
       setSaving(true);
-      await api.files.update(projectId, fileId, content);
+      await saveFile(projectId, fileId, content);
       setSaving(false);
       await api.elementLocks.checkIn(projectId, fileId, elementName);
       setLocks(prev => prev.filter(l => l.elementName !== elementName));
@@ -615,13 +625,14 @@ export default function EditorPage() {
       setAiChangeHunks(hunks);
       setFile(f);
       setContent(f.content);
+      checkPartNumbers();
       // Use executeEdits to preserve undo stack (Ctrl+Z works)
       monacoRef.current?.setContentWithUndo(f.content);
       diagramClient.sendText(`file://${fileId}`, f.content, viewType, showInherited);
     } catch {
       // Silently ignore — file may have been deleted
     }
-  }, [projectId, fileId, viewType, showInherited, preAiStorageKey, pushHistory]);
+  }, [projectId, fileId, viewType, showInherited, preAiStorageKey, pushHistory, checkPartNumbers]);
 
   const clearAiTracking = useCallback(() => {
     preAiContentRef.current = null;
@@ -694,7 +705,7 @@ export default function EditorPage() {
       monacoRef.current?.setContentWithUndo(preContent);
       diagramClient.sendText(`file://${fileId}`, preContent, viewType, showInherited);
       if (projectId && fileId) {
-        api.files.update(projectId, fileId, preContent).catch(() => {});
+        saveFile(projectId, fileId, preContent).catch(() => {});
       }
     } else {
       // Revert individual hunk — splice old lines back in
@@ -720,10 +731,10 @@ export default function EditorPage() {
       monacoRef.current?.setContentWithUndo(newContent);
       diagramClient.sendText(`file://${fileId}`, newContent, viewType, showInherited);
       if (projectId && fileId) {
-        api.files.update(projectId, fileId, newContent).catch(() => {});
+        saveFile(projectId, fileId, newContent).catch(() => {});
       }
     }
-  }, [content, aiChangeHunks, projectId, fileId, viewType, showInherited, clearAiTracking]);
+  }, [content, aiChangeHunks, projectId, fileId, viewType, showInherited, clearAiTracking, saveFile]);
 
   // ─── Undo / Redo handlers (must be after clearAiTracking) ──────────────
   const handleUndo = useCallback(() => {
@@ -738,7 +749,7 @@ export default function EditorPage() {
     monacoRef.current?.setContentWithUndo(prev);
     diagramClient.sendText(`file://${fileId}`, prev, viewType, showInherited);
     if (projectId && fileId) {
-      api.files.update(projectId, fileId, prev).catch(() => {});
+      saveFile(projectId, fileId, prev).catch(() => {});
     }
     const preContent = preAiContentRef.current;
     if (preContent) {
@@ -750,7 +761,7 @@ export default function EditorPage() {
         if (newHunks.length === 0) clearAiTracking();
       }
     }
-  }, [content, projectId, fileId, viewType, showInherited, clearAiTracking, persistStacks]);
+  }, [content, projectId, fileId, viewType, showInherited, clearAiTracking, persistStacks, saveFile]);
 
   const handleRedo = useCallback(() => {
     const r = redoStackRef.current;
@@ -764,7 +775,7 @@ export default function EditorPage() {
     monacoRef.current?.setContentWithUndo(next);
     diagramClient.sendText(`file://${fileId}`, next, viewType, showInherited);
     if (projectId && fileId) {
-      api.files.update(projectId, fileId, next).catch(() => {});
+      saveFile(projectId, fileId, next).catch(() => {});
     }
     const preContent = preAiContentRef.current;
     if (preContent) {
@@ -776,7 +787,7 @@ export default function EditorPage() {
         if (newHunks.length === 0) clearAiTracking();
       }
     }
-  }, [content, projectId, fileId, viewType, showInherited, clearAiTracking, persistStacks]);
+  }, [content, projectId, fileId, viewType, showInherited, clearAiTracking, persistStacks, saveFile]);
 
   const aiChangeHunksRef = useRef(aiChangeHunks);
   aiChangeHunksRef.current = aiChangeHunks;
@@ -813,14 +824,14 @@ export default function EditorPage() {
       pushHistory(prevContent);
       setSaving(true);
       try {
-        await api.files.update(projectId, fileId, value);
+        await saveFile(projectId, fileId, value);
       } catch (e) {
         console.error('Autosave failed:', e);
       } finally {
         setSaving(false);
       }
     }, AUTOSAVE_DEBOUNCE_MS);
-  }, [projectId, fileId, readOnly, viewType, showInherited, myLockedElements, clearAiTracking, content, pushHistory]);
+  }, [projectId, fileId, readOnly, viewType, showInherited, myLockedElements, clearAiTracking, content, pushHistory, saveFile]);
 
   const handleSave = async () => {
     const hasLocks = myLockedElements.size > 0;
@@ -828,7 +839,7 @@ export default function EditorPage() {
     clearTimeout(saveTimer.current);
     setSaving(true);
     try {
-      await api.files.update(projectId, fileId, content);
+      await saveFile(projectId, fileId, content);
     } catch (e) {
       setError(e instanceof Error ? e.message : tr('editor.err_save'));
     } finally {
@@ -960,6 +971,8 @@ export default function EditorPage() {
             display: 'flex',
             flexDirection: 'column',
           }}>
+            <PartNumberNotice report={partNumbers}
+              onSelect={(i) => monacoRef.current?.revealRange(i.line, i.column, i.endLine, i.endColumn)} />
             <div style={{ flex: 1, overflow: 'hidden' }}>
               <MonacoEditor
                 ref={monacoRef}

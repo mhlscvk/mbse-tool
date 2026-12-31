@@ -1,6 +1,7 @@
 /**
  * Structural MCP write tools (decision 2026-12-18, step 4 of the plan
- * "Ajan hatalarını sunucuda önleme"): add_part, move_part, allocate_function
+ * "Ajan hatalarını sunucuda önleme"; removing, renaming, levels and verification cases are in
+ * structural-changes.ts): add_part, move_part, allocate_function
  * and mark_payanda_item make one structural change by name, so an agent does
  * not rewrite a whole file for it.
  *
@@ -55,7 +56,7 @@ export interface Decl {
   close: number | null;
 }
 
-interface Stmt { start: number; end: number; text: string }
+export interface Stmt { start: number; end: number; text: string }
 
 export interface Model { projectId: string; files: SFile[]; resolved?: ResolvedView | null }
 
@@ -148,7 +149,7 @@ export function buildModel(projectId: string, files: readonly { id: string; name
   };
 }
 
-async function loadModel(projectId: string): Promise<Model> {
+export async function loadModel(projectId: string): Promise<Model> {
   const files = await loadProjectFiles(projectId);
   const wire = files.map(f => ({ name: f.id, content: f.content }));
   let resolved: ResolvedView | null = null;
@@ -165,7 +166,7 @@ export const TEXT_LEVEL_NOTE = 'The SysML Pilot gave no view of the project, so 
 const lineAt = (content: string, offset: number) => content.slice(0, offset).split('\n').length;
 
 /** The view's part def for a text declaration, when the view covers its file. */
-function viewDef(model: Model, d: Decl): ViewPartDef | undefined {
+export function viewDef(model: Model, d: Decl): ViewPartDef | undefined {
   const r = model.resolved;
   if (!r?.covered.has(d.fileId)) return undefined;
   const line = lineAt(fileOf(model, d).content, d.nameStart);
@@ -183,20 +184,20 @@ function typeDecls(model: Model, owner: Decl, usage: PartUsage): Decl[] {
   return usage.typeRaw ? findDecls(model, usage.typeRaw, 'part') : [];
 }
 
-const fileOf = (model: Model, d: Decl) => model.files.find(f => f.id === d.fileId)!;
+export const fileOf = (model: Model, d: Decl) => model.files.find(f => f.id === d.fileId)!;
 
 /** Namespaces (packages and defs with a body) that contain `offset`, outermost first. */
-function chainAt(file: SFile, offset: number): Decl[] {
+export function chainAt(file: SFile, offset: number): Decl[] {
   return file.decls
     .filter(d => d.open !== null && d.open < offset && offset < d.close!)
     .sort((a, b) => a.open! - b.open!);
 }
 
-const qualified = (model: Model, d: Decl) =>
+export const qualified = (model: Model, d: Decl) =>
   [...chainAt(fileOf(model, d), d.nameStart).map(x => x.name), d.name].join('::');
 
 /** How to write a reference to `d` at `offset` of `file`: its plain name where it is in scope, else qualified. */
-function refTo(model: Model, d: Decl, file: SFile, offset: number): string {
+export function refTo(model: Model, d: Decl, file: SFile, offset: number): string {
   const defChain = chainAt(fileOf(model, d), d.nameStart);
   if (d.fileId === file.id) {
     const here = chainAt(file, offset);
@@ -224,7 +225,7 @@ function findDecls(model: Model, name: string, defKind?: string): Decl[] {
 }
 
 /** Exactly one definition, or a refusal that says why (missing, with similar names; or ambiguous). */
-function oneDecl(model: Model, name: string, defKind: string, role: string, needBody = true): Decl {
+export function oneDecl(model: Model, name: string, defKind: string, role: string, needBody = true): Decl {
   const found = findDecls(model, name, defKind);
   const kindName = `${defKind} def`;
   if (found.length === 0) {
@@ -244,16 +245,16 @@ function oneDecl(model: Model, name: string, defKind: string, role: string, need
   return d;
 }
 
-const bodyOf = (model: Model, d: Decl) => statements(fileOf(model, d).t, d.open!, d.close!);
+export const bodyOf = (model: Model, d: Decl) => statements(fileOf(model, d).t, d.open!, d.close!);
 
-const PART_USAGE = new RegExp(String.raw`^(?:ref\s+)?part\s+(?!def\b)(${NAME})\s*(\[[^\]\n]*\]\s*)?(?::\s*(${QNAME}))?`);
+export const PART_USAGE = new RegExp(String.raw`^(?:ref\s+)?part\s+(?!def\b)(${NAME})\s*(\[[^\]\n]*\]\s*)?(?::\s*(${QNAME}))?`);
 const FEATURE = new RegExp(String.raw`^(?:(?:in|out|inout|ref|abstract|derived|readonly|perform|exhibit|individual|variation|private|public|protected)\s+)*`
   + String.raw`(?:part|attribute|port|action|item|state|connection|interface|occurrence|requirement|constraint|calc|analysis|verification|`
   + String.raw`case|view|viewpoint|rendering|allocation|flow|enum|metadata|ref)\s+(?!def\b)(${NAME})`);
 
 interface PartUsage extends Stmt { name: string; type?: string; typeRaw?: string }
 
-function partUsages(model: Model, d: Decl): PartUsage[] {
+export function partUsages(model: Model, d: Decl): PartUsage[] {
   const out: PartUsage[] = [];
   for (const s of bodyOf(model, d)) {
     const m = PART_USAGE.exec(s.text);
@@ -271,16 +272,16 @@ function declares(model: Model, d: Decl, name: string): boolean {
 
 // ── Writing ───────────────────────────────────────────────────────────────────
 
-interface Edit { fileId: string; at: number; del: number; text: string; seq: number }
+export interface Edit { fileId: string; at: number; del: number; text: string; seq: number }
 
 let seqCounter = 0;
-const edit = (fileId: string, at: number, text: string, del = 0): Edit => ({ fileId, at, del, text, seq: seqCounter++ });
+export const edit = (fileId: string, at: number, text: string, del = 0): Edit => ({ fileId, at, del, text, seq: seqCounter++ });
 
-const eolOf = (c: string) => (c.includes('\r\n') ? '\r\n' : '\n');
-const lineStartOf = (c: string, off: number) => c.lastIndexOf('\n', off - 1) + 1;
-const indentOf = (c: string, off: number) => /^[ \t]*/.exec(c.slice(lineStartOf(c, off)))![0];
+export const eolOf = (c: string) => (c.includes('\r\n') ? '\r\n' : '\n');
+export const lineStartOf = (c: string, off: number) => c.lastIndexOf('\n', off - 1) + 1;
+export const indentOf = (c: string, off: number) => /^[ \t]*/.exec(c.slice(lineStartOf(c, off)))![0];
 
-function lineEndOf(c: string, off: number): number {
+export function lineEndOf(c: string, off: number): number {
   let at = c.indexOf('\n', off);
   if (at < 0) at = c.length;
   if (at > 0 && c[at - 1] === '\r') at--;
@@ -295,15 +296,34 @@ function indentUnit(c: string): string {
 }
 
 /** Indentation of the statements in `d`'s body. */
-function bodyIndent(file: SFile, d: Decl, stmts?: Stmt[]): string {
+export function bodyIndent(file: SFile, d: Decl, stmts?: Stmt[]): string {
   const first = (stmts ?? statements(file.t, d.open!, d.close!))[0];
   if (first && file.t.slice(lineStartOf(file.t, first.start), first.start).trim() === '') return indentOf(file.content, first.start);
   return indentOf(file.content, d.nameStart) + indentUnit(file.content);
 }
 
+/** End of the line `at` is on, or `at` itself when a comment that goes on below starts there: a line put after it would be inside. */
+export function lineEndAfter(content: string, at: number): number {
+  const end = lineEndOf(content, at);
+  const rest = content.slice(at, end);
+  return rest.lastIndexOf('/*') > rest.lastIndexOf('*/') ? at : end;
+}
+
+/** Removes a statement, with its line(s) when nothing else, a comment included, is on them. */
+export function removeStmt(file: SFile, s: { start: number; end: number }): Edit {
+  const ls = lineStartOf(file.content, s.start);
+  const le = lineEndOf(file.content, s.end);
+  const alone = file.content.slice(ls, s.start).trim() === '' && file.content.slice(s.end, le).trim() === '';
+  if (!alone) return edit(file.id, s.start, '', s.end - s.start);
+  let next = le;
+  if (file.content[next] === '\r') next++;
+  if (file.content[next] === '\n') next++;
+  return edit(file.id, ls, '', next - ls);
+}
+
 /** Insert `line` as a new line after the statement ending at `end`. */
-function afterStmt(file: SFile, end: number, indent: string, line: string): Edit {
-  return edit(file.id, lineEndOf(file.content, end), eolOf(file.content) + indent + line);
+export function afterStmt(file: SFile, end: number, indent: string, line: string): Edit {
+  return edit(file.id, lineEndAfter(file.content, end), eolOf(file.content) + indent + line);
 }
 
 /** Insert `line` as the last line of `d`'s body. */
@@ -312,16 +332,16 @@ function beforeClose(file: SFile, d: Decl, indent: string, line: string): Edit {
   const eol = eolOf(c);
   const close = d.close!;
   const ls = lineStartOf(c, close);
-  if (file.t.slice(ls, close).trim() === '' && ls > d.open!) return edit(file.id, ls, indent + line + eol);
+  if (c.slice(ls, close).trim() === '' && ls > d.open!) return edit(file.id, ls, indent + line + eol);
   const headerIndent = indentOf(c, d.nameStart);
-  if (file.t.slice(d.open! + 1, close).trim() === '') {
+  if (c.slice(d.open! + 1, close).trim() === '') {
     return edit(file.id, d.open! + 1, eol + indent + line + eol + headerIndent, close - d.open! - 1);
   }
   return edit(file.id, close, eol + indent + line + eol + headerIndent);
 }
 
 /** Insert `line` after the last body statement matching `pick`, else as the last line of the body. */
-function insertInBody(model: Model, d: Decl, line: string, ...picks: ((s: Stmt) => boolean)[]): Edit {
+export function insertInBody(model: Model, d: Decl, line: string, ...picks: ((s: Stmt) => boolean)[]): Edit {
   const file = fileOf(model, d);
   const stmts = bodyOf(model, d);
   const indent = bodyIndent(file, d, stmts);
@@ -335,7 +355,7 @@ function insertInBody(model: Model, d: Decl, line: string, ...picks: ((s: Stmt) 
 const IMPORT_ANY = /^(?:(?:private|public|protected)\s+)?import\b/;
 
 /** Adds the shared library's import where `offset` cannot see it yet. */
-function ensureLibraryImport(model: Model, file: SFile, offset: number): Edit | null {
+export function ensureLibraryImport(model: Model, file: SFile, offset: number): Edit | null {
   const chain = chainAt(file, offset);
   for (const m of file.t.matchAll(LIBRARY_IMPORTS)) {
     const at = chainAt(file, m.index!);
@@ -353,7 +373,7 @@ function ensureLibraryImport(model: Model, file: SFile, offset: number): Edit | 
   return beforeClose(file, pkg, indent, line);
 }
 
-function applyEdits(content: string, edits: Edit[]): string {
+export function applyEdits(content: string, edits: Edit[]): string {
   let out = content;
   for (const e of [...edits].sort((a, b) => b.at - a.at || b.seq - a.seq)) {
     out = out.slice(0, e.at) + e.text + out.slice(e.at + e.del);
@@ -372,10 +392,12 @@ export interface Plan {
   primaryFileId: string;
   /** A part number Payanda reserved for this change. */
   partNumber?: string;
+  /** The pilot resolved every name this change depends on (no plan was made otherwise). */
+  namesResolved?: boolean;
 }
 
 export type Discipline = 'mechanical' | 'electronic' | 'software' | 'none';
-function plainName(value: string, what: string): string {
+export function plainName(value: string, what: string): string {
   if (!PLAIN.test(value)) throw BadRequest(`${what} "${value}" must be a plain name (letters, digits, _; not starting with a digit)`);
   return value;
 }
@@ -492,17 +514,7 @@ export async function planMovePart(projectId: string, args: { from: string; usag
   stmtText = stmtText.split(/\r?\n/).map((l, i) => (i > 0 && l.startsWith(oldIndent) ? newIndent + l.slice(oldIndent.length) : l)).join(eol);
 
   const edits: Edit[] = [];
-  const ls = lineStartOf(ffile.content, u.start);
-  const le = lineEndOf(ffile.content, u.end);
-  const alone = ffile.t.slice(ls, u.start).trim() === '' && ffile.t.slice(u.end, le).trim() === '';
-  if (alone) {
-    let next = le;
-    if (ffile.content[next] === '\r') next++;
-    if (ffile.content[next] === '\n') next++;
-    edits.push(edit(ffile.id, ls, '', next - ls));
-  } else {
-    edits.push(edit(ffile.id, u.start, '', u.end - u.start));
-  }
+  edits.push(removeStmt(ffile, u));
   edits.push(insertInBody(model, to, stmtText, s => PART_USAGE.test(s.text)));
   return {
     model, edits, primaryFileId: tfile.id,
@@ -587,6 +599,27 @@ export async function planAllocateFunction(projectId: string, args: {
   return { model, edits, summary, primaryFileId: cfile.id };
 }
 
+/** Puts a mark (`@…{ … }`) first in `d`'s body, which is added when it has none. */
+export function insertMark(file: SFile, d: Decl, mark: string): Edit {
+  const c = file.content;
+  const eol = eolOf(c);
+  const headerIndent = indentOf(c, d.nameStart);
+  if (d.open === null) {
+    return edit(file.id, d.headerEnd, ` {${eol}${headerIndent}${indentUnit(c)}${mark}${eol}${headerIndent}}`, 1);
+  } else {
+    const indent = bodyIndent(file, d);
+    const restOfLine = file.t.slice(d.open + 1, lineEndOf(c, d.open + 1));
+    // A comment is content too: it stays where it is.
+    if (c.slice(d.open + 1, d.close!).trim() === '') {
+      return edit(file.id, d.open + 1, eol + indent + mark + eol + headerIndent, d.close! - d.open - 1);
+    } else if (restOfLine.trim() === '' && lineEndAfter(c, d.open + 1) === lineEndOf(c, d.open + 1)) {
+      return edit(file.id, lineEndOf(c, d.open + 1), eol + indent + mark);
+    } else {
+      return edit(file.id, d.open + 1, eol + indent + mark + eol + indent);
+    }
+  }
+}
+
 /** mark_payanda_item: adds @PayandaItem (number from Payanda) and optionally the discipline to a part def. */
 export async function planMarkPayandaItem(projectId: string, userId: string, args: {
   partDef: string; discipline?: Discipline; partNumber?: string;
@@ -595,7 +628,6 @@ export async function planMarkPayandaItem(projectId: string, userId: string, arg
   const d = oneDecl(model, args.partDef, 'part', 'partDef', false);
   const file = fileOf(model, d);
   const c = file.content;
-  const eol = eolOf(c);
   if (d.open !== null && bodyOf(model, d).some(s => /^@\s*(?:PayandaCore\s*::\s*)?PayandaItem\b/.test(s.text))) {
     throw BadRequest(`'${d.name}' is already a Payanda part (@PayandaItem); its number, revision and lifecycle stay as they are`);
   }
@@ -625,20 +657,7 @@ export async function planMarkPayandaItem(projectId: string, userId: string, arg
 
   const { pn } = await reservePartNumber(userId, args.partNumber, 'partNumber');
   const mark = itemMark(pn);
-  const headerIndent = indentOf(c, d.nameStart);
-  if (d.open === null) {
-    edits.push(edit(file.id, d.headerEnd, ` {${eol}${headerIndent}${indentUnit(c)}${mark}${eol}${headerIndent}}`, 1));
-  } else {
-    const indent = bodyIndent(file, d);
-    const restOfLine = file.t.slice(d.open + 1, lineEndOf(c, d.open + 1));
-    if (file.t.slice(d.open + 1, d.close!).trim() === '') {
-      edits.push(edit(file.id, d.open + 1, eol + indent + mark + eol + headerIndent, d.close! - d.open - 1));
-    } else if (restOfLine.trim() === '') {
-      edits.push(edit(file.id, lineEndOf(c, d.open + 1), eol + indent + mark));
-    } else {
-      edits.push(edit(file.id, d.open + 1, eol + indent + mark + eol + indent));
-    }
-  }
+  edits.push(insertMark(file, d, mark));
   summary.unshift(`Marked ${d.name} (${file.name}) with @PayandaItem ${pn} (revision A, draft).`);
   return { model, edits, summary, primaryFileId: file.id, partNumber: pn };
 }

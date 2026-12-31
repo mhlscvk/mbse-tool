@@ -61,6 +61,17 @@ describe('getEngineeringView', () => {
     expect(view.parse).toEqual({ status: 'ok', files: [{ name: 'A.sysml', status: 'ok' }], issues: [] });
   });
 
+  it('gives the view of a model that defines a name twice: qualified names may repeat, ids may not be missing', async () => {
+    const [first] = exampleBody.partDefinitions;
+    const twin = { ...first, id: '44444444-4444-5444-8444-444444444444' };
+    fetchMock.mockImplementation(async () => reply(pilotAnswer({ partDefinitions: [first, twin] })));
+    const view = await getEngineeringView(PROJECT_API, COMMIT, 'u1') as unknown as { partDefinitions: { qualifiedName: string }[] };
+    expect(view.partDefinitions.map(d => d.qualifiedName)).toEqual([first.qualifiedName, first.qualifiedName]);
+    _resetViewCache();
+    fetchMock.mockImplementation(async () => reply(pilotAnswer({ partDefinitions: [first, { ...twin, qualifiedName: null }] })));
+    await expect(getEngineeringView(PROJECT_API, COMMIT, 'u1')).rejects.toMatchObject({ status: 502 });
+  });
+
   it('resolves "head" to the newest commit', async () => {
     prismaMock.sysmlCommit.findFirst.mockResolvedValue({ id: HEAD });
     await getEngineeringView(PROJECT_API, 'head', 'u1');
@@ -121,7 +132,7 @@ describe('getEngineeringView', () => {
 
   it('serves a stored view without the pilot, also after the memory is gone (restart)', async () => {
     const stored = { ...exampleBody, commitId: COMMIT, parse: { status: 'ok', files: [], issues: [] } };
-    prismaMock.sysmlCommitView.findUnique.mockResolvedValue({ sha256: 'ab' });
+    prismaMock.sysmlCommitView.findUnique.mockResolvedValue({ sha256: 'ab', pilotVersion: `0.63.1+r${VIEW_EXPORTER_REVISION}` });
     prismaMock.sysmlViewData.findUnique.mockResolvedValue({ data: stored });
     await expect(getEngineeringView(PROJECT_API, COMMIT, 'u1')).resolves.toEqual(stored);
     expect(fetchMock).not.toHaveBeenCalled();
@@ -137,6 +148,37 @@ describe('getEngineeringView', () => {
     expect(view.partDefinitions.every(d => Array.isArray(d.flows))).toBe(true);
     const link = prismaMock.sysmlCommitView.upsert.mock.calls[0][0];
     expect(link.update.sha256).toBe(link.create.sha256);
+  });
+
+  it('makes a stored view with action nodes again when an older revision made it, any other view not', async () => {
+    const stored = { ...exampleBody, commitId: COMMIT };
+    const stateOnly = { ...stored, partDefinitions: stored.partDefinitions.map((d: { flows: { kind: string }[] }) =>
+      ({ ...d, flows: d.flows.filter(f => f.kind === 'state') })) };
+    const calls = async (pilotVersion: string, data: unknown) => {
+      _resetViewCache();
+      fetchMock.mockClear();
+      prismaMock.sysmlCommitView.findUnique.mockResolvedValue({ sha256: 'ab', pilotVersion });
+      prismaMock.sysmlViewData.findUnique.mockResolvedValue({ data });
+      await getEngineeringView(PROJECT_API, COMMIT, 'u1');
+      return fetchMock.mock.calls.length;
+    };
+    expect(await calls('0.63.1', stored)).toBe(1);
+    expect(await calls('0.63.1+r5', stored)).toBe(1);
+    // States only: made again just when it has an entry, do, exit or effect, whose assignments may be missing or conditional.
+    type Flow = { nodes: Record<string, unknown>[]; edges: Record<string, unknown>[] };
+    const bare = (x: Record<string, unknown>) => Object.fromEntries(Object.entries(x).filter(([k]) => !/Assigns$|Conditional$|^(?:entry|do|exit|effect)$/.test(k)));
+    const plain = { ...stateOnly, partDefinitions: stateOnly.partDefinitions.map((d: { flows: Flow[] }) =>
+      ({ ...d, flows: d.flows.map(f => ({ ...f, nodes: f.nodes.map(bare), edges: f.edges.map(bare) })) })) };
+    const withOne = (part: 'nodes' | 'edges', key: string, value: unknown = [{ target: 'x' }]) => ({ ...plain, partDefinitions: [...plain.partDefinitions,
+      { ...plain.partDefinitions[0], flows: [{ kind: 'state', nodes: [], edges: [], [part]: [{ id: 'x', [key]: value }] }] }] });
+    expect(await calls('0.63.1+r5', plain)).toBe(0);
+    expect(await calls('0.63.1+r5', withOne('nodes', 'entryAssigns'))).toBe(1);
+    expect(await calls('0.63.1+r5', withOne('edges', 'effectAssigns'))).toBe(1);
+    expect(await calls('0.63.1+r5', withOne('nodes', 'entry', 'ilk'))).toBe(1);
+    expect(await calls('0.63.1+r5', withOne('edges', 'effect', null))).toBe(0);
+    expect(await calls('0.63.1+r6', withOne('nodes', 'entryConditional', ['x']))).toBe(1);
+    expect(await calls('0.63.1+r6', plain)).toBe(0);
+    expect(await calls(`0.63.1+r${VIEW_EXPORTER_REVISION}`, stored)).toBe(0);
   });
 
   it('stores nothing when the pilot fails', async () => {
@@ -212,7 +254,7 @@ describe('storedUnmappedFor', () => {
   it('knows which ViewExporter.java the revision stands for (raise VIEW_EXPORTER_REVISION, then update the hash)', () => {
     const source = readFileSync(new URL('../../../sysml-pilot/src/com/systemodel/pilot/ViewExporter.java', import.meta.url), 'utf-8');
     expect([VIEW_EXPORTER_REVISION, sha(source.replace(/\r\n/g, '\n'))])
-      .toEqual([4, 'b76e7ca94acf2c55b914bda4592f488960f8eca17384523a31895f706b15cb27']);
+      .toEqual([7, 'b05b4825d25585a344965e80cc220f9f78c50114a8d967b1897684e888e6fee9']);
   });
 });
 
