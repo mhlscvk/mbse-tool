@@ -521,6 +521,11 @@ function FileEditor({ projectId, fileId }: { projectId?: string; fileId?: string
     return set;
   }, [locks, currentUserId]);
 
+  /** The text may be changed: also with an element checked out (MonacoEditor keeps the rest as it is). */
+  const canWrite = !readOnly || myLockedElements.size > 0;
+  const undoable = canUndo && canWrite;
+  const redoable = canRedo && canWrite;
+
   // For startup projects: editable only when user has checked-out elements
   useEffect(() => {
     if (!isStartupProject) return;
@@ -744,7 +749,7 @@ function FileEditor({ projectId, fileId }: { projectId?: string; fileId?: string
 
   const handleRevertAiChange = useCallback((hunkId: string | 'all') => {
     const preContent = preAiContentRef.current;
-    if (!preContent) return;
+    if (!preContent || !canWrite) return;
 
     if (hunkId === 'all') {
       // Revert all — restore original content
@@ -778,12 +783,12 @@ function FileEditor({ projectId, fileId }: { projectId?: string; fileId?: string
       monacoRef.current?.setContentWithUndo(newContent);
       diagramClient.sendText(`file://${fileId}`, newContent, viewType, showInherited);
     }
-  }, [content, aiChangeHunks, projectId, fileId, viewType, showInherited, clearAiTracking, saveNow]);
+  }, [content, aiChangeHunks, projectId, fileId, viewType, showInherited, clearAiTracking, saveNow, canWrite]);
 
   // ─── Undo / Redo handlers (must be after clearAiTracking) ──────────────
   const handleUndo = useCallback(() => {
     const h = historyRef.current;
-    if (h.length === 0) return;
+    if (h.length === 0 || !canWrite) return;
     const prev = h.pop()!;
     redoStackRef.current.push(content);
     setCanUndo(h.length > 0);
@@ -803,11 +808,11 @@ function FileEditor({ projectId, fileId }: { projectId?: string; fileId?: string
         if (newHunks.length === 0) clearAiTracking();
       }
     }
-  }, [content, projectId, fileId, viewType, showInherited, clearAiTracking, persistStacks, saveNow]);
+  }, [content, projectId, fileId, viewType, showInherited, clearAiTracking, persistStacks, saveNow, canWrite]);
 
   const handleRedo = useCallback(() => {
     const r = redoStackRef.current;
-    if (r.length === 0) return;
+    if (r.length === 0 || !canWrite) return;
     const next = r.pop()!;
     historyRef.current.push(content);
     setCanUndo(true);
@@ -827,12 +832,11 @@ function FileEditor({ projectId, fileId }: { projectId?: string; fileId?: string
         if (newHunks.length === 0) clearAiTracking();
       }
     }
-  }, [content, projectId, fileId, viewType, showInherited, clearAiTracking, persistStacks, saveNow]);
+  }, [content, projectId, fileId, viewType, showInherited, clearAiTracking, persistStacks, saveNow, canWrite]);
 
   const handleChange = useCallback((value: string) => {
     // Allow edits when user has checked-out elements (MonacoEditor handles per-element restriction)
-    const hasLocks = myLockedElements.size > 0;
-    if (readOnly && !hasLocks) return;
+    if (!canWrite) return;
     setContent(value);
     // Send text to diagram-service for server-side parsing → BDD generation
     diagramClient.sendText(`file://${fileId}`, value, viewType, showInherited);
@@ -852,11 +856,10 @@ function FileEditor({ projectId, fileId }: { projectId?: string; fileId?: string
 
     // Debounced autosave — push snapshot before saving. Text the server already has (an AI edit) is not sent again.
     edited(value, () => pushHistory(content));
-  }, [fileId, readOnly, viewType, showInherited, myLockedElements, clearAiTracking, content, pushHistory, edited]);
+  }, [fileId, canWrite, viewType, showInherited, clearAiTracking, content, pushHistory, edited]);
 
   const handleSave = async () => {
-    const hasLocks = myLockedElements.size > 0;
-    if (!projectId || !fileId || (readOnly && !hasLocks)) return;
+    if (!projectId || !fileId || !canWrite) return;
     if (held() === 'changed') {
       const choice = await chooseDialog({
         message: tr('editor.choose_version', { file: file?.name }),
@@ -1378,24 +1381,24 @@ function FileEditor({ projectId, fileId }: { projectId?: string; fileId?: string
         <span style={{ opacity: 0.5 }}>|</span>
         <button
           onClick={handleUndo}
-          disabled={!canUndo}
+          disabled={!undoable}
           title={tr('editor.undo_title')}
           style={{
-            background: 'none', border: 'none', color: canUndo ? '#fff' : '#555',
-            cursor: canUndo ? 'pointer' : 'default', fontSize: 16,
+            background: 'none', border: 'none', color: undoable ? '#fff' : '#555',
+            cursor: undoable ? 'pointer' : 'default', fontSize: 16,
             padding: '0 3px', display: 'flex', alignItems: 'center',
-            fontWeight: 700, opacity: canUndo ? 1 : 0.4,
+            fontWeight: 700, opacity: undoable ? 1 : 0.4,
           }}
         >{'\u21B6'}</button>
         <button
           onClick={handleRedo}
-          disabled={!canRedo}
+          disabled={!redoable}
           title={tr('editor.redo_title')}
           style={{
-            background: 'none', border: 'none', color: canRedo ? '#fff' : '#555',
-            cursor: canRedo ? 'pointer' : 'default', fontSize: 16,
+            background: 'none', border: 'none', color: redoable ? '#fff' : '#555',
+            cursor: redoable ? 'pointer' : 'default', fontSize: 16,
             padding: '0 3px', display: 'flex', alignItems: 'center',
-            fontWeight: 700, opacity: canRedo ? 1 : 0.4,
+            fontWeight: 700, opacity: redoable ? 1 : 0.4,
           }}
         >{'\u21B7'}</button>
         <span style={{ opacity: 0.5 }}>|</span>

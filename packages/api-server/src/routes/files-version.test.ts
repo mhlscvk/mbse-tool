@@ -20,7 +20,8 @@ vi.mock('../db.js', () => {
   };
   return { prisma: { sysMLFile, $transaction: (run: (tx: unknown) => unknown) => run({ sysMLFile }) } };
 });
-vi.mock('../lib/auth-helpers.js', () => ({ assertProjectAccess: vi.fn(async () => ({ allowed: true })), assertWriteAccess: vi.fn() }));
+const access = vi.hoisted(() => ({ now: {} as object }));
+vi.mock('../lib/auth-helpers.js', async (original) => ({ ...await original<object>(), assertProjectAccess: vi.fn(async () => access.now) }));
 vi.mock('../services/project-change.js', () => ({ projectChanged: vi.fn(async () => null) }));
 
 import filesRouter from './files.js';
@@ -37,7 +38,7 @@ beforeAll(async () => {
   url = `http://127.0.0.1:${(server.address() as AddressInfo).port}/projects/p1/files/f1`;
 });
 afterAll(async () => { vi.unstubAllEnvs(); server.closeAllConnections(); await new Promise((r) => server.close(r)); });
-beforeEach(() => { db.row = { ...db.row!, content: 'ilk', size: 3 }; db.writes = 0; vi.mocked(projectChanged).mockClear(); });
+beforeEach(() => { access.now = { allowed: true, isSystem: false, isAdmin: false }; db.row = { ...db.row!, content: 'ilk', size: 3 }; db.writes = 0; vi.mocked(projectChanged).mockClear(); });
 
 const call = async (body?: object) => {
   const res = await fetch(url, { method: body ? 'PUT' : 'GET', headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' }, body: body && JSON.stringify(body) });
@@ -84,6 +85,18 @@ describe('saving a file with a base version', () => {
     expect((await call({ content: 'eski istemci' })).status).toBe(200);
     expect(db.row!.content).toBe('eski istemci');
     expect((await call({ content: 'x', baseVersion: 't0' })).status).toBe(400);
+  });
+
+  it.each([
+    ['a project shared to view only', { allowed: true, isSystem: false, isAdmin: false, shareRole: 'VIEWER' }, 403],
+    ['a system project', { allowed: true, isSystem: true, isAdmin: false }, 403],
+    ["someone else's project", { allowed: false }, 404],
+  ])('%s cannot be written, with or without a version', async (_name, rights, status) => {
+    const { version } = (await call()).json.data;
+    access.now = rights;
+    expect((await call({ content: 'x', baseVersion: version })).status).toBe(status);
+    expect((await call({ content: 'x' })).status).toBe(status);
+    expect(db.writes).toBe(0);
   });
 
   it('a deleted file is not found', async () => {

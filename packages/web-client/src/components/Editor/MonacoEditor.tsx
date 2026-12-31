@@ -652,6 +652,7 @@ const MonacoEditor = forwardRef<MonacoEditorHandle, MonacoEditorProps>(function 
       label: 'Revert All AI Changes',
       contextMenuGroupId: '8_ai_changes',
       contextMenuOrder: 2,
+      precondition: '!editorReadonly',
       run: () => { onRevertAiChangeRef.current?.('all'); },
     });
 
@@ -672,7 +673,7 @@ const MonacoEditor = forwardRef<MonacoEditorHandle, MonacoEditorProps>(function 
       label: 'Revert This Change',
       contextMenuGroupId: '8_ai_changes',
       contextMenuOrder: 4,
-      precondition: undefined,
+      precondition: '!editorReadonly',
       run: () => {
         const hunk = getHunkAtCursor();
         if (hunk) onRevertAiChangeRef.current?.(hunk.id);
