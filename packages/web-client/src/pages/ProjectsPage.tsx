@@ -311,7 +311,7 @@ export default function ProjectsPage() {
 
   const renameProject = async (project: Project) => {
     const newName = await promptDialog({ message: tr('projects.prompt_rename_project'), value: project.name });
-    if (!newName || newName === project.name) return;
+    if (!newName?.trim() || newName === project.name) return;
     try {
       const updated = await api.projects.rename(project.id, newName.trim());
       if (selectedProject?.id === project.id) setSelectedProject(updated);

@@ -126,11 +126,13 @@ describe.each(NAMES)('%s', (_name, page, start, question, current, typed, reques
     expect(writes).not.toHaveBeenCalled();
   });
 
-  it('sends nothing for an empty or unchanged name', async () => {
+  it('sends nothing for an empty, blank or unchanged name', async () => {
     await click('common.ok');
-    await start();
-    enter('');
-    await click('common.ok');
+    for (const blank of ['', '   ']) {
+      await start();
+      enter(blank);
+      await click('common.ok');
+    }
     expect(writes).not.toHaveBeenCalled();
   });
 

@@ -945,7 +945,7 @@ function StartupsSection() {
 
   const renameStartup = async (s: Startup) => {
     const name = await promptDialog({ message: tr('settings.prompt_rename_enterprise'), value: s.name });
-    if (!name || name === s.name) return;
+    if (!name?.trim() || name === s.name) return;
     try {
       const updated = await api.startups.update(s.id, { name: name.trim() });
       if (selected?.id === s.id) setSelected(updated);
