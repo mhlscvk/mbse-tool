@@ -885,8 +885,20 @@ function FileEditor({ projectId, fileId }: { projectId?: string; fileId?: string
       <Header
         title={`${file.name}${readOnly ? (isStartupProject ? tr('editor.check_out_to_edit_suffix') : tr('editor.read_only_suffix')) : ''}`}
         titleExtra={siblingFiles.length > 1 ? (
-          <div ref={fileSwitcherRef} style={{ position: 'relative', display: 'inline-flex' }}>
+          <div
+            ref={fileSwitcherRef}
+            style={{ position: 'relative', display: 'inline-flex' }}
+            onKeyDown={(e) => {
+              if (e.key !== 'Escape' || !fileSwitcherOpen) return;
+              setFileSwitcherOpen(false);
+              e.currentTarget.querySelector('button')?.focus();
+            }}
+            onBlur={(e) => { if (e.relatedTarget && !e.currentTarget.contains(e.relatedTarget)) setFileSwitcherOpen(false); }}
+          >
             <button
+              type="button"
+              aria-expanded={fileSwitcherOpen}
+              aria-label={tr('editor.switch_file_title')}
               onClick={() => setFileSwitcherOpen((v) => !v)}
               style={{
                 background: 'transparent', border: 'none', color: t.textSecondary,
@@ -907,13 +919,16 @@ function FileEditor({ projectId, fileId }: { projectId?: string; fileId?: string
                   {tr('editor.project_files_header', { project: projectName })}
                 </div>
                 {siblingFiles.map((sf) => (
-                  <div
+                  <button
+                    type="button"
                     key={sf.id}
+                    aria-current={sf.id === fileId ? 'page' : undefined}
                     onClick={() => {
                       if (sf.id !== fileId) navigate(`/projects/${projectId}/files/${sf.id}`);
                       setFileSwitcherOpen(false);
                     }}
                     style={{
+                      width: '100%', border: 'none', fontFamily: 'inherit', textAlign: 'left',
                       padding: '7px 12px', cursor: sf.id === fileId ? 'default' : 'pointer',
                       display: 'flex', alignItems: 'center', justifyContent: 'space-between',
                       background: sf.id === fileId ? t.accentBg : 'transparent',
@@ -928,7 +943,7 @@ function FileEditor({ projectId, fileId }: { projectId?: string; fileId?: string
                     <span style={{ color: t.textDim, fontSize: 10, flexShrink: 0, marginLeft: 8 }}>
                       {(sf.size / 1024).toFixed(1)} KB
                     </span>
-                  </div>
+                  </button>
                 ))}
               </div>
             )}
@@ -965,14 +980,16 @@ function FileEditor({ projectId, fileId }: { projectId?: string; fileId?: string
         if (otherLocks.length === 0) return null;
         return (
           <div style={{ background: t.bgTertiary, borderBottom: `1px solid ${t.border}`, padding: '0 12px', flexShrink: 0 }}>
-            <div
+            <button
+              type="button"
+              aria-expanded={lockBarOpen}
               onClick={() => setLockBarOpen(v => !v)}
-              style={{ display: 'flex', alignItems: 'center', gap: 6, padding: '3px 0', cursor: 'pointer', fontSize: 10, color: t.textMuted }}
+              style={{ width: '100%', background: 'none', border: 'none', fontFamily: 'inherit', textAlign: 'left', display: 'flex', alignItems: 'center', gap: 6, padding: '3px 0', cursor: 'pointer', fontSize: 10, color: t.textMuted }}
             >
               <span style={{ color: t.warning }}>&#128274;</span>
               <span>{tr('editor.locked_by_others_count', { count: otherLocks.length })}</span>
               <span style={{ fontSize: 8 }}>{lockBarOpen ? '\u25B2' : '\u25BC'}</span>
-            </div>
+            </button>
             {lockBarOpen && (
               <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', paddingBottom: 4 }}>
                 {otherLocks.map(lock => (
