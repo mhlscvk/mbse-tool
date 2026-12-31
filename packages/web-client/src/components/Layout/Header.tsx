@@ -5,6 +5,8 @@ import { useAuthStore } from '../../store/auth.js';
 import { useTheme } from '../../store/theme.js';
 import { useRecentFilesStore } from '../../store/recent-files.js';
 import { useI18nStore } from '../../store/i18n.js';
+import { clearEditorTexts, hasDrafts } from '../../utils/editor-texts.js';
+import { confirmDialog } from '../ConfirmDialog.js';
 import { api } from '../../services/api-client.js';
 import { formatRelative } from '../../utils/locale.js';
 import LanguageSwitcher from '../LanguageSwitcher.js';
@@ -17,9 +19,11 @@ interface HeaderProps {
   showSave?: boolean;
   onSave?: () => void;
   saving?: boolean;
+  /** Asked before signing out; false: stay. */
+  beforeSignOut?: () => Promise<boolean>;
 }
 
-export default function Header({ title, titleExtra, showSave, onSave, saving }: HeaderProps) {
+export default function Header({ title, titleExtra, showSave, onSave, saving, beforeSignOut }: HeaderProps) {
   const { user, clearAuth } = useAuthStore();
   const navigate = useNavigate();
   const location = useLocation();
@@ -93,7 +97,15 @@ export default function Header({ title, titleExtra, showSave, onSave, saving }: 
     } catch { /* ignore */ }
   };
 
-  const handleLogout = () => {
+  const signingOut = useRef(false);
+  const handleLogout = async () => {
+    if (signingOut.current) return;
+    signingOut.current = true;
+    try {
+      if (beforeSignOut && !(await beforeSignOut())) return;
+      if (hasDrafts() && !(await confirmDialog({ message: tr('nav.confirm_sign_out_drafts'), danger: true }))) return;
+    } finally { signingOut.current = false; }
+    clearEditorTexts();
     clearAuth();
     navigate('/login');
   };

@@ -2,8 +2,8 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 
 const AUTOSAVE_DEBOUNCE_MS = 1500;
 
-/** Not sent: someone else changed the file, and the user has not chosen to replace their version. */
-export class FileChangedError extends Error {}
+/** Not sent: the text waits for the user to press Save (someone else changed the file, or it is a restored draft). */
+export class HeldError extends Error {}
 
 export type SaveStatus = 'saved' | 'unsaved' | 'saving' | 'failed';
 
@@ -11,24 +11,28 @@ export type SaveStatus = 'saved' | 'unsaved' | 'saving' | 'failed';
  * Saves of one open file. One request at a time, always with the newest text, so an older save cannot land last.
  * Text that is not saved yet is sent when the page is left, and the browser asks before the tab is closed.
  * Once someone else changed the file under unsaved text, nothing is sent until the user asks to replace their version.
+ * `keep` stores unsaved text when the page is left, and is called with null once that text is saved.
  */
-export function useFileSaves(send: (text: string) => Promise<unknown>) {
+export function useFileSaves(send: (text: string) => Promise<unknown>, keep: (text: string | null) => void = () => {}) {
   const [status, setStatus] = useState<SaveStatus>('saved');
   const sendRef = useRef(send);
   sendRef.current = send;
+  const keepRef = useRef(keep);
+  keepRef.current = keep;
   /** `server`: the text the server has. `pending`: text it does not have yet; `due` once it should be sent. */
   const s = useRef({
     server: null as string | null,
     pending: null as string | null,
     due: false,
-    conflict: false,
+    held: false,
+    kept: false,
     running: null as Promise<void> | null,
     timer: undefined as ReturnType<typeof setTimeout> | undefined,
   }).current;
 
   const run = useCallback((): Promise<void> => {
     clearTimeout(s.timer);
-    if (s.conflict) return Promise.reject(new FileChangedError());
+    if (s.held) return Promise.reject(new HeldError());
     s.due = true;
     s.running ??= (async () => {
       try {
@@ -43,6 +47,7 @@ export function useFileSaves(send: (text: string) => Promise<unknown>) {
           }
           if (s.pending === text) { s.server = text; s.pending = null; }
         }
+        if (s.pending === null && s.kept) { s.kept = false; keepRef.current(null); }
         setStatus(s.pending === null ? 'saved' : 'unsaved');
       } catch (e) {
         setStatus('failed');
@@ -59,7 +64,7 @@ export function useFileSaves(send: (text: string) => Promise<unknown>) {
     clearTimeout(s.timer);
     s.server = text;
     s.pending = null;
-    s.conflict = false;
+    s.held = false;
     setStatus('saved');
   }, [s]);
 
@@ -73,10 +78,21 @@ export function useFileSaves(send: (text: string) => Promise<unknown>) {
     if (text === s.server) return 'ignore';
     clearTimeout(s.timer);
     s.server = text;
-    s.conflict = true;
+    s.held = true;
     setStatus('failed');
     return 'keep';
   }, [s, loaded]);
+
+  /** Text the server does not have, shown again: it is sent only when the user presses Save. */
+  const hold = useCallback((text: string) => {
+    clearTimeout(s.timer);
+    s.pending = text;
+    s.held = true;
+    setStatus('unsaved');
+  }, [s]);
+
+  /** Sends what is not saved yet; rejects when it could not be saved. */
+  const flush = useCallback(() => (s.pending === null && !s.running ? Promise.resolve() : run()), [s, run]);
 
   /** The text was edited: save it after a pause. `beforeSave` runs just before an autosave. */
   const edited = useCallback((text: string, beforeSave?: () => void) => {
@@ -85,7 +101,7 @@ export function useFileSaves(send: (text: string) => Promise<unknown>) {
     if (text === s.server && !s.running) { loaded(text); return; }
     s.pending = text;
     s.due = false;
-    if (s.conflict) return;
+    if (s.held) return;
     setStatus('unsaved');
     s.timer = setTimeout(() => {
       beforeSave?.();
@@ -95,19 +111,24 @@ export function useFileSaves(send: (text: string) => Promise<unknown>) {
 
   /** Save this text now; rejects when it could not be saved. `replace`: also over a version someone else saved. */
   const saveNow = useCallback((text: string, replace = false) => {
+    if (s.held && !replace && text === s.server) { loaded(text); return Promise.resolve(); } // undone back to it
     s.pending = text;
-    if (replace) s.conflict = false;
+    if (replace) s.held = false;
     return run();
-  }, [s, run]);
+  }, [s, run, loaded]);
 
   useEffect(() => {
     const ask = (e: BeforeUnloadEvent) => { if (s.pending !== null) { e.preventDefault(); e.returnValue = ''; } };
+    const store = () => { if (s.pending !== null) { s.kept = true; keepRef.current(s.pending); } };
     window.addEventListener('beforeunload', ask);
+    window.addEventListener('pagehide', store);
     return () => {
       window.removeEventListener('beforeunload', ask);
-      if (s.pending !== null && !s.conflict) run().catch((e) => console.error('Save on leaving failed:', e));
+      window.removeEventListener('pagehide', store);
+      store();
+      if (s.pending !== null && !s.held) run().catch((e) => console.error('Save on leaving failed:', e));
     };
   }, [s, run]);
 
-  return { status, loaded, reread, edited, saveNow };
+  return { status, loaded, reread, hold, edited, saveNow, flush };
 }

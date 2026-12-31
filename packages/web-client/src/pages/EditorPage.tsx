@@ -11,11 +11,12 @@ import DiagramViewer from '../components/Diagram/DiagramViewer.js';
 import ElementPanel from '../components/Diagram/ElementPanel.js';
 import AiAssistant from '../components/AI/AiAssistant.js';
 import Header from '../components/Layout/Header.js';
-import { confirmDialog } from '../components/ConfirmDialog.js';
+import { chooseDialog, confirmDialog } from '../components/ConfirmDialog.js';
 import { useLocalStorage } from '../hooks/useLocalStorage.js';
 import { useIsMobile } from '../hooks/useIsMobile.js';
 import { usePartNumberCheck } from '../hooks/usePartNumberCheck.js';
-import { FileChangedError, useFileSaves } from '../hooks/useFileSaves.js';
+import { HeldError, useFileSaves } from '../hooks/useFileSaves.js';
+import { draftStore, editorTextKey } from '../utils/editor-texts.js';
 import { useAuthStore } from '../store/auth.js';
 import { useTheme } from '../store/theme.js';
 import { useRecentFilesStore } from '../store/recent-files.js';
@@ -24,6 +25,7 @@ import { computeDiffHunks, type DiffHunk } from '../utils/line-diff.js';
 
 const MIN_PANE_PCT = 15; // minimum pane width as % of container
 // Sibling files sent to the diagram service (its message cap is 10 MB).
+const SIGN_OUT_SAVE_MS = 5000; // signing out waits this long for the last save
 const DIAGRAM_CONTEXT_MAX_FILES = 200;
 const DIAGRAM_CONTEXT_MAX_CHARS = 8_000_000;
 
@@ -48,17 +50,20 @@ function FileEditor({ projectId, fileId }: { projectId?: string; fileId?: string
   // Part numbers are checked after the save, on their own: the save neither waits nor fails for them.
   const { report: partNumbers, check: checkPartNumbers } = usePartNumberCheck(projectId, fileId);
   const lastUpdatedAt = useRef<string | null>(null); // the version on the server that this page knows
-  const { status: saveStatus, loaded, reread, edited, saveNow } = useFileSaves(async (text) => {
+  // Whose text this is: stays the same when the session ends while the file is open
+  const [ownerId] = useState(() => useAuthStore.getState().user?.id);
+  const [draft] = useState(() => draftStore(ownerId, fileId));
+  const { status: saveStatus, loaded, reread, hold, edited, saveNow, flush } = useFileSaves(async (text) => {
     if (!projectId || !fileId) return;
     lastUpdatedAt.current = (await api.files.update(projectId, fileId, text)).updatedAt;
     checkPartNumbers();
-  });
+  }, (text) => { if (text === null) draft.clear(); else draft.write({ text, version: lastUpdatedAt.current }); });
   const saving = saveStatus === 'saving';
 
   // ─── Content history (undo/redo, max 10 snapshots, persisted) ───────────
   const MAX_HISTORY = 10;
-  const historyKey = `systemodel:history:${fileId ?? ''}`;
-  const redoKey = `systemodel:redo:${fileId ?? ''}`;
+  const historyKey = editorTextKey('history', ownerId, fileId);
+  const redoKey = editorTextKey('redo', ownerId, fileId);
   const historyRef = useRef<string[]>([]);
   const redoStackRef = useRef<string[]>([]);
   const [canUndo, setCanUndo] = useState(false);
@@ -83,18 +88,18 @@ function FileEditor({ projectId, fileId }: { projectId?: string; fileId?: string
   }, [persistStacks]);
 
   // AI change tracking — persist preAiContent in sessionStorage so it survives refresh
-  const preAiStorageKey = `systemodel:ai-pre:${fileId ?? ''}`;
+  const preAiStorageKey = editorTextKey('ai-pre', ownerId, fileId);
   const preAiContentRef = useRef<string | null>(null);
   const [aiChangeHunks, setAiChangeHunks] = useState<DiffHunk[]>([]);
 
   // Reset AI tracking and restore history when navigating to a different file
   useEffect(() => {
-    preAiContentRef.current = fileId ? sessionStorage.getItem(`systemodel:ai-pre:${fileId}`) : null;
+    preAiContentRef.current = fileId ? sessionStorage.getItem(preAiStorageKey) : null;
     setAiChangeHunks([]);
     // Restore persisted history for this file
     try {
-      const savedH = sessionStorage.getItem(`systemodel:history:${fileId}`);
-      const savedR = sessionStorage.getItem(`systemodel:redo:${fileId}`);
+      const savedH = sessionStorage.getItem(historyKey);
+      const savedR = sessionStorage.getItem(redoKey);
       historyRef.current = savedH ? JSON.parse(savedH) : [];
       redoStackRef.current = savedR ? JSON.parse(savedR) : [];
     } catch {
@@ -464,15 +469,16 @@ function FileEditor({ projectId, fileId }: { projectId?: string; fileId?: string
         lastUpdatedAt.current = f.updatedAt;
         diagramClient.sendText(`file://${fileId}`, f.content, viewType, showInherited);
         // Restore AI change highlighting if preAiContent was persisted
-        const savedPreAi = sessionStorage.getItem(`systemodel:ai-pre:${fileId}`);
+        const savedPreAi = sessionStorage.getItem(preAiStorageKey);
         if (savedPreAi && savedPreAi !== f.content) {
           preAiContentRef.current = savedPreAi;
           setAiChangeHunks(computeDiffHunks(savedPreAi, f.content));
         } else if (savedPreAi) {
           // Content matches pre-AI — no changes to review
-          sessionStorage.removeItem(`systemodel:ai-pre:${fileId}`);
+          sessionStorage.removeItem(preAiStorageKey);
           preAiContentRef.current = null;
         }
+        void offerDraft(f);
       })
       .catch((e) => setError(e.message));
     // Fetch sibling files for file switcher
@@ -534,7 +540,7 @@ function FileEditor({ projectId, fileId }: { projectId?: string; fileId?: string
       await api.elementLocks.checkIn(projectId, fileId, elementName);
       setLocks(prev => prev.filter(l => l.elementName !== elementName));
     } catch (e) {
-      setNotice(e instanceof FileChangedError ? tr('editor.changed_by_other') : e instanceof Error ? e.message : tr('editor.err_check_in'));
+      setNotice(e instanceof HeldError ? tr('editor.save_first') : e instanceof Error ? e.message : tr('editor.err_check_in'));
     }
   };
 
@@ -839,6 +845,38 @@ function FileEditor({ projectId, fileId }: { projectId?: string; fileId?: string
     }
   };
 
+  /** Text that was not saved when this file was left in this tab: shown again only if the user wants it. */
+  const offerDraft = async (f: SysMLFile) => {
+    const left = draft.read();
+    if (!left) return;
+    if (left.text === f.content) { draft.clear(); return; } // its save had arrived after all
+    const changed = left.version !== f.updatedAt;
+    const choice = await chooseDialog({
+      message: tr(changed ? 'editor.draft_found_changed' : 'editor.draft_found', { file: f.name }),
+      options: [tr('editor.draft_restore'), tr('editor.draft_delete')],
+    });
+    if (choice === null || !openRef.current) return; // asked again when the file is next opened
+    draft.clear();
+    if (choice !== 0) return;
+    pushHistory(contentRef.current);
+    setContent(left.text);
+    hold(left.text);
+    setNotice(tr(changed ? 'editor.draft_restored_changed' : 'editor.draft_restored'));
+    diagramClient.sendText(`file://${fileId}`, left.text, viewType, showInherited);
+  };
+
+  /** Signing out: save first; false when the user would rather stay than lose text that could not be saved. */
+  const beforeSignOut = async () => {
+    try {
+      await Promise.race([flush(), new Promise((_, no) => { setTimeout(() => no(new Error('timeout')), SIGN_OUT_SAVE_MS); })]);
+      return true;
+    } catch {
+      if (!(await confirmDialog({ message: tr('editor.confirm_sign_out_unsaved', { file: file?.name }), danger: true }))) return false;
+      loaded(contentRef.current); // given up: neither sent nor kept
+      return true;
+    }
+  };
+
   if (error) return <div style={{ padding: 32, color: '#f48771' }}>{error}</div>;
   if (!file) return <div style={{ padding: 32, color: '#666' }}>{tr('common.loading')}</div>;
 
@@ -898,6 +936,7 @@ function FileEditor({ projectId, fileId }: { projectId?: string; fileId?: string
         ) : undefined}
         showSave={!readOnly}
         onSave={handleSave}
+        beforeSignOut={beforeSignOut}
         saving={saving}
       />
       {notice && (
