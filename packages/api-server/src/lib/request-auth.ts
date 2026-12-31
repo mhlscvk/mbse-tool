@@ -7,8 +7,8 @@
  * caller names that scope in `acceptScope`; everywhere else it is refused.
  */
 import type { Request } from 'express';
-import jwt from 'jsonwebtoken';
 import { prisma } from '../db.js';
+import { verifySignedToken } from './signed-token.js';
 import { ACCESS_PREFIX, verifyAccessToken } from '../services/oauth-ops.js';
 import { verifyServiceToken } from '../services/service-identity.js';
 import { SERVICE_TOKEN_PREFIX } from '../config/constants.js';
@@ -65,7 +65,7 @@ export async function authenticateBearer(
   if (!secret) return null;
 
   try {
-    const payload = jwt.verify(token, secret, { algorithms: ['HS256'] }) as { userId: string; role?: string };
+    const payload = verifySignedToken(token, secret);
     return { userId: payload.userId, userRole: payload.role };
   } catch {
     return null;
