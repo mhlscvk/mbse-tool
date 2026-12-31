@@ -35,6 +35,7 @@ import {
   startCommitSweep, flushPendingCommits,
 } from './services/sysml-commits.js';
 import { errorHandler } from './middleware/error.js';
+import { requireHttps } from './middleware/https.js';
 
 const PORT = parseInt(process.env.PORT ?? '3003', 10);
 const ALLOWED_ORIGINS = (process.env.ALLOWED_ORIGINS ?? 'http://localhost:5173')
@@ -92,12 +93,7 @@ app.use(helmet({
 
 // HTTPS enforcement in production
 if (process.env.NODE_ENV === 'production') {
-  app.use((req, res, next) => {
-    if (req.get('x-forwarded-proto') !== 'https') {
-      return res.redirect('https://' + req.get('host') + req.url);
-    }
-    next();
-  });
+  app.use(requireHttps());
 }
 
 // OAuth 2.0 protocol endpoints for remote MCP clients (routes/oauth.ts).
