@@ -27,8 +27,13 @@ const MIN_PANE_PCT = 15; // minimum pane width as % of container
 const DIAGRAM_CONTEXT_MAX_FILES = 200;
 const DIAGRAM_CONTEXT_MAX_CHARS = 8_000_000;
 
+/** Every file gets an editor of its own: text, access and late answers of one file cannot reach another. */
 export default function EditorPage() {
   const { projectId, fileId } = useParams<{ projectId: string; fileId: string }>();
+  return <FileEditor key={`${projectId}/${fileId}`} projectId={projectId} fileId={fileId} />;
+}
+
+function FileEditor({ projectId, fileId }: { projectId?: string; fileId?: string }) {
   const navigate = useNavigate();
   const lsPrefix = `systemodel:${projectId ?? ''}:${fileId ?? ''}`;
 
@@ -416,6 +421,13 @@ export default function EditorPage() {
     startDrag();
   }, [startDrag]);
 
+  // False once another file is opened: the diagram connection is shared, so a late answer must not use it.
+  const openRef = useRef(true);
+  useEffect(() => {
+    openRef.current = true;
+    return () => { openRef.current = false; };
+  }, []);
+
   useEffect(() => {
     diagramClient.connect();
     const unsub = diagramClient.onModel((model, diags) => { setDiagram(model); setDiagnostics(diags); });
@@ -444,6 +456,7 @@ export default function EditorPage() {
       .catch(() => {});
     api.files.get(projectId, fileId)
       .then((f) => {
+        if (!openRef.current) return;
         setFile(f);
         setContent(f.content);
         diagramClient.sendText(`file://${fileId}`, f.content, viewType, showInherited);
@@ -547,6 +560,7 @@ export default function EditorPage() {
 
       try {
         const latest = await api.files.get(projectId, fileId);
+        if (!openRef.current) return;
         if (lastUpdatedAt.current && latest.updatedAt !== lastUpdatedAt.current) {
           // File was updated by another user — reload content
           lastUpdatedAt.current = latest.updatedAt;
@@ -615,6 +629,7 @@ export default function EditorPage() {
     if (!projectId || !fileId) return;
     try {
       const f = await api.files.get(projectId, fileId);
+      if (!openRef.current) return;
       const currentContent = contentRef.current;
       // Push current content to undo history before AI edit
       pushHistory(currentContent);
