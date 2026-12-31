@@ -1,4 +1,5 @@
 import { useAuthStore } from '../store/auth.js';
+import { serverMessage } from '../utils/server-message.js';
 
 const BASE_URL = '/api';
 const REQUEST_TIMEOUT_MS = 30_000;
@@ -10,6 +11,8 @@ export class ApiError extends Error {
     public readonly status: number,
     /** 409 of a file save: the version the file has now. */
     public readonly currentVersion?: string,
+    /** `message` is our own text in the user's language, not the server's. */
+    public readonly translated = false,
   ) {
     super(message);
     this.name = 'ApiError';
@@ -36,7 +39,7 @@ async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
     });
 
     // 204 No Content (deletes) has no body to parse.
-    const json = res.status === 204 ? {} : await res.json();
+    const json = res.status === 204 ? {} : res.ok ? await res.json() : await res.json().catch(() => ({}));
 
     if (!res.ok) {
       // Auto-logout on expired/invalid token (use store flag to prevent multiple redirects)
@@ -53,7 +56,8 @@ async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
       // map to a stable translation key in errors.* namespace.
       const rawCode = (json.error as string | undefined) ?? `Status${res.status}`;
       const code = rawCode.replace(/\s+/g, '');
-      throw new ApiError(code, json.message ?? `Request failed: ${res.status}`, res.status, json.currentVersion);
+      const { text, known } = serverMessage(json, res.status, !!token);
+      throw new ApiError(code, text, res.status, json.currentVersion, known);
     }
     return json.data as T;
   } finally {

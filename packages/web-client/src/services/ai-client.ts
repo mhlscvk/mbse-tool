@@ -1,3 +1,4 @@
+import { serverMessage, type ErrorBody } from '../utils/server-message.js';
 import { useAuthStore } from '../store/auth.js';
 import type { AiProvider } from '../store/ai-settings.js';
 
@@ -106,9 +107,10 @@ export async function* streamChat(params: {
 
   if (!response.ok || !response.body) {
     const text = await response.text().catch(() => `HTTP ${response.status}`);
-    let msg = text;
-    try { const p = JSON.parse(text); msg = p.message ?? p.error ?? text; } catch { /* */ }
-    yield { type: 'error', message: msg };
+    let body: ErrorBody | null = null;
+    try { body = JSON.parse(text); } catch { /* not from our server's code */ }
+    const { text: known, known: isKnown } = serverMessage(body, response.status, !!token);
+    yield { type: 'error', message: isKnown || body ? known : text };
     return;
   }
 

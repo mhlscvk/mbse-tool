@@ -13,6 +13,7 @@ export function errorHandler(
       error: 'ValidationError',
       message: 'Validation failed',
       statusCode: 400,
+      messageCode: 'input_invalid',
     });
     return;
   }
@@ -37,6 +38,7 @@ export function errorHandler(
       error: 'Error',
       message: 'Internal server error',
       statusCode,
+      messageCode: 'server_error',
     });
   } else {
     res.status(statusCode).json({

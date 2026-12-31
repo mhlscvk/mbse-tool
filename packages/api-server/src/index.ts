@@ -115,19 +115,19 @@ const limiterOpts = { standardHeaders: true, legacyHeaders: false } as const;
 
 const authLimiter = rateLimit({
   ...RATE_LIMIT.auth, ...limiterOpts,
-  message: { error: 'TooManyRequests', message: 'Too many attempts, try again later', statusCode: 429 },
+  message: { error: 'TooManyRequests', message: 'Too many attempts, try again later', statusCode: 429, messageCode: 'too_many_attempts' },
 });
 
 const registerLimiter = rateLimit({
   ...RATE_LIMIT.register, ...limiterOpts,
-  message: { error: 'TooManyRequests', message: 'Too many registrations, try again later', statusCode: 429 },
+  message: { error: 'TooManyRequests', message: 'Too many registrations, try again later', statusCode: 429, messageCode: 'too_many_attempts' },
 });
 
 const apiLimiter = rateLimit({ ...RATE_LIMIT.api, ...limiterOpts });
 
 const aiChatLimiter = rateLimit({
   ...RATE_LIMIT.aiChat, ...limiterOpts,
-  message: { error: 'TooManyRequests', message: 'AI chat rate limit — try again shortly', statusCode: 429 },
+  message: { error: 'TooManyRequests', message: 'AI chat rate limit — try again shortly', statusCode: 429, messageCode: 'ai_rate_limit' },
 });
 
 const mcpLimiter = rateLimit({ ...RATE_LIMIT.mcp, ...limiterOpts });

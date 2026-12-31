@@ -2,6 +2,7 @@ import React, { useEffect, useState, useRef, useCallback } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { api } from '../services/api-client.js';
+import { serverMessage, type ErrorBody } from '../utils/server-message.js';
 import { useAuthStore } from '../store/auth.js';
 import { useTheme } from '../store/theme.js';
 import { useI18nStore } from '../store/i18n.js';
@@ -95,8 +96,8 @@ function clickable(run: () => void, onKey?: (key: string) => boolean) {
 async function saveDownload(url: string, fileName: string): Promise<void> {
   const res = await fetch(url, { headers: { Authorization: `Bearer ${useAuthStore.getState().token}` } });
   if (!res.ok) {
-    const body = await res.json().catch(() => null) as { message?: string } | null;
-    throw new Error(body?.message ?? `HTTP ${res.status}`);
+    const body = await res.json().catch(() => null) as ErrorBody | null;
+    throw new Error(serverMessage(body, res.status, true).text);
   }
   const a = document.createElement('a');
   a.href = URL.createObjectURL(await res.blob());

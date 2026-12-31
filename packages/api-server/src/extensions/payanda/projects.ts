@@ -54,7 +54,7 @@ export async function setPayandaLink(
       });
       if (!m) throw NotFound('Project');
       if (m.role !== 'STARTUP_ADMIN' && m.role !== 'SITE_ADMIN') {
-        throw Forbidden('Only a startup admin can link a startup project to Payanda');
+        throw Forbidden('Only a startup admin can link a startup project to Payanda', 'startup_admin_only_link');
       }
     } else if (project.ownerId !== userId) {
       throw NotFound('Project');

@@ -151,8 +151,8 @@ function AccountSection() {
     if (newPassword.length < 8) { setError(tr('settings.password_too_short')); return; }
     setSaving(true);
     try {
-      const result = await api.auth.changePassword(currentPassword, newPassword);
-      setSuccess(result.message);
+      await api.auth.changePassword(currentPassword, newPassword);
+      setSuccess(tr('settings.password_changed'));
       setCurrentPassword('');
       setNewPassword('');
       setConfirmPassword('');

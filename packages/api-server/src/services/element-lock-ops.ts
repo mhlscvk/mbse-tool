@@ -21,7 +21,7 @@ function sanitizeElementName(name: string): string {
   // Strip control characters and null bytes
   const safe = name.replace(/[\x00-\x1f\x7f]/g, '').trim();
   if (!safe || safe.length > MAX_ELEMENT_NAME_LENGTH) {
-    throw BadRequest(`Element name must be 1-${MAX_ELEMENT_NAME_LENGTH} characters`);
+    throw BadRequest(`Element name must be 1-${MAX_ELEMENT_NAME_LENGTH} characters`, 'element_name_invalid', { max: MAX_ELEMENT_NAME_LENGTH });
   }
   return safe;
 }
@@ -68,9 +68,11 @@ export async function checkOutElement(
         include: { user: { select: { id: true, name: true } } },
       });
       if (existing?.lockedBy === userId) {
-        throw BadRequest('You already have this element checked out');
+        throw BadRequest('You already have this element checked out', 'element_already_yours');
       }
-      throw Forbidden(`Element is checked out by ${existing?.user.name ?? 'another user'}`);
+      const holder = existing?.user.name;
+      throw Forbidden(`Element is checked out by ${holder ?? 'another user'}`,
+        holder ? 'element_held' : 'element_held_by_other', holder ? { name: holder } : undefined);
     }
     throw err;
   }
@@ -90,7 +92,7 @@ export async function checkInElement(
   });
   if (!lock) throw NotFound('Element lock');
   if (lock.lockedBy !== userId) {
-    throw Forbidden('You can only check in elements you have checked out');
+    throw Forbidden('You can only check in elements you have checked out', 'element_not_yours');
   }
 
   await prisma.$transaction([

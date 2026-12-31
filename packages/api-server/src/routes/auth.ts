@@ -222,12 +222,12 @@ router.post('/login', asyncHandler(async (req, res) => {
     : await bcrypt.compare(body.password, DUMMY_HASH).then(() => false);
 
   if (!user || !passwordValid) {
-    res.status(401).json({ error: 'Unauthorized', message: 'Invalid credentials' });
+    res.status(401).json({ error: 'Unauthorized', message: 'Invalid credentials', messageCode: 'login_failed' });
     return;
   }
 
   if (!user.emailVerified) {
-    res.status(403).json({ error: 'Forbidden', message: 'Please verify your email before signing in' });
+    res.status(403).json({ error: 'Forbidden', message: 'Please verify your email before signing in', messageCode: 'email_not_verified' });
     return;
   }
 
@@ -245,14 +245,14 @@ router.post('/google', asyncHandler(async (req, res) => {
   });
   const payload = ticket.getPayload();
   if (!payload || !payload.email) {
-    res.status(401).json({ error: 'Unauthorized', message: 'Invalid Google token' });
+    res.status(401).json({ error: 'Unauthorized', message: 'Invalid Google token', messageCode: 'google_token_invalid' });
     return;
   }
 
   const { sub: googleId, email, name, email_verified } = payload;
 
   if (!email_verified) {
-    res.status(401).json({ error: 'Unauthorized', message: 'Google email not verified' });
+    res.status(401).json({ error: 'Unauthorized', message: 'Google email not verified', messageCode: 'google_email_not_verified' });
     return;
   }
 
@@ -302,7 +302,7 @@ router.put('/password', requireAuth, asyncHandler(async (req: AuthRequest, res) 
   if (!user) { res.status(404).json({ error: 'Not Found', message: 'User not found' }); return; }
 
   if (!user.passwordHash) {
-    res.status(400).json({ error: 'Bad Request', message: 'Account uses Google sign-in and has no password yet. Use "Forgot password" on the sign-in page to set one.' });
+    res.status(400).json({ error: 'Bad Request', message: 'Account uses Google sign-in and has no password yet. Use "Forgot password" on the sign-in page to set one.', messageCode: 'password_not_set' });
     return;
   }
 
@@ -312,7 +312,7 @@ router.put('/password', requireAuth, asyncHandler(async (req: AuthRequest, res) 
     // session-auth failure. Returning 401 here made the web-client's global
     // 401-interceptor (api-client.ts) treat it as session expiry and log the
     // user out mid-session. 400 keeps the valid session and surfaces the error.
-    throw BadRequest('Current password is incorrect');
+    throw BadRequest('Current password is incorrect', 'current_password_wrong');
   }
 
   const hash = await bcrypt.hash(newPassword, BCRYPT_ROUNDS);
@@ -382,7 +382,7 @@ router.post('/reset-password', asyncHandler(async (req, res) => {
   const user = await prisma.user.findFirst({ where: { resetToken: token } });
 
   if (!user || !user.resetTokenExp || user.resetTokenExp < new Date()) {
-    res.status(400).json({ error: 'Bad Request', message: 'Reset link is invalid or has expired.' });
+    res.status(400).json({ error: 'Bad Request', message: 'Reset link is invalid or has expired.', messageCode: 'reset_link_invalid' });
     return;
   }
 

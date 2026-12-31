@@ -8,6 +8,7 @@ import { useTheme } from '../store/theme.js';
 
 function describeError(err: unknown, fallbackKey: string, translate: (key: string, opts?: Record<string, unknown>) => string): string {
   if (err instanceof ApiError) {
+    if (err.translated) return err.message;
     return translate(`errors.${err.code}`, { defaultValue: err.message });
   }
   if (err instanceof Error && err.message) return err.message;
@@ -170,8 +171,8 @@ export default function LoginPage() {
     if (!form.email.trim()) { setError(tr('auth.forgot.email_required')); return; }
     setLoading(true);
     try {
-      const result = await api.auth.forgotPassword(form.email);
-      setInfo(result.message);
+      await api.auth.forgotPassword(form.email);
+      setInfo(tr('auth.forgot.sent'));
     } catch (err) {
       setError(describeError(err, 'auth.forgot.failed', tr));
     } finally {
@@ -193,8 +194,8 @@ export default function LoginPage() {
     }
     setLoading(true);
     try {
-      const result = await api.auth.resetPassword(resetToken, resetForm.newPassword);
-      setInfo(result.message);
+      await api.auth.resetPassword(resetToken, resetForm.newPassword);
+      setInfo(tr('auth.reset.success'));
       setResetForm({ newPassword: '', confirmPassword: '' });
       // Clear the reset token from URL and switch to login
       setSearchParams({});

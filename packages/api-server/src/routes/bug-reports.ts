@@ -24,7 +24,7 @@ router.post('/', asyncHandler(async (req: AuthRequest, res) => {
 
   // Validate screenshot size
   if (screenshot && Buffer.byteLength(screenshot, 'utf-8') > MAX_BUG_SCREENSHOT_BYTES) {
-    throw BadRequest(`Screenshot exceeds ${MAX_BUG_SCREENSHOT_BYTES / 1024 / 1024}MB limit`);
+    throw BadRequest(`Screenshot exceeds ${MAX_BUG_SCREENSHOT_BYTES / 1024 / 1024}MB limit`, 'bug_screenshot_too_large', { max: MAX_BUG_SCREENSHOT_BYTES / 1024 / 1024 });
   }
 
   // Per-user rate limit
@@ -33,7 +33,7 @@ router.post('/', asyncHandler(async (req: AuthRequest, res) => {
     where: { userId: req.userId!, createdAt: { gte: oneHourAgo } },
   });
   if (recentCount >= MAX_BUG_REPORTS_PER_HOUR) {
-    throw BadRequest(`Maximum ${MAX_BUG_REPORTS_PER_HOUR} bug reports per hour`);
+    throw BadRequest(`Maximum ${MAX_BUG_REPORTS_PER_HOUR} bug reports per hour`, 'bug_report_limit', { max: MAX_BUG_REPORTS_PER_HOUR });
   }
 
   const report = await prisma.bugReport.create({

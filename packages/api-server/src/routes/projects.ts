@@ -61,7 +61,7 @@ async function assertWrite(project: { ownerId: string; isSystem: boolean; projec
       where: { startupId_userId: { startupId: project.startupId, userId } },
     });
     if (!membership) throw NotFound('Project');
-    if (membership.role === 'STARTUP_USER') throw Forbidden('Startup users cannot modify projects');
+    if (membership.role === 'STARTUP_USER') throw Forbidden('Startup users cannot modify projects', 'startup_user_no_project_change');
     return;
   }
   if (!project.isSystem && project.ownerId !== userId && !admin) throw NotFound('Project');
@@ -157,7 +157,7 @@ router.post('/', asyncHandler(async (req: AuthRequest, res) => {
           where: { startupId_userId: { startupId: parent.startupId, userId: req.userId! } },
         });
         if (!membership) throw NotFound('Parent project');
-        if (membership.role === 'STARTUP_USER') throw Forbidden('Startup users cannot create projects');
+        if (membership.role === 'STARTUP_USER') throw Forbidden('Startup users cannot create projects', 'startup_user_no_project_create');
       }
       startupId = parent.startupId;
       projectType = 'STARTUP';
@@ -170,7 +170,7 @@ router.post('/', asyncHandler(async (req: AuthRequest, res) => {
       throw NotFound('Parent project');
     }
 
-    if (parent.depth >= MAX_PROJECT_DEPTH) throw BadRequest(`Maximum nesting depth (${MAX_PROJECT_DEPTH + 1} levels) reached`);
+    if (parent.depth >= MAX_PROJECT_DEPTH) throw BadRequest(`Maximum nesting depth (${MAX_PROJECT_DEPTH + 1} levels) reached`, 'project_depth_limit', { max: MAX_PROJECT_DEPTH + 1 });
     depth = parent.depth + 1;
   }
 
@@ -181,7 +181,7 @@ router.post('/', asyncHandler(async (req: AuthRequest, res) => {
         where: { startupId_userId: { startupId, userId: req.userId! } },
       });
       if (!membership) throw NotFound('Startup');
-      if (membership.role === 'STARTUP_USER') throw Forbidden('Startup users cannot create projects');
+      if (membership.role === 'STARTUP_USER') throw Forbidden('Startup users cannot create projects', 'startup_user_no_project_create');
     }
   }
 

@@ -51,7 +51,7 @@ export function normalizeSysMLFileName(name: string): string {
 
 export function sanitizeFileName(name: string): string {
   const normalized = normalizeSysMLFileName(name);
-  if (!normalized) throw BadRequest('Invalid file name');
+  if (!normalized) throw BadRequest('Invalid file name', 'file_name_invalid');
   // Ensure truncation preserves .sysml extension
   if (normalized.length <= MAX_FILE_NAME_LENGTH) return normalized;
   const base = normalized.slice(0, MAX_FILE_NAME_LENGTH - 6); // leave room for .sysml
@@ -221,7 +221,7 @@ export async function createFile(
     // Defense in depth: enforced here, not only in the MCP tool handler.
     await assertOwnedPersonalProject(projectId, userId);
     const existing = await prisma.sysMLFile.findFirst({ where: { projectId, name: safeName }, select: { id: true } });
-    if (existing) throw Conflict(`A file named "${safeName}" already exists in this project`);
+    if (existing) throw Conflict(`A file named "${safeName}" already exists in this project`, 'file_name_taken', { name: safeName });
   }
   const displayId = generateFileDisplayId();
   const file = await prisma.sysMLFile.create({
@@ -291,7 +291,7 @@ export async function updateFilesContent(
         where: { id: c.fileId, projectId, content: c.expected },
         data: { content: c.content, size: Buffer.byteLength(c.content, 'utf8') },
       });
-      if (count !== 1) throw Conflict('A file changed while the change was being checked; nothing was saved. Read it again and retry');
+      if (count !== 1) throw Conflict('A file changed while the change was being checked; nothing was saved. Read it again and retry', 'file_changed');
     }
   });
   for (const c of changes) mcpEvents.emitFileChange({ fileId: c.fileId, userId, action: 'updated', source });
@@ -417,7 +417,7 @@ export async function applyEdit(
       await tx.sysMLFile.update({ where: { id: fileId }, data: { content: newContent, size: newSize } });
     } else {
       const { count } = await tx.sysMLFile.updateMany({ where: { id: fileId, content: file.content }, data: { content: newContent, size: newSize } });
-      if (count !== 1) throw Conflict('The file changed while it was being edited; nothing was saved');
+      if (count !== 1) throw Conflict('The file changed while it was being edited; nothing was saved', 'file_changed');
     }
     version = contentVersion(newContent);
     return null; // success

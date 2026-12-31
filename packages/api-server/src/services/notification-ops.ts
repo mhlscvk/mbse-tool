@@ -21,7 +21,7 @@ export async function createLockNotification(
 
   // Prevent self-notification
   if (lock.lockedBy === requesterId) {
-    throw BadRequest('Cannot send a lock request for an element you hold');
+    throw BadRequest('Cannot send a lock request for an element you hold', 'lock_request_own_element');
   }
 
   // Get file and project info — also validates the file exists
@@ -47,7 +47,7 @@ export async function createLockNotification(
     },
   });
   if (recent) {
-    throw BadRequest('A lock request for this element was already sent recently');
+    throw BadRequest('A lock request for this element was already sent recently', 'lock_request_recent');
   }
 
   const displayId = generateNotificationDisplayId();

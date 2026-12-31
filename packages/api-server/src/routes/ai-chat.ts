@@ -141,7 +141,7 @@ router.post('/chat', requireAuth, async (req: AuthRequest, res) => {
       apiKey = decryptApiKey(storedKey.encryptedKey, storedKey.iv, storedKey.authTag);
       actualModel = model ?? storedKey.model;
     } catch {
-      res.status(500).json({ error: 'Failed to decrypt API key — please re-save your key in Settings' });
+      res.status(500).json({ error: 'Failed to decrypt API key — please re-save your key in Settings', messageCode: 'ai_key_unreadable' });
       return;
     }
   } else if (process.env.ANTHROPIC_API_KEY && providerName === 'anthropic') {
@@ -153,6 +153,8 @@ router.post('/chat', requireAuth, async (req: AuthRequest, res) => {
       res.status(429).json({
         error: 'Free tier limit reached',
         message: `You have used all ${FREE_MONTHLY_LIMIT} free messages this month. Add your own API key in Settings for unlimited access. Resets ${periodEnd.toISOString().slice(0, 10)}.`,
+        messageCode: 'ai_free_limit',
+        messageParams: { max: FREE_MONTHLY_LIMIT, date: periodEnd.toISOString().slice(0, 10) },
       });
       return;
     }
@@ -163,6 +165,7 @@ router.post('/chat', requireAuth, async (req: AuthRequest, res) => {
     res.status(400).json({
       error: 'No API key',
       message: 'Add your AI provider API key in Settings to use the chat.',
+      messageCode: 'ai_key_missing',
     });
     return;
   }

@@ -29,7 +29,7 @@ export function requireAuth(req: AuthRequest, res: Response, next: NextFunction)
 
 export function requireAdmin(req: AuthRequest, res: Response, next: NextFunction): void {
   if (req.userRole?.toUpperCase() !== 'ADMIN') {
-    res.status(403).json({ error: 'Forbidden', message: 'Admin access required' });
+    res.status(403).json({ error: 'Forbidden', message: 'Admin access required', messageCode: 'admin_only' });
     return;
   }
   next();

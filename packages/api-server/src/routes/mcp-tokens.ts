@@ -42,7 +42,7 @@ router.post('/', asyncHandler(async (req: AuthRequest, res) => {
     where: { userId: req.userId!, revoked: false },
   });
   if (activeCount >= 10) {
-    throw BadRequest('Maximum 10 active tokens per user. Revoke unused tokens first.');
+    throw BadRequest('Maximum 10 active tokens per user. Revoke unused tokens first.', 'token_limit', { max: 10 });
   }
 
   const rawToken = randomBytes(32).toString('base64url');
