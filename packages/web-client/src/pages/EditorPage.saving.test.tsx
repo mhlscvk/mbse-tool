@@ -160,3 +160,29 @@ describe('EditorPage: saving', () => {
     expect(screen.getByText('common.saved')).toBeInTheDocument();
   });
 });
+
+describe('EditorPage: a refused action', () => {
+  it('a failed Save keeps the text on the screen', async () => {
+    h.update = async () => { throw new Error('Conflict'); };
+    await open();
+    await type('package f1 { part x; }');
+    await settle(() => save());
+    expect(screen.getByTestId('text').textContent).toBe('package f1 { part x; }');
+    expect(screen.getByRole('alert')).toHaveTextContent('Conflict');
+  });
+
+  it('so does an element someone else has checked out', async () => {
+    h.checkOut = async () => { throw new Error('Element is checked out'); };
+    await open();
+    await settle(() => editor!.onCheckOut('Motor'));
+    expect(screen.getByTestId('text')).toBeInTheDocument();
+    expect(screen.getByRole('alert')).toHaveTextContent('Element is checked out');
+  });
+
+  it('a file that cannot be opened still shows only the reason', async () => {
+    h.get = async () => { throw new Error('File not found'); };
+    await open();
+    expect(screen.getByText('File not found')).toBeInTheDocument();
+    expect(editor).toBeNull();
+  });
+});

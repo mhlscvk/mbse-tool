@@ -40,7 +40,8 @@ function FileEditor({ projectId, fileId }: { projectId?: string; fileId?: string
   const [file, setFile] = useState<SysMLFile | null>(null);
   const [content, setContent] = useState('');
   const [diagram, setDiagram] = useState<SModelRoot | null>(null);
-  const [error, setError] = useState('');
+  const [error, setError] = useState(''); // the file could not be opened
+  const [notice, setNotice] = useState(''); // an action was refused; the editor stays
   const [readOnly, setReadOnly] = useState(false);
   const monacoRef = useRef<MonacoEditorHandle>(null);
 
@@ -511,11 +512,12 @@ function FileEditor({ projectId, fileId }: { projectId?: string; fileId?: string
 
   const handleCheckOut = async (elementName: string) => {
     if (!projectId || !fileId) return;
+    setNotice('');
     try {
       const lock = await api.elementLocks.checkOut(projectId, fileId, elementName);
       setLocks(prev => [...prev, lock]);
     } catch (e) {
-      setError(e instanceof Error ? e.message : tr('editor.err_check_out'));
+      setNotice(e instanceof Error ? e.message : tr('editor.err_check_out'));
     }
   };
 
@@ -523,22 +525,24 @@ function FileEditor({ projectId, fileId }: { projectId?: string; fileId?: string
     if (!projectId || !fileId) return;
     const save = await confirmDialog({ message: tr('editor.confirm_save_and_check_in', { element: elementName }) });
     if (!save) return;
+    setNotice('');
     try {
       // The text now, not when the question was asked: an AI edit may have arrived meanwhile.
       await saveNow(contentRef.current);
       await api.elementLocks.checkIn(projectId, fileId, elementName);
       setLocks(prev => prev.filter(l => l.elementName !== elementName));
     } catch (e) {
-      setError(e instanceof Error ? e.message : tr('editor.err_check_in'));
+      setNotice(e instanceof Error ? e.message : tr('editor.err_check_in'));
     }
   };
 
   const handleRequestLock = async (elementName: string) => {
     if (!fileId) return;
+    setNotice('');
     try {
       await api.notifications.create(elementName, fileId);
     } catch (e) {
-      setError(e instanceof Error ? e.message : tr('editor.err_send_lock_request'));
+      setNotice(e instanceof Error ? e.message : tr('editor.err_send_lock_request'));
     }
   };
 
@@ -824,10 +828,11 @@ function FileEditor({ projectId, fileId }: { projectId?: string; fileId?: string
   const handleSave = async () => {
     const hasLocks = myLockedElements.size > 0;
     if (!projectId || !fileId || (readOnly && !hasLocks)) return;
+    setNotice('');
     try {
       await saveNow(content);
     } catch (e) {
-      setError(e instanceof Error ? e.message : tr('editor.err_save'));
+      setNotice(e instanceof Error ? e.message : tr('editor.err_save'));
     }
   };
 
@@ -892,6 +897,13 @@ function FileEditor({ projectId, fileId }: { projectId?: string; fileId?: string
         onSave={handleSave}
         saving={saving}
       />
+      {notice && (
+        <div role="alert" style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '6px 12px', background: t.errorBg, color: t.error, borderBottom: `1px solid ${t.border}`, fontSize: 13, flexShrink: 0 }}>
+          <span style={{ flex: 1, wordBreak: 'break-word' }}>{notice}</span>
+          <button type="button" onClick={() => setNotice('')} aria-label={tr('common.close')} title={tr('common.close')}
+            style={{ background: 'none', border: 'none', color: t.error, cursor: 'pointer', fontSize: 16, lineHeight: 1, padding: 4 }}>&times;</button>
+        </div>
+      )}
       {/* ── Checkout warning toast ───────────────────────────────── */}
       {checkoutWarning && (
         <div style={{
