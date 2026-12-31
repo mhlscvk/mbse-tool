@@ -4,6 +4,7 @@ import { requireAuth, type AuthRequest } from '../middleware/auth.js';
 import { assertProjectAccess, assertWriteAccess } from '../lib/auth-helpers.js';
 import { asyncHandler, NotFound } from '../lib/errors.js';
 import { contentVersion } from '../lib/content-version.js';
+import { verifySignedToken } from '../lib/signed-token.js';
 import { prisma } from '../db.js';
 import * as fileOps from '../services/file-ops.js';
 import { fileName, fileContent, fileVersion } from '../config/schemas.js';
@@ -21,15 +22,12 @@ router.get('/:fileId/events', async (req: AuthRequest, res) => {
   const sseToken = req.query.token as string;
   if (!sseToken) { res.status(401).json({ error: 'Unauthorized' }); return; }
 
-  const jwt = await import('jsonwebtoken');
   const secret = process.env.JWT_SECRET;
   if (!secret) { res.status(500).json({ error: 'Server misconfigured' }); return; }
   let userId: string;
   let userRole: string | undefined;
   try {
-    const payload = jwt.default.verify(sseToken, secret, { algorithms: ['HS256'] }) as { userId: string; role?: string; purpose?: string };
-    // Accept both SSE-specific tokens and regular JWTs (backward compat)
-    if (payload.purpose && payload.purpose !== 'sse') { res.status(401).json({ error: 'Invalid token' }); return; }
+    const payload = verifySignedToken(sseToken, secret, 'sse');
     userId = payload.userId;
     userRole = payload.role;
   } catch {
