@@ -276,4 +276,29 @@ describe('EditorPage: a file others can change', () => {
     await settle(() => go('/projects/p1/files/f1'));
     expect(screen.getByTitle('editor.undo_title')).toBeDisabled();
   });
+
+  it('shows the change also with an element checked out, so the next save is not refused', async () => {
+    lock();
+    await open();
+    someoneSaves('onların');
+    await wait(10_000);
+    expect(text()).toBe('onların');
+    expect(editor.readOnly).toBe(false);
+    await type('onların ve benim');
+    await wait(2000);
+    expect(server.sent).toEqual(['onların ve benim']);
+  });
+
+  it('does not touch the screen while text waits for its save', async () => {
+    lock();
+    await open();
+    await wait(9_500);
+    someoneSaves('onların');
+    await type('benim'); // the poll comes before the autosave
+    await wait(1_000);
+    expect(text()).toBe('benim');
+    expect(screen.getByRole('alert')).toHaveTextContent('editor.changed_by_other');
+    await wait(5_000);
+    expect(server.sent).toEqual([]);
+  });
 });

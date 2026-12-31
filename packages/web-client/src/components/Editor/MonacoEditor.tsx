@@ -3,6 +3,7 @@ import * as monaco from 'monaco-editor';
 import { parseSysmlElementRanges } from '../../utils/sysml-helpers.js';
 import { SYSML_KEYWORDS } from '../../utils/sysml-keywords.js';
 import type { DiffHunk } from '../../utils/line-diff.js';
+import { shiftBetween } from '../../utils/text-shift.js';
 
 // ─── Register SysML v2 language ────────────────────────────────────────────
 
@@ -227,6 +228,10 @@ const MonacoEditor = forwardRef<MonacoEditorHandle, MonacoEditorProps>(function 
   onReadOnlyEditRef.current = onReadOnlyEdit;
   const onChangeRef = useRef(onChange);
   onChangeRef.current = onChange;
+  // True while the page itself replaces the text: that is no edit outside the checked-out elements.
+  const replacingRef = useRef(false);
+  // True while a new `value` is shown: the page has that text already, so it is no change to report.
+  const showingRef = useRef(false);
 
   useImperativeHandle(ref, () => ({
     revealRange(startLine: number, startCol: number, endLine: number, endCol: number) {
@@ -250,7 +255,8 @@ const MonacoEditor = forwardRef<MonacoEditorHandle, MonacoEditorProps>(function 
       const model = editor.getModel();
       if (!model) return;
       const fullRange = model.getFullModelRange();
-      editor.executeEdits('ai-edit', [{ range: fullRange, text: newContent }]);
+      replacingRef.current = true;
+      try { editor.executeEdits('ai-edit', [{ range: fullRange, text: newContent }]); } finally { replacingRef.current = false; }
       valueRef.current = newContent;
     },
   }));
@@ -319,11 +325,11 @@ const MonacoEditor = forwardRef<MonacoEditorHandle, MonacoEditorProps>(function 
     let isReverting = false;
 
     editor.onDidChangeModelContent((e) => {
-      if (isReverting) return;
+      if (isReverting || showingRef.current) return;
 
       // If we have locked elements, check if the edit is within an allowed range
       const locked = myLockedRef.current;
-      if (locked && locked.size > 0) {
+      if (locked && locked.size > 0 && !replacingRef.current) {
         const model = editor.getModel();
         if (model) {
           const elementRanges = parseSysmlElementRanges(model.getValue());
@@ -711,16 +717,34 @@ const MonacoEditor = forwardRef<MonacoEditorHandle, MonacoEditorProps>(function 
     return () => disposable.dispose();
   }, []);
 
-  // Sync external value changes without resetting cursor
+  // Sync external value changes; cursor, selection and scroll position stay on the text they were on
   useEffect(() => {
     const editor = editorRef.current;
     if (!editor) return;
     if (editor.getValue() !== value && valueRef.current !== value) {
-      const pos = editor.getPosition();
-      const scrollTop = editor.getScrollTop();
-      editor.setValue(value);
-      if (pos) editor.setPosition(pos);
-      editor.setScrollTop(scrollTop);
+      const model = editor.getModel();
+      if (!model) return;
+      const before = model.getValue();
+      const selections = (editor.getSelections() ?? []).map((s) => [
+        model.getOffsetAt({ lineNumber: s.selectionStartLineNumber, column: s.selectionStartColumn }),
+        model.getOffsetAt({ lineNumber: s.positionLineNumber, column: s.positionColumn }),
+      ]);
+      const topLine = editor.getVisibleRanges()[0]?.startLineNumber ?? 1;
+      const topOffset = model.getOffsetAt({ lineNumber: topLine, column: 1 });
+      const intoLine = editor.getScrollTop() - editor.getTopForLineNumber(topLine);
+      showingRef.current = true;
+      try { editor.setValue(value); } finally { showingRef.current = false; }
+      valueRef.current = value;
+      const shift = shiftBetween(before, model.getValue());
+      if (selections.length > 0) {
+        editor.setSelections(selections.map(([anchor, active]) => {
+          const a = model.getPositionAt(shift(anchor));
+          const b = model.getPositionAt(shift(active));
+          return new monaco.Selection(a.lineNumber, a.column, b.lineNumber, b.column);
+        }));
+      }
+      const newTopLine = model.getPositionAt(shift(topOffset)).lineNumber;
+      editor.setScrollTop(editor.getTopForLineNumber(newTopLine) + intoLine, monaco.editor.ScrollType.Immediate);
     }
   }, [value]);
 

@@ -490,7 +490,7 @@ function FileEditor({ projectId, fileId }: { projectId?: string; fileId?: string
         setFile(f);
         setContent(f.content);
         loaded(f.content);
-        if (sessionStorage.getItem(versionKey) !== (f.version ?? '')) clearHistory();
+        if (sessionStorage.getItem(versionKey) !== (f.version ?? '')) { clearHistory(); clearAiTracking(); }
         setVersion(f.version);
         diagramClient.sendText(`file://${fileId}`, f.content, viewType, showInherited);
         // Restore AI change highlighting if preAiContent was persisted
@@ -579,14 +579,10 @@ function FileEditor({ projectId, fileId }: { projectId?: string; fileId?: string
     }
   };
 
-  // Poll for file changes by other users (check updatedAt timestamp)
+  // Poll for changes by other users, also while elements are checked out: unsaved text stays, see reread
   useEffect(() => {
     if (!projectId || !fileId || !isStartupProject) return;
     const poll = setInterval(async () => {
-      // Don't reload while user is actively editing (has locks)
-      const hasMyLocks = locks.some(l => l.lockedBy === currentUserId);
-      if (hasMyLocks) return;
-
       try {
         const known = versionRef.current;
         const latest = await api.files.get(projectId, fileId);
@@ -604,7 +600,7 @@ function FileEditor({ projectId, fileId }: { projectId?: string; fileId?: string
     }, 10_000); // poll every 10 seconds
 
     return () => clearInterval(poll);
-  }, [projectId, fileId, isStartupProject, locks, currentUserId, viewType, showInherited]);
+  }, [projectId, fileId, isStartupProject, viewType, showInherited]);
 
   // Record recent file visit once both file and project name are loaded
   useEffect(() => {
@@ -881,6 +877,7 @@ function FileEditor({ projectId, fileId }: { projectId?: string; fileId?: string
   /** Someone else's version takes the place of the text on screen. */
   const showOtherVersion = (latest: SysMLFile) => {
     clearHistory();
+    clearAiTracking();
     setVersion(latest.version);
     setFile(latest);
     setContent(latest.content);
