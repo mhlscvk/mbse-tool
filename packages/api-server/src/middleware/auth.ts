@@ -1,5 +1,5 @@
 import { Request, Response, NextFunction } from 'express';
-import jwt from 'jsonwebtoken';
+import { verifySignedToken } from '../lib/signed-token.js';
 
 export interface AuthRequest extends Request {
   userId?: string;
@@ -18,7 +18,7 @@ export function requireAuth(req: AuthRequest, res: Response, next: NextFunction)
   if (!secret) throw new Error('JWT_SECRET not configured');
 
   try {
-    const payload = jwt.verify(token, secret, { algorithms: ['HS256'] }) as { userId: string; role: string };
+    const payload = verifySignedToken(token, secret);
     req.userId = payload.userId;
     req.userRole = payload.role;
     next();
