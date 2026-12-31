@@ -197,14 +197,21 @@ export default function ProjectsPage() {
     }
   };
 
+  /** The project whose files are on screen: an answer about another one, arriving late, must not change them. */
+  const shownProject = useRef<string | null>(null);
+  const changeFiles = (projectId: string, change: (prev: SysMLFile[]) => SysMLFile[]) => {
+    if (shownProject.current === projectId) setFiles(change);
+  };
+
   const selectProject = async (project: Project) => {
+    shownProject.current = project.id;
     setSelectedProject(project);
     setFiles([]);
     try {
       const f = await api.files.list(project.id);
-      setFiles(f);
+      changeFiles(project.id, () => f);
     } catch (e) {
-      setError(e instanceof Error ? e.message : tr('projects.err_load_files'));
+      if (shownProject.current === project.id) setError(e instanceof Error ? e.message : tr('projects.err_load_files'));
     }
   };
 
@@ -241,7 +248,7 @@ export default function ProjectsPage() {
       const pkgName = /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(name) ? name : `'${name}'`;
       const content = `package ${pkgName} {\n  // SysML v2 model\n}\n`;
       const file = await api.files.create(selectedProject.id, fullName, content);
-      setFiles((prev) => [...prev, file]);
+      changeFiles(selectedProject.id, (prev) => [...prev, file]);
     } catch (e) {
       setError(e instanceof Error ? e.message : tr('projects.err_create_file'));
     }
@@ -256,7 +263,7 @@ export default function ProjectsPage() {
         const content = await file.text();
         const name = file.name.endsWith('.sysml') ? file.name : `${file.name}.sysml`;
         const created = await api.files.create(selectedProject.id, name, content);
-        setFiles((prev) => [...prev, created]);
+        changeFiles(selectedProject.id, (prev) => [...prev, created]);
       } catch (e) {
         setError(e instanceof Error ? e.message : tr('projects.err_upload_file', { name: file.name }));
       }
@@ -453,7 +460,7 @@ export default function ProjectsPage() {
     if (idx === null) return;
     try {
       await api.files.move(selectedProject.id, file.id, targets[idx].id);
-      setFiles((prev) => prev.filter((f) => f.id !== file.id));
+      changeFiles(selectedProject.id, (prev) => prev.filter((f) => f.id !== file.id));
     } catch (e) {
       setError(e instanceof Error ? e.message : tr('projects.err_move_file'));
     }
@@ -474,7 +481,7 @@ export default function ProjectsPage() {
     if (fullName === file.name) return;
     try {
       const updated = await api.files.rename(selectedProject.id, file.id, fullName);
-      setFiles((prev) => prev.map((f) => (f.id === file.id ? updated : f)));
+      changeFiles(selectedProject.id, (prev) => prev.map((f) => (f.id === file.id ? updated : f)));
     } catch (e) {
       setError(e instanceof Error ? e.message : tr('projects.err_rename_file'));
     }
@@ -485,7 +492,7 @@ export default function ProjectsPage() {
     if (!(await confirmDialog({ message: tr('projects.confirm_delete_file', { name: file.name }), danger: true }))) return;
     try {
       await api.files.delete(selectedProject.id, file.id);
-      setFiles((prev) => prev.filter((f) => f.id !== file.id));
+      changeFiles(selectedProject.id, (prev) => prev.filter((f) => f.id !== file.id));
     } catch (e) {
       setError(e instanceof Error ? e.message : tr('projects.err_delete_file'));
     }

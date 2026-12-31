@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import Header from '../components/Layout/Header.js';
@@ -899,19 +899,25 @@ function StartupsSection() {
 
   useEffect(() => { fetchStartups(); }, [fetchStartups]);
 
+  /** The enterprise on screen: a late answer about another one must not change its lists. */
+  const shown = useRef<string | null>(null);
   const fetchMembers = useCallback(async (startupId: string) => {
     try {
       const [memberList, invList] = await Promise.all([
         api.startups.members.list(startupId),
         api.startups.invitations.list(startupId),
       ]);
+      if (shown.current !== startupId) return;
       setMembers(memberList);
       setInvitations(invList);
-    } catch { setMembers([]); setInvitations([]); }
+    } catch { if (shown.current === startupId) { setMembers([]); setInvitations([]); } }
   }, []);
 
   const selectStartup = (s: Startup) => {
+    shown.current = s.id;
     setSelected(s);
+    setMembers([]);
+    setInvitations([]);
     fetchMembers(s.id);
   };
 
