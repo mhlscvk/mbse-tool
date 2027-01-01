@@ -20,6 +20,14 @@ router.get('/', asyncHandler(async (req: AuthRequest, res) => {
   res.json({ data: notifications });
 }));
 
+// What the bell shows, in one answer: the latest notifications and how many are unread in all
+router.get('/summary', asyncHandler(async (req: AuthRequest, res) => {
+  const [notifications, unread] = await Promise.all([
+    notificationOps.listNotifications(req.userId!), notificationOps.getUnreadCount(req.userId!),
+  ]);
+  res.json({ data: { notifications, unread } });
+}));
+
 // Get unread count
 router.get('/unread-count', asyncHandler(async (req: AuthRequest, res) => {
   const count = await notificationOps.getUnreadCount(req.userId!);

@@ -3,6 +3,7 @@ import { useTranslation } from 'react-i18next';
 import { findNodeByName, getNodeSourceRange } from '../utils/sysml-helpers.js';
 import { useParams, useNavigate } from 'react-router-dom';
 import { api, type ApiError } from '../services/api-client.js';
+import { followFile } from '../services/live-updates.js';
 import { pollWhileVisible } from '../utils/poll.js';
 import { diagramClient } from '../services/diagram-client.js';
 import MonacoEditor from '../components/Editor/MonacoEditor.js';
@@ -582,26 +583,32 @@ function FileEditor({ projectId, fileId }: { projectId?: string; fileId?: string
     }
   };
 
-  // Poll for changes by other users, also while elements are checked out: unsaved text stays, see reread
+  /** Shows a version someone else saved; unsaved text stays, see reread. */
+  const lookForOtherVersion = async () => {
+    if (!projectId || !fileId) return;
+    try {
+      const known = versionRef.current;
+      const latest = await api.files.get(projectId, fileId);
+      // Nothing new, or this page saved or loaded meanwhile and the answer is older than that
+      if (!openRef.current || !known || versionRef.current !== known || latest.version === known) return;
+      const next = reread(latest.content);
+      if (next === 'keep') {
+        versionRef.current = latest.version;
+        setNotice(tr('editor.changed_by_other'));
+      } else if (next === 'show') {
+        showOtherVersion(latest);
+        diagramClient.sendText(`file://${fileId}`, latest.content, viewType, showInherited);
+      }
+    } catch { /* ignore */ }
+  };
+  const lookRef = useRef(lookForOtherVersion);
+  lookRef.current = lookForOtherVersion;
+
+  // Poll for changes by other users, also while elements are checked out
   useEffect(() => {
     if (!projectId || !fileId || !isStartupProject) return;
-    return pollWhileVisible(async () => {
-      try {
-        const known = versionRef.current;
-        const latest = await api.files.get(projectId, fileId);
-        // Nothing new, or this page saved or loaded meanwhile and the answer is older than that
-        if (!openRef.current || !known || versionRef.current !== known || latest.version === known) return;
-        const next = reread(latest.content);
-        if (next === 'keep') {
-          versionRef.current = latest.version;
-          setNotice(tr('editor.changed_by_other'));
-        } else if (next === 'show') {
-          showOtherVersion(latest);
-          diagramClient.sendText(`file://${fileId}`, latest.content, viewType, showInherited);
-        }
-      } catch { /* ignore */ }
-    }, 10_000); // poll every 10 seconds
-  }, [projectId, fileId, isStartupProject, viewType, showInherited]);
+    return pollWhileVisible(() => { void lookRef.current(); }, 10_000); // poll every 10 seconds
+  }, [projectId, fileId, isStartupProject]);
 
   // Record recent file visit once both file and project name are loaded
   useEffect(() => {
@@ -680,47 +687,17 @@ function FileEditor({ projectId, fileId }: { projectId?: string; fileId?: string
     setAiChangeHunks([]);
   }, [preAiStorageKey]);
 
-  // ─── Subscribe to MCP edit events (Claude Desktop, Cursor, etc.) ──────
-  // Mints a short-lived SSE token (60s) instead of exposing the full session
-  // JWT in the query string.  Reconnects with a fresh token on expiry.
+  // ─── Follow MCP edits (Claude Desktop, Cursor, etc.) ──────────────────
+  const aiEditedRef = useRef(handleAiFileEdited);
+  aiEditedRef.current = handleAiFileEdited;
   useEffect(() => {
     if (!projectId || !fileId) return;
-    let es: EventSource | null = null;
-    let cancelled = false;
-
-    const connect = async () => {
-      const authToken = useAuthStore.getState().token;
-      if (!authToken || cancelled) return;
-
-      // Mint a purpose-limited 60s SSE token
-      try {
-        const resp = await fetch(`/api/projects/${projectId}/files/${fileId}/sse-token`, {
-          method: 'POST',
-          headers: { Authorization: `Bearer ${authToken}`, 'Content-Type': 'application/json' },
-        });
-        if (!resp.ok || cancelled) return;
-        const { token: sseToken } = await resp.json();
-
-        es = new EventSource(`/api/projects/${projectId}/files/${fileId}/events?token=${encodeURIComponent(sseToken)}`);
-        es.onmessage = (e) => {
-          try {
-            const data = JSON.parse(e.data);
-            if (data.action === 'updated') handleAiFileEdited();
-          } catch { /* malformed event */ }
-        };
-        es.onerror = () => {
-          // Token likely expired (60s) — reconnect with a fresh one
-          es?.close();
-          if (!cancelled) setTimeout(connect, 1000);
-        };
-      } catch { /* fetch failed — retry later */
-        if (!cancelled) setTimeout(connect, 5000);
-      }
-    };
-
-    connect();
-    return () => { cancelled = true; es?.close(); };
-  }, [projectId, fileId, handleAiFileEdited]);
+    return followFile({
+      projectId, fileId,
+      onUpdate: () => { void aiEditedRef.current(); },
+      onBack: () => { void lookRef.current(); },
+    });
+  }, [projectId, fileId]);
 
   const handleAcceptAiChange = useCallback((hunkId: string | 'all') => {
     if (hunkId === 'all') {

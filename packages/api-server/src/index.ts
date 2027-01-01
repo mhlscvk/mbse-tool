@@ -125,8 +125,8 @@ const registerLimiter = rateLimit({
 });
 
 // Counted per user; the other platforms' endpoints have a quota of their own (middleware/rate-limit.ts)
-const apiLimiter = screenLimiter(RATE_LIMIT.api);
-const platformLimiter = createPlatformLimiter(RATE_LIMIT.platform);
+const apiLimiter = screenLimiter(RATE_LIMIT.api, RATE_LIMIT.apiUser.max);
+const platformLimiter = createPlatformLimiter(RATE_LIMIT.api, RATE_LIMIT.platform.max);
 
 const aiChatLimiter = rateLimit({
   ...RATE_LIMIT.aiChat, ...limiterOpts,

@@ -8,6 +8,7 @@ const db = vi.hoisted(() => ({ mcpToken: { findUnique: vi.fn() }, oAuthToken: { 
 vi.mock('../db.js', () => ({ prisma: db }));
 
 import { readFileSync } from 'fs';
+import { RATE_LIMIT } from '../config/constants.js';
 import { platformLimiter, screenLimiter } from './rate-limit.js';
 
 const SECRET = 'test-icin-uydurma-sir';
@@ -18,7 +19,7 @@ beforeEach(async () => {
   vi.stubEnv('JWT_SECRET', SECRET);
   const ok: express.RequestHandler = (_req, res) => { res.json({}); };
   const app = express().set('trust proxy', 1)
-    .use('/screen', screenLimiter(rule), ok).use('/platform', platformLimiter(rule), ok);
+    .use('/screen', screenLimiter(rule, rule.max), ok).use('/platform', platformLimiter(rule, rule.max), ok);
   server = createServer(app);
   await new Promise<void>(r => server.listen(0, '127.0.0.1', r));
   base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
@@ -110,6 +111,44 @@ describe('tokens kept in the database', () => {
   it('do not open a quota of their own on the screens, which refuse them', async () => {
     expect(await ask('/screen', 4, () => `mcp_${Math.random()}`)).toEqual(FULL);
     expect(db.mcpToken.findUnique).not.toHaveBeenCalled();
+  });
+});
+
+describe('with the server\'s own numbers', () => {
+  // What the web client asks when a file is opened; EditorPage.requests.test.tsx (web-client) pins the same list.
+  const opening = (f: string) => [
+    '/projects/p1', '/projects/p1/files', `/projects/p1/files/${f}`, `/projects/p1/files/${f}/part-numbers`, `/projects/p1/files/context/${f}`,
+    `/projects/p1/files/${f}/sse-token`, `/projects/p1/files/${f}/events`, `/projects/p1/element-locks/files/${f}/locks`, '/notifications/summary',
+  ];
+  const projectsPage = ['/projects', '/startups', '/project-shares/invitations', '/project-shares/awaiting-confirmation', '/projects/p1/files', '/notifications/summary'];
+  const serve = async (run: (at: string) => Promise<void>) => {
+    const own = createServer(express()
+      .use('/api', screenLimiter(RATE_LIMIT.api, RATE_LIMIT.apiUser.max), (_q, r) => { r.json({}); })
+      .use('/platform', platformLimiter(RATE_LIMIT.api, RATE_LIMIT.platform.max), (_q, r) => { r.json({}); }));
+    await new Promise<void>(r => own.listen(0, '127.0.0.1', r));
+    try { await run(`http://127.0.0.1:${(own.address() as AddressInfo).port}`); } finally { await new Promise(r => own.close(r)); }
+  };
+
+  it('ten files opened in a minute from the projects page are not refused, even when every request goes twice', async () => {
+    await serve(async (at) => {
+      const headers = { Authorization: `Bearer ${session('ada')}` };
+      const refused: string[] = [];
+      for (let i = 0; i < 10; i++) {
+        for (const path of [...(i % 2 ? [] : projectsPage), ...opening(`f${i}`)].flatMap(x => [x, x])) {
+          if ((await fetch(`${at}/api${path}`, { headers })).status !== 200) refused.push(path);
+        }
+      }
+      expect(refused).toEqual([]);
+    });
+  });
+
+  it.each(['/api', '/platform'])('%s: without a valid token an address stops at 100', async (path) => {
+    await serve(async (at) => {
+      const got: number[] = [];
+      for (let i = 0; i < 101; i++) got.push((await fetch(at + path, { headers: i % 2 ? { Authorization: `Bearer x.${i}.z` } : {} })).status);
+      expect(got.filter(s => s === 200)).toHaveLength(100);
+      expect(got[100]).toBe(429);
+    });
   });
 });
 

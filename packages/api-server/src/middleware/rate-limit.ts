@@ -11,6 +11,7 @@ import { RATE_LIMIT_CALLER_CACHE_MAX, RATE_LIMIT_CALLER_CACHE_MS } from '../conf
 import { storedTokenUser } from '../lib/request-auth.js';
 import { verifySignedToken } from '../lib/signed-token.js';
 
+/** What an address may ask; a user's own, higher number is given next to it. */
 interface Rule { windowMs: number; max: number }
 
 const ipKey = (req: Request) => `ip:${ipKeyGenerator(req.ip ?? '')}`;
@@ -29,16 +30,24 @@ function signedUser(req: Request): string | undefined {
   }
 }
 
-/** For the screens: sessions. */
-export function screenLimiter(rule: Rule) {
+function callerLimiter(rule: Rule, userMax: number, userOf: (req: Request) => string | undefined | Promise<string | undefined>) {
+  const signedIn = new WeakSet<Request>();
   return rateLimit({
-    ...rule, standardHeaders: true, legacyHeaders: false,
-    keyGenerator: (req) => { const user = signedUser(req); return user ? `user:${user}` : ipKey(req); },
+    windowMs: rule.windowMs, standardHeaders: true, legacyHeaders: false,
+    keyGenerator: async (req) => {
+      const user = await userOf(req);
+      if (user) signedIn.add(req); else signedIn.delete(req);
+      return user ? `user:${user}` : ipKey(req);
+    },
+    limit: (req) => (signedIn.has(req) ? userMax : rule.max), // asked after the key
   });
 }
 
+/** For the screens: sessions. */
+export const screenLimiter = (rule: Rule, userMax: number) => callerLimiter(rule, userMax, signedUser);
+
 /** For the endpoints other platforms read: sessions and the tokens kept in the database. */
-export function platformLimiter(rule: Rule) {
+export function platformLimiter(rule: Rule, userMax: number) {
   const known = new Map<string, { user: string; until: number }>();
 
   const storedUser = async (req: Request): Promise<string | undefined> => {
@@ -58,12 +67,6 @@ export function platformLimiter(rule: Rule) {
     return user;
   };
 
-  const limiter = rateLimit({
-    ...rule, standardHeaders: true, legacyHeaders: false,
-    keyGenerator: async (req) => {
-      const user = signedUser(req) ?? await storedUser(req);
-      return user ? `user:${user}` : ipKey(req);
-    },
-  });
+  const limiter = callerLimiter(rule, userMax, async (req) => signedUser(req) ?? await storedUser(req));
   return limiter;
 }

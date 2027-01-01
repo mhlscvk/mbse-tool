@@ -26,7 +26,7 @@ vi.mock('../services/api-client.js', () => ({
       partNumbers: async () => ({ applies: false, unchecked: null, issues: [] }),
     },
     elementLocks: { list: async () => [] },
-    notifications: { list: async () => [], unreadCount: async () => ({ count: 0 }) },
+    notifications: { summary: async () => ({ notifications: [], unread: 0 }) },
   },
 }));
 vi.mock('../services/diagram-client.js', () => ({

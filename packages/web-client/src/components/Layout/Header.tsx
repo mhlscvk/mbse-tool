@@ -67,12 +67,9 @@ export default function Header({ title, titleExtra, showSave, onSave, saving, be
   const fetchNotifications = useCallback(async () => {
     if (!user) return;
     try {
-      const [notifs, { count }] = await Promise.all([
-        api.notifications.list(),
-        api.notifications.unreadCount(),
-      ]);
-      setNotifications(notifs);
-      setUnreadCount(count);
+      const { notifications: latest, unread } = await api.notifications.summary();
+      setNotifications(latest);
+      setUnreadCount(unread);
     } catch { /* ignore */ }
   }, [user]);
 

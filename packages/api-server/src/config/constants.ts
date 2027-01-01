@@ -43,7 +43,10 @@ export const RESET_TOKEN_TTL_MS = 60 * 60 * 1000;         // 1 hour
 export const RATE_LIMIT = {
   auth:     { windowMs: 15 * 60 * 1000, max: 10 },
   register: { windowMs: 60 * 60 * 1000, max: 5 },
-  api:      { windowMs: 60 * 1000,      max: 100 },   // per user on the screens, per IP without a valid token
+  api:      { windowMs: 60 * 1000,      max: 100 },   // per IP: requests without a valid token
+  // The screens, per signed-in user. Opening a file asks 9 requests, twice that under the dev server's StrictMode;
+  // ten files a minute with the projects page in between is about 250 there and 125 in production.
+  apiUser:  { windowMs: 60 * 1000,      max: 300 },
   // Other platforms' reads, per user. Payanda's sync asks 2 requests per linked project every 30 s (up to 51
   // projects: 204 a minute) plus 6 long event reads; the rest is room for reading changed models.
   platform: { windowMs: 60 * 1000,      max: 300 },

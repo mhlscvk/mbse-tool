@@ -325,11 +325,9 @@ export const api = {
       ),
   },
   notifications: {
-    list: (unread?: boolean) =>
-      request<import('@systemodel/shared-types').LockNotification[]>(
-        `/notifications${unread ? '?unread=true' : ''}`,
-      ),
-    unreadCount: () => request<{ count: number }>('/notifications/unread-count'),
+    /** The latest ones and how many are unread in all. */
+    summary: () =>
+      request<{ notifications: import('@systemodel/shared-types').LockNotification[]; unread: number }>('/notifications/summary'),
     create: (elementName: string, fileId: string) =>
       request<import('@systemodel/shared-types').LockNotification>('/notifications', {
         method: 'POST', body: JSON.stringify({ elementName, fileId }),
