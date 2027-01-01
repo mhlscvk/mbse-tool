@@ -137,6 +137,12 @@ function FileEditor({ projectId, fileId }: { projectId?: string; fileId?: string
 
   // Diagnostics / debug
   const [diagnostics, setDiagnostics] = useState<DiagramDiagnostic[]>([]);
+  const mobile = useIsMobile();
+  // On phones the code and the diagram are two tabs. Both stay mounted at full size, so neither loses
+  // its place, its undo history or its zoom while the other one is shown.
+  const [phoneTab, setPhoneTab] = useLocalStorage<'code' | 'diagram'>(`${lsPrefix}:phoneTab`, 'code');
+  const phonePane = (tab: 'code' | 'diagram'): React.CSSProperties => ({ position: 'absolute', inset: 0, visibility: phoneTab === tab ? 'visible' : 'hidden' });
+  const phonePanel = (tab: 'code' | 'diagram') => (mobile ? { role: 'tabpanel', id: `editor-${tab}`, 'aria-labelledby': `editor-tab-${tab}` } : {});
   const [debugOpen, setDebugOpen] = useLocalStorage(`${lsPrefix}:debugOpen`, false);
 
   // Element visibility
@@ -240,11 +246,12 @@ function FileEditor({ projectId, fileId }: { projectId?: string; fileId?: string
   const handleShowOnlyByName = useCallback((elementName: string) => {
     const allNodes = diagramRef.current?.children.filter((c): c is SNode => c.type === 'node') ?? [];
     const target = findNodeByName(allNodes, elementName);
-    if (target) handleShowOnly(target.id);
-  }, [handleShowOnly]);
+    if (target) { handleShowOnly(target.id); setPhoneTab('diagram'); }
+  }, [handleShowOnly, setPhoneTab]);
 
   // Navigate to an element's code by name
   const handleGoToCode = useCallback((elementName: string) => {
+    setPhoneTab('code');
     const allNodes = diagramRef.current?.children.filter((c): c is SNode => c.type === 'node') ?? [];
     const target = findNodeByName(allNodes, elementName);
     if (target) {
@@ -272,6 +279,7 @@ function FileEditor({ projectId, fileId }: { projectId?: string; fileId?: string
 
   // Navigate to a relation's code by searching for the relationship keyword
   const handleEdgeGoToCode = useCallback((edgeKind: string, sourceName?: string, targetName?: string) => {
+    setPhoneTab('code');
     const lines = content.split('\n');
     // Map diagram edge kinds to SysML v2 keywords
     const kindToKeyword: Record<string, string[]> = {
@@ -398,11 +406,8 @@ function FileEditor({ projectId, fileId }: { projectId?: string; fileId?: string
   const lastSplitPct = useRef(50); // remember split before closing
 
   // Resizable split pane state
-  // Side by side on wide screens (editor % width); on phones the editor is on top (editor % height).
-  const mobile = useIsMobile();
-  const sideSplit = useLocalStorage(`${lsPrefix}:splitPct`, 25);
-  const stackedSplit = useLocalStorage(`${lsPrefix}:splitPctStacked`, 45);
-  const [splitPct, setSplitPct] = mobile ? stackedSplit : sideSplit;
+  // Side by side on wide screens (editor % width); two tabs on phones.
+  const [splitPct, setSplitPct] = useLocalStorage(`${lsPrefix}:splitPct`, 25);
   const isDragging = useRef(false);
   const containerRef = useRef<HTMLDivElement>(null);
 
@@ -411,15 +416,13 @@ function FileEditor({ projectId, fileId }: { projectId?: string; fileId?: string
   const startDrag = useCallback(() => {
     dividerCleanupRef.current?.();
     isDragging.current = true;
-    document.body.style.cursor = mobile ? 'row-resize' : 'col-resize';
+    document.body.style.cursor = 'col-resize';
     document.body.style.userSelect = 'none';
 
-    const onMove = (point: { clientX: number; clientY: number }) => {
+    const onMove = (point: { clientX: number }) => {
       if (!isDragging.current || !containerRef.current) return;
       const rect = containerRef.current.getBoundingClientRect();
-      const pct = mobile
-        ? ((point.clientY - rect.top) / rect.height) * 100
-        : ((point.clientX - rect.left) / rect.width) * 100;
+      const pct = ((point.clientX - rect.left) / rect.width) * 100;
       setSplitPct(Math.min(100 - MIN_PANE_PCT, Math.max(MIN_PANE_PCT, pct)));
     };
 
@@ -442,7 +445,7 @@ function FileEditor({ projectId, fileId }: { projectId?: string; fileId?: string
     window.addEventListener('mouseup', cleanup);
     window.addEventListener('touchmove', onTouchMove, { passive: false });
     window.addEventListener('touchend', cleanup);
-  }, [mobile, setSplitPct]);
+  }, [setSplitPct]);
 
   const onDividerMouseDown = useCallback((e: React.MouseEvent) => {
     e.preventDefault();
@@ -1079,12 +1082,30 @@ function FileEditor({ projectId, fileId }: { projectId?: string; fileId?: string
           </div>
         );
       })()}
+      {mobile && (
+        <div role="tablist" aria-label={tr('editor.phone_tabs')} style={{ display: 'flex', flexShrink: 0, background: t.bgSecondary, borderBottom: `1px solid ${t.border}` }}
+          onKeyDown={(e) => {
+            if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
+            e.preventDefault();
+            const next = phoneTab === 'code' ? 'diagram' : 'code';
+            setPhoneTab(next);
+            document.getElementById(`editor-tab-${next}`)?.focus();
+          }}>
+          {(['code', 'diagram'] as const).map((tab) => (
+            <button key={tab} type="button" role="tab" id={`editor-tab-${tab}`} aria-controls={`editor-${tab}`} aria-selected={phoneTab === tab} tabIndex={phoneTab === tab ? 0 : -1}
+              onClick={() => setPhoneTab(tab)}
+              style={{ flex: 1, minHeight: 44, border: 'none', borderBottom: `2px solid ${phoneTab === tab ? t.accent : 'transparent'}`, background: 'none', color: phoneTab === tab ? t.text : t.textSecondary, fontSize: 14, fontWeight: phoneTab === tab ? 600 : 400, fontFamily: 'inherit', cursor: 'pointer' }}>
+              {tr(`editor.phone_tab_${tab}`)}
+            </button>
+          ))}
+        </div>
+      )}
       {/* ── Main layout ─────────────────────────────────────────── */}
-      <div ref={containerRef} style={{ flex: 1, display: 'flex', flexDirection: mobile ? 'column' : 'row', overflow: 'hidden' }}>
+      <div ref={containerRef} style={{ flex: 1, display: 'flex', overflow: 'hidden', position: 'relative' }}>
           {/* Editor pane */}
-          <div style={{
+          <div {...phonePanel('code')} style={{
             ...(mobile
-              ? { height: editorOpen ? `${splitPct}%` : 0, transition: 'height 0.2s ease' }
+              ? phonePane('code')
               : { width: editorOpen ? `${splitPct}%` : 0, transition: 'width 0.2s ease' }),
             flexShrink: 0,
             overflow: 'hidden',
@@ -1182,10 +1203,8 @@ function FileEditor({ projectId, fileId }: { projectId?: string; fileId?: string
           </div>
 
           {/* Divider with toggle button */}
-          <div style={{
-            ...(mobile
-              ? { height: 30, flexDirection: 'row', justifyContent: 'center', borderTop: `1px solid ${t.border}`, borderBottom: `1px solid ${t.border}` }
-              : { width: 22, flexDirection: 'column', borderLeft: `1px solid ${t.border}`, borderRight: `1px solid ${t.border}` }),
+          {!mobile && <div style={{
+            width: 22, flexDirection: 'column', borderLeft: `1px solid ${t.border}`, borderRight: `1px solid ${t.border}`,
             flexShrink: 0,
             display: 'flex',
             alignItems: 'center',
@@ -1200,7 +1219,7 @@ function FileEditor({ projectId, fileId }: { projectId?: string; fileId?: string
                 onTouchStart={onDividerTouchStart}
                 style={{
                   position: 'absolute', inset: 0,
-                  cursor: mobile ? 'row-resize' : 'col-resize',
+                  cursor: 'col-resize',
                   touchAction: 'none',
                 }}
                 onMouseEnter={e => (e.currentTarget.style.background = '#007acc22')}
@@ -1221,10 +1240,10 @@ function FileEditor({ projectId, fileId }: { projectId?: string; fileId?: string
               title={editorOpen ? tr('editor.close_editor_title') : tr('editor.open_editor_title')}
               style={{
                 position: 'relative', zIndex: 2,
-                ...(mobile ? {} : { marginTop: 'auto', marginBottom: 'auto' }),
+                marginTop: 'auto', marginBottom: 'auto',
                 background: t.btnBg, border: 'none',
                 color: t.text, cursor: 'pointer',
-                width: mobile ? 64 : 18, height: mobile ? 26 : 32, borderRadius: 3,
+                width: 18, height: 32, borderRadius: 3,
                 fontSize: 12, display: 'flex', alignItems: 'center',
                 justifyContent: 'center', padding: 0,
                 lineHeight: 1,
@@ -1232,12 +1251,12 @@ function FileEditor({ projectId, fileId }: { projectId?: string; fileId?: string
               onMouseEnter={e => (e.currentTarget.style.background = t.statusBar)}
               onMouseLeave={e => (e.currentTarget.style.background = t.btnBg)}
             >
-              {mobile ? (editorOpen ? '\u25B2' : '\u25BC') : editorOpen ? '\u2039' : '\u203A'}
+              {editorOpen ? '\u2039' : '\u203A'}
             </button>
-          </div>
+          </div>}
 
           {/* Diagram pane: element panel + viewer + AI panel */}
-          <div style={{ flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column', overflow: 'hidden' }}>
+          <div {...phonePanel('diagram')} style={{ ...(mobile ? phonePane('diagram') : { flex: 1, minHeight: 0 }), display: 'flex', flexDirection: 'column', overflow: 'hidden' }}>
             {/* Diagram toolbar */}
             <div style={{
               display: 'flex', alignItems: 'center', gap: 8, padding: '3px 10px',
@@ -1404,7 +1423,10 @@ function FileEditor({ projectId, fileId }: { projectId?: string; fileId?: string
         <span style={{ opacity: 0.5 }}>|</span>
         {/* Error / warning badge — click to toggle debug panel */}
         <button
-          onClick={() => setDebugOpen(v => !v)}
+          onClick={() => {
+            // On phones the list of problems lies under the code.
+            if (mobile && phoneTab === 'diagram') { setPhoneTab('code'); setDebugOpen(true); } else setDebugOpen(v => !v);
+          }}
           style={{
             background: 'none', border: 'none', cursor: 'pointer', color: '#fff',
             display: 'flex', alignItems: 'center', gap: 6, padding: 0, fontSize: 12,
