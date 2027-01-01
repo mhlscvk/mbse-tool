@@ -12,7 +12,7 @@ import ShareDialog from '../components/Projects/ShareDialog.js';
 import { chooseDialog, confirmDialog, promptDialog } from '../components/ConfirmDialog.js';
 import { plmProjectUrl } from '../config/payanda.js';
 import { loadEditor, preloadEditorWhenIdle } from './lazy-pages.js';
-import type { OpenedPlanProject } from './NewPlanProjectPage.js';
+import type { OpenedProject } from './NewPlanProjectPage.js';
 import type { Project, SysMLFile, Startup, ProjectType, ProjectShareInvitation, ProjectShareAwaiting } from '@systemodel/shared-types';
 
 // ─── Context Menu ────────────────────────────────────────────────────────────
@@ -268,14 +268,18 @@ export default function ProjectsPage() {
     }
   };
 
-  // Coming from the plan form: open the project it made, or the one this plan already had.
+  // Coming from the plan form or a project's permanent address: open that project.
   useEffect(() => {
-    const opened = location.state as OpenedPlanProject | null;
+    const opened = location.state as OpenedProject | null;
     if (loading || !opened?.openProject) return;
     const project = findProject(projects, opened.openProject);
     if (project) {
       selectProject(project);
-      setNotice(tr(opened.created ? 'plan_project.created' : 'plan_project.existing', { name: project.name }));
+      if (opened.created !== undefined) setNotice(tr(opened.created ? 'plan_project.created' : 'plan_project.existing', { name: project.name }));
+    } else {
+      // Not in this list, e.g. an admin opening someone else's project.
+      api.projects.get(opened.openProject).then(selectProject)
+        .catch((e) => setError(e instanceof Error ? e.message : tr('projects.err_load_projects')));
     }
     navigate('.', { replace: true, state: null });
   }, [loading, location.state]);

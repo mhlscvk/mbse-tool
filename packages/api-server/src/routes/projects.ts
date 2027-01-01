@@ -9,6 +9,7 @@ import { generateProjectDisplayId, generateFileDisplayId, projectOwnerRef } from
 import { createProjectFromPlan, setPayandaLink } from '../extensions/routes.js';
 import { planDraftId } from '../config/schemas.js';
 import { projectUuid } from '../lib/sysml-uuid.js';
+import { findByApiId } from '../services/project-address.js';
 import * as shareOps from '../services/project-share-ops.js';
 
 const router: IRouter = Router();
@@ -209,6 +210,11 @@ router.post('/from-plan', asyncHandler(async (req: AuthRequest, res) => {
   const body = fromPlanSchema.parse(req.body);
   const project = await createProjectFromPlan(req.userId!, body.name, body.planDraft);
   res.status(project.created ? 201 : 200).json({ data: project });
+}));
+
+// Where a project's permanent address leads: the project and its main file (fileId null: undecided)
+router.get('/by-api-id/:apiId', asyncHandler(async (req: AuthRequest, res) => {
+  res.json({ data: await findByApiId(req.params.apiId, req.userId!, req.userRole) });
 }));
 
 // Get single project (own, system, or startup member)

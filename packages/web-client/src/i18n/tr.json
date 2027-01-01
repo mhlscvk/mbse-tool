@@ -786,6 +786,12 @@
     "start_over": "Baştan başla",
     "go_to_projects": "Projelere git"
   },
+  "project_address": {
+    "opening": "Proje açılıyor…",
+    "not_found": "Bu adreste açabileceğin bir proje yok. Proje silinmiş olabilir ya da seninle paylaşılmamıştır.",
+    "retry": "Tekrar dene",
+    "to_projects": "Projelere git"
+  },
   "plan_project": {
     "title": "Plandan yeni proje",
     "explain": "Buraya proje adı ve plan taslağı taşıyan bir bağlantıyla geldin. Henüz hiçbir şey oluşturulmadı. Oluşturursan proje kişisel projelerin arasında açılır ve Payanda'ya bağlanır; Payanda onu Systemodel'de okuyabilen kişilere gösterir.",

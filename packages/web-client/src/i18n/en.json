@@ -786,6 +786,12 @@
     "start_over": "Start Over",
     "go_to_projects": "Go to Projects"
   },
+  "project_address": {
+    "opening": "Opening the project…",
+    "not_found": "There is no project you can open at this address. It may have been deleted, or it is not shared with you.",
+    "retry": "Try again",
+    "to_projects": "Go to projects"
+  },
   "plan_project": {
     "title": "New project from a plan",
     "explain": "A link brought you here with a project name and a plan draft. Nothing has been created yet. If you create it, the project opens among your personal projects and is linked to Payanda, which shows it to the people who can read it in Systemodel.",

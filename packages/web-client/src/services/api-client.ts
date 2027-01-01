@@ -114,6 +114,9 @@ export const api = {
         method: 'POST', body: JSON.stringify({ name, planDraft }),
       }),
     get: (id: string) => request<import('@systemodel/shared-types').Project>(`/projects/${id}`),
+    /** The project with this SysML v2 API id and its main file; `fileId: null`: undecided. */
+    byApiId: (apiId: string) =>
+      request<{ projectId: string; fileId: string | null }>(`/projects/by-api-id/${encodeURIComponent(apiId)}`),
     rename: (id: string, name: string, description?: string) =>
       request<import('@systemodel/shared-types').Project>(`/projects/${id}`, {
         method: 'PATCH', body: JSON.stringify({ name, description }),

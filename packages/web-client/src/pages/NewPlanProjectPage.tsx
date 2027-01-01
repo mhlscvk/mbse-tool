@@ -11,8 +11,8 @@ import { useAuthStore } from '../store/auth.js';
 import { useTheme } from '../store/theme.js';
 import { PROJECT_NAME_MAX, readPlanLink } from '../utils/plan-link.js';
 
-/** Handed to the projects page, which selects the project and says which of the two happened. */
-export interface OpenedPlanProject { openProject: string; created: boolean }
+/** Handed to the projects page, which selects the project; from a plan it also says which of the two happened. */
+export interface OpenedProject { openProject: string; created?: boolean }
 
 export default function NewPlanProjectPage() {
   const t = useTheme();
@@ -40,7 +40,7 @@ export default function NewPlanProjectPage() {
     setError('');
     try {
       const project = await api.projects.createFromPlan(name.trim(), link.planDraft);
-      const state: OpenedPlanProject = { openProject: project.id, created: project.created };
+      const state: OpenedProject = { openProject: project.id, created: project.created };
       navigate('/projects', { replace: true, state });
     } catch (err) {
       setError(err instanceof Error ? err.message : tr('projects.err_create_project'));

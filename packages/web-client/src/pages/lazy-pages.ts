@@ -6,6 +6,7 @@ export const loadTraining = () => import('./TrainingPage.js');
 export const loadSettings = () => import('./SettingsPage.js');
 export const loadOAuthConsent = () => import('./OAuthConsentPage.js');
 export const loadNewPlanProject = () => import('./NewPlanProjectPage.js');
+export const loadOpenByApiId = () => import('./OpenByApiIdPage.js');
 
 /** Fetch the editor while the browser is idle; skipped when the user asked to save data. */
 export function preloadEditorWhenIdle(): () => void {

@@ -26,6 +26,17 @@ Authentication: `Authorization: Bearer <token>`, using either a session JWT or a
 - **Errors:** errors use the standard shape `{"@type": "Error", "description": "…"}`.
 - **Other methods:** any method other than GET returns `405`.
 
+## Address of a project
+
+Another tool that knows a project by its `@id` can link the user to it:
+
+`https://systemodel.com/projects/by-api-id/<projectId>`
+
+- **Permanent:** the `@id` never changes, so the address stays valid when the project or its files are renamed.
+- **What opens:** the project's main file in the editor. That is its only file; with several files, the only one named like the project (case, accents, spaces and punctuation are ignored: `Kapı Zili` matches `KapiZili.sysml`). A `PayandaCore.sysml` in the project does not count. Otherwise there is no main file, and the projects page opens with the project selected.
+- **Access:** the user signs in if needed and comes back to the address. The usual project permissions apply. An unknown id, a malformed one and a project the user cannot read all give the same message.
+- **Behind it:** `GET /api/projects/by-api-id/<projectId>` with a user session answers `{"data": {"projectId": "…", "fileId": "…"}}`, with Systemodel's own ids and `fileId: null` when there is no main file, or `404`. It is part of the web app, not of this API.
+
 ## Projects opened from a plan draft
 
 A platform that plans a project before it exists can send the user here to open it, and find the new project afterwards.
