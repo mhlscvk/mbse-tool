@@ -31,10 +31,14 @@ export function serverMessage(body: ErrorBody | null, status: number, signedIn =
   return { text: own ?? `Request failed: ${status}`, known: false };
 }
 
-/** What to show when no answer came: the browser's own error ("Failed to fetch") is English and says little. */
+/**
+ * What to show when no answer came: the browser's own error ("Failed to fetch") is English and says little.
+ * Give it only what a request threw: a TypeError of our own code is not a lost connection. A cancelled request
+ * (AbortError) is not a timeout either and gets no text; our time limit aborts with a TimeoutError.
+ */
 export function noAnswerMessage(err: unknown): string | null {
   const name = (err as { name?: string } | null)?.name;
-  const key = name === 'AbortError' || name === 'TimeoutError' ? 'errors.Timeout'
+  const key = name === 'TimeoutError' ? 'errors.Timeout'
     : name === 'TypeError' ? 'errors.Network'
       : name === 'SyntaxError' ? 'errors.Unavailable' : null;
   return key && i18n.exists(key) ? i18n.t(key) : null;

@@ -19,6 +19,12 @@ export class ApiError extends Error {
   }
 }
 
+/** An error of the request itself, in words; anything our own code throws stays what it is. */
+function inWords(err: unknown): never {
+  const text = noAnswerMessage(err);
+  throw text ? new ApiError('Network', text, 0, undefined, true) : err;
+}
+
 async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
   const token = useAuthStore.getState().token;
   const headers: Record<string, string> = {
@@ -29,17 +35,17 @@ async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
 
   // Timeout via AbortController
   const controller = new AbortController();
-  const timeoutId = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
+  const timeoutId = setTimeout(() => controller.abort(new DOMException('No answer in time', 'TimeoutError')), REQUEST_TIMEOUT_MS);
 
   try {
     const res = await fetch(`${BASE_URL}${path}`, {
       ...options,
       headers,
       signal: controller.signal,
-    });
+    }).catch(inWords);
 
     // 204 No Content (deletes) has no body to parse.
-    const json = res.status === 204 ? {} : res.ok ? await res.json() : await res.json().catch(() => ({}));
+    const json = res.status === 204 ? {} : res.ok ? await res.json().catch(inWords) : await res.json().catch(() => ({}));
 
     if (!res.ok) {
       // Auto-logout on expired/invalid token (use store flag to prevent multiple redirects)
@@ -60,9 +66,6 @@ async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
       throw new ApiError(code, text, res.status, json.currentVersion, known);
     }
     return json.data as T;
-  } catch (err) {
-    const text = err instanceof ApiError ? null : noAnswerMessage(err);
-    throw text ? new ApiError('Network', text, 0, undefined, true) : err;
   } finally {
     clearTimeout(timeoutId);
   }

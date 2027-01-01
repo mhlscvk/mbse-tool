@@ -61,13 +61,32 @@ describe('messages of the server in the language of the user', () => {
 
   it.each([
     ['no connection', new TypeError('Failed to fetch'), 'Network'],
-    ['no answer in time', new DOMException('signal is aborted without reason', 'AbortError'), 'Timeout'],
+    ['no answer in time', new DOMException('No answer in time', 'TimeoutError'), 'Timeout'],
   ] as const)('%s: said in both languages', async (_name, thrown, key) => {
     vi.stubGlobal('fetch', async () => { throw thrown; });
     expect(await refused()).toMatchObject({ message: tr.errors[key], status: 0, translated: true });
     await i18n.changeLanguage('en');
     expect((await refused()).message).toBe(en.errors[key]);
     expect(await streamChat({ provider: 'anthropic', messages: [] }).next()).toMatchObject({ value: { type: 'error', message: en.errors[key] } });
+  });
+
+  it('our own time limit is the one that says "in time"', async () => {
+    vi.useFakeTimers();
+    try {
+      vi.stubGlobal('fetch', (_url: string, { signal }: RequestInit) => new Promise((_, reject) => signal!.addEventListener('abort', () => reject(signal!.reason))));
+      const error = refused();
+      await vi.advanceTimersByTimeAsync(30_000);
+      expect((await error).message).toBe(tr.errors.Timeout);
+    } finally { vi.useRealTimers(); }
+  });
+
+  it('a cancelled request and an error of our own code are not called a lost connection', async () => {
+    const cancelled = new DOMException('cancelled', 'AbortError');
+    vi.stubGlobal('fetch', async () => { throw cancelled; });
+    expect(await refused()).toBe(cancelled);
+    answer(200, null); // `json.data` of null: our TypeError
+    expect(await refused()).toMatchObject({ name: 'TypeError' });
+    expect((await refused()).message).not.toBe(tr.errors.Network);
   });
 
   it('the chat says so when the connection breaks in the middle of an answer', async () => {
