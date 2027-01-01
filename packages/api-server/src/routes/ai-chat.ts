@@ -1,8 +1,10 @@
+import { inputError } from '../lib/input-error.js';
 import { Router, type IRouter } from 'express';
 import { z } from 'zod';
 import { requireAuth, type AuthRequest } from '../middleware/auth.js';
 import { createProvider, type ChatMessage } from '../ai/providers.js';
-import { executeToolCall } from '../ai/tools.js';
+import { executeToolCall, type SeenVersions } from '../ai/tools.js';
+import { contentVersion } from '../lib/content-version.js';
 import { SYSTEM_PROMPT } from '../ai/system-prompt.js';
 import { decryptApiKey } from '../ai/encryption.js';
 import { prisma } from '../db.js';
@@ -117,9 +119,14 @@ const chatSchema = z.object({
 router.post('/chat', requireAuth, async (req: AuthRequest, res) => {
   const userId = req.userId!;
 
+  // The user pressed stop or left: end the provider's stream and start no further tool call. A tool call that is
+  // already running finishes, so a file is saved whole or not at all.
+  const stop = new AbortController();
+  res.on('close', () => { if (!res.writableEnded) stop.abort(); });
+
   const parsed = chatSchema.safeParse(req.body);
   if (!parsed.success) {
-    res.status(400).json({ error: 'Validation failed', message: parsed.error.issues[0]?.message ?? 'Invalid request' });
+    res.status(400).json({ error: 'Validation failed', message: parsed.error.issues[0]?.message ?? 'Invalid request', ...inputError(parsed.error.issues) });
     return;
   }
 
@@ -140,7 +147,7 @@ router.post('/chat', requireAuth, async (req: AuthRequest, res) => {
       apiKey = decryptApiKey(storedKey.encryptedKey, storedKey.iv, storedKey.authTag);
       actualModel = model ?? storedKey.model;
     } catch {
-      res.status(500).json({ error: 'Failed to decrypt API key — please re-save your key in Settings' });
+      res.status(500).json({ error: 'Failed to decrypt API key — please re-save your key in Settings', messageCode: 'ai_key_unreadable' });
       return;
     }
   } else if (process.env.ANTHROPIC_API_KEY && providerName === 'anthropic') {
@@ -152,6 +159,8 @@ router.post('/chat', requireAuth, async (req: AuthRequest, res) => {
       res.status(429).json({
         error: 'Free tier limit reached',
         message: `You have used all ${FREE_MONTHLY_LIMIT} free messages this month. Add your own API key in Settings for unlimited access. Resets ${periodEnd.toISOString().slice(0, 10)}.`,
+        messageCode: 'ai_free_limit',
+        messageParams: { max: FREE_MONTHLY_LIMIT, date: periodEnd.toISOString().slice(0, 10) },
       });
       return;
     }
@@ -162,6 +171,7 @@ router.post('/chat', requireAuth, async (req: AuthRequest, res) => {
     res.status(400).json({
       error: 'No API key',
       message: 'Add your AI provider API key in Settings to use the chat.',
+      messageCode: 'ai_key_missing',
     });
     return;
   }
@@ -174,6 +184,7 @@ router.post('/chat', requireAuth, async (req: AuthRequest, res) => {
   res.flushHeaders();
 
   const send = (event: string, data: unknown) => {
+    if (stop.signal.aborted) return;
     res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     if (typeof (res as any).flush === 'function') (res as any).flush();
@@ -231,6 +242,10 @@ router.post('/chat', requireAuth, async (req: AuthRequest, res) => {
       content: m.content,
     }));
 
+    // The model edits the text it was given: the file as the editor shows it, later as read_file returned it
+    const seen: SeenVersions = new Map();
+    if (context?.fileId && context.fileContent != null) seen.set(context.fileId, contentVersion(context.fileContent));
+
     // Tool call loop (free tier gets fewer rounds to limit token consumption)
     const maxRounds = isFreeTier ? MAX_FREE_TIER_TOOL_ROUNDS : MAX_TOOL_ROUNDS;
     let totalInputTokens = 0;
@@ -238,8 +253,10 @@ router.post('/chat', requireAuth, async (req: AuthRequest, res) => {
 
     for (let round = 0; round < maxRounds; round++) {
       let assistantText = '';
+      stop.signal.throwIfAborted();
 
-      for await (const event of aiProvider.streamChat(system, conversation)) {
+      for await (const event of aiProvider.streamChat(system, conversation, stop.signal)) {
+        stop.signal.throwIfAborted();
         if (event.type === 'text_delta') {
           assistantText += event.text;
           fullAssistantText += event.text;
@@ -250,8 +267,9 @@ router.post('/chat', requireAuth, async (req: AuthRequest, res) => {
           conversation.push({ role: 'assistant', content: assistantText, toolCalls: event.calls });
 
           for (const call of event.calls) {
+            stop.signal.throwIfAborted();
             send('tool_call', { id: call.id, name: call.name, args: call.args });
-            const result = await executeToolCall(userId, call.name, call.args, req.userRole);
+            const result = await executeToolCall(userId, call.name, call.args, req.userRole, seen);
             send('tool_result', { id: call.id, name: call.name, result: result.result, isError: result.isError });
             collectedToolCalls.push({ name: call.name, args: call.args, result: result.result, isError: result.isError });
             conversation.push({
@@ -279,6 +297,7 @@ router.post('/chat', requireAuth, async (req: AuthRequest, res) => {
         }
       }
 
+      stop.signal.throwIfAborted(); // some SDKs end an aborted stream without an error
       if (conversation[conversation.length - 1]?.role !== 'tool_result') {
         await saveHistory();
         send('done', { isFreeTier, usage: { inputTokens: totalInputTokens, outputTokens: totalOutputTokens } });
@@ -291,6 +310,11 @@ router.post('/chat', requireAuth, async (req: AuthRequest, res) => {
     await saveHistory();
     send('done', { isFreeTier, usage: { inputTokens: totalInputTokens, outputTokens: totalOutputTokens } });
   } catch (err) {
+    if (stop.signal.aborted) {
+      // What had arrived stays in the chat; nobody is left to read an error.
+      if (fullAssistantText || collectedToolCalls.length > 0) await saveHistory();
+      return;
+    }
     let msg = 'AI request failed';
     if (err instanceof Error) {
       msg = err.message;

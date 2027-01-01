@@ -1,6 +1,8 @@
 import * as fileOps from '../services/file-ops.js';
 import { prisma } from '../db.js';
 import { assertProjectAccess } from '../lib/auth-helpers.js';
+import { contentVersion } from '../lib/content-version.js';
+import { AppError } from '../lib/errors.js';
 import { sharedProjectsFor } from '../services/project-share-ops.js';
 
 /** Canonical tool definitions — provider-agnostic JSON Schema format */
@@ -70,8 +72,11 @@ export const AI_TOOLS = [
   },
 ];
 
+/** File id → the version the model has seen in this chat request; a write on another version is refused. */
+export type SeenVersions = Map<string, string>;
+
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
-export async function executeToolCall(userId: string, toolName: string, args: Record<string, any>, userRole?: string): Promise<{ result: string; isError: boolean }> {
+export async function executeToolCall(userId: string, toolName: string, args: Record<string, any>, userRole?: string, seen: SeenVersions = new Map()): Promise<{ result: string; isError: boolean }> {
   try {
     switch (toolName) {
       case 'list_projects': {
@@ -124,6 +129,7 @@ export async function executeToolCall(userId: string, toolName: string, args: Re
 
       case 'read_file': {
         const file = await fileOps.readFileWithAccessCheck(args.fileId, userId, userRole);
+        seen.set(file.id, contentVersion(file.content));
         const lines = file.content.split('\n');
         const numbered = lines.map((l: string, i: number) => `${String(i + 1).padStart(4, ' ')} | ${l}`).join('\n');
         return { result: `File: ${file.name} (${lines.length} lines)\n\n${numbered}`, isError: false };
@@ -131,16 +137,19 @@ export async function executeToolCall(userId: string, toolName: string, args: Re
 
       case 'update_file': {
         await fileOps.readFileWithWriteCheck(args.fileId, userId, userRole);
-        const updated = await fileOps.updateFileContent(args.fileId, args.content as string, userId, 'ai_chat');
+        const updated = await fileOps.updateFileContent(args.fileId, args.content as string, userId, 'ai_chat', seen.get(args.fileId));
+        seen.set(args.fileId, contentVersion(args.content as string));
         return { result: `File "${updated.name}" updated (${updated.size} bytes)`, isError: false };
       }
 
       case 'apply_edit': {
-        const { error } = await fileOps.applyEdit(
+        const { error, version } = await fileOps.applyEdit(
           args.fileId, args.startLine, args.startColumn,
           args.endLine, args.endColumn, args.newText, userId, 'ai_chat', userRole,
+          { baseVersion: seen.get(args.fileId) },
         );
         if (error) return { result: error, isError: true };
+        if (version) seen.set(args.fileId, version);
         return { result: 'Edit applied successfully', isError: false };
       }
 
@@ -156,6 +165,9 @@ export async function executeToolCall(userId: string, toolName: string, args: Re
         return { result: `Unknown tool: ${toolName}`, isError: true };
     }
   } catch (err) {
+    if (err instanceof AppError && err.status === 409) {
+      return { result: 'Error: The file has changed since you read it; nothing was saved. Read it again with read_file, then make the change on the new content', isError: true };
+    }
     return { result: `Tool error: ${err instanceof Error ? err.message : String(err)}`, isError: true };
   }
 }

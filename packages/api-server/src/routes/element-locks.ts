@@ -60,7 +60,7 @@ router.delete('/files/:fileId/locks/:elementName/force', asyncHandler(async (req
   const access = await assertProjectAccess(req.params.projectId, req.userId!, req.userRole);
   if (!access.allowed) throw NotFound('Project');
   if (!isAdmin(req.userRole) && access.startupRole !== 'STARTUP_ADMIN') {
-    throw Forbidden('Only admins can force check-in');
+    throw Forbidden('Only admins can force check-in', 'force_check_in_admin_only');
   }
   const elementName = decodeURIComponent(req.params.elementName);
   const result = await lockOps.forceCheckIn(req.params.fileId, req.params.projectId, elementName, req.userId!);

@@ -6,15 +6,18 @@ import { useI18nStore } from './store/i18n.js';
 import { SUPPORTED_LANGUAGES, type SupportedLanguage } from './i18n/index.js';
 import ErrorBoundary from './components/ErrorBoundary.js';
 import BugReportButton from './components/BugReportButton.js';
+import { ConfirmDialogHost } from './components/ConfirmDialog.js';
 import LoginPage from './pages/LoginPage.js';
 import ProjectsPage from './pages/ProjectsPage.js';
 import LandingPage from './pages/LandingPage.js';
-import { loadEditor, loadOAuthConsent, loadSettings, loadTraining } from './pages/lazy-pages.js';
+import { loadEditor, loadNewPlanProject, loadOAuthConsent, loadOpenByApiId, loadSettings, loadTraining } from './pages/lazy-pages.js';
 
 const EditorPage = lazy(loadEditor);
 const TrainingPage = lazy(loadTraining);
 const SettingsPage = lazy(loadSettings);
 const OAuthConsentPage = lazy(loadOAuthConsent);
+const NewPlanProjectPage = lazy(loadNewPlanProject);
+const OpenByApiIdPage = lazy(loadOpenByApiId);
 
 function PageLoading() {
   const { t } = useTranslation();
@@ -54,6 +57,10 @@ export default function App() {
           <Route path="/" element={<LandingPage />} />
           <Route path="/login" element={<LoginPage />} />
           <Route path="/projects" element={<ProtectedRoute><ProjectsPage /></ProtectedRoute>} />
+          {/* Form opened by a plan's link; handles its own sign-in redirect (keeps ?name=&plan_draft=) */}
+          <Route path="/projects/new" element={<NewPlanProjectPage />} />
+          {/* Permanent address other tools link to; handles its own sign-in redirect */}
+          <Route path="/projects/by-api-id/:apiId" element={<OpenByApiIdPage />} />
           <Route path="/projects/:projectId/files/:fileId" element={<ProtectedRoute><EditorPage /></ProtectedRoute>} />
           <Route path="/settings" element={<ProtectedRoute><SettingsPage /></ProtectedRoute>} />
           <Route path="/training" element={<TrainingPage />} />
@@ -63,6 +70,7 @@ export default function App() {
         </Routes>
         </Suspense>
         <AuthenticatedBugButton />
+        <ConfirmDialogHost />
       </BrowserRouter>
     </ErrorBoundary>
   );

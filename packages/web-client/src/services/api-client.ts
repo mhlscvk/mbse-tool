@@ -1,20 +1,33 @@
 import { useAuthStore } from '../store/auth.js';
+import { noAnswerMessage, serverMessage } from '../utils/server-message.js';
 
 const BASE_URL = '/api';
 const REQUEST_TIMEOUT_MS = 30_000;
+/** A read refused for too many requests is sent once more when the server asks for a wait no longer than this. */
+const RETRY_MAX_WAIT_S = 10;
 
 export class ApiError extends Error {
   constructor(
     public readonly code: string,
     message: string,
     public readonly status: number,
+    /** 409 of a file save: the version the file has now. */
+    public readonly currentVersion?: string,
+    /** `message` is our own text in the user's language, not the server's. */
+    public readonly translated = false,
   ) {
     super(message);
     this.name = 'ApiError';
   }
 }
 
-async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
+/** An error of the request itself, in words; anything our own code throws stays what it is. */
+function inWords(err: unknown): never {
+  const text = noAnswerMessage(err);
+  throw text ? new ApiError('Network', text, 0, undefined, true) : err;
+}
+
+async function request<T>(path: string, options: RequestInit = {}, retry = true): Promise<T> {
   const token = useAuthStore.getState().token;
   const headers: Record<string, string> = {
     'Content-Type': 'application/json',
@@ -24,19 +37,24 @@ async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
 
   // Timeout via AbortController
   const controller = new AbortController();
-  const timeoutId = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
+  const timeoutId = setTimeout(() => controller.abort(new DOMException('No answer in time', 'TimeoutError')), REQUEST_TIMEOUT_MS);
 
   try {
     const res = await fetch(`${BASE_URL}${path}`, {
       ...options,
       headers,
       signal: controller.signal,
-    });
+    }).catch(inWords);
 
     // 204 No Content (deletes) has no body to parse.
-    const json = res.status === 204 ? {} : await res.json();
+    const json = res.status === 204 ? {} : res.ok ? await res.json().catch(inWords) : await res.json().catch(() => ({}));
 
     if (!res.ok) {
+      const wait = Number(res.headers.get('Retry-After') ?? NaN);
+      if (res.status === 429 && retry && !options.method && wait <= RETRY_MAX_WAIT_S) {
+        await new Promise((r) => setTimeout(r, wait * 1000));
+        return await request<T>(path, options, false);
+      }
       // Auto-logout on expired/invalid token (use store flag to prevent multiple redirects)
       if (res.status === 401 && token) {
         const store = useAuthStore.getState();
@@ -51,7 +69,8 @@ async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
       // map to a stable translation key in errors.* namespace.
       const rawCode = (json.error as string | undefined) ?? `Status${res.status}`;
       const code = rawCode.replace(/\s+/g, '');
-      throw new ApiError(code, json.message ?? `Request failed: ${res.status}`, res.status);
+      const { text, known } = serverMessage(json, res.status, !!token);
+      throw new ApiError(code, text, res.status, json.currentVersion, known);
     }
     return json.data as T;
   } finally {
@@ -96,7 +115,15 @@ export const api = {
       request<import('@systemodel/shared-types').Project>('/projects', {
         method: 'POST', body: JSON.stringify({ name, description, parentId, projectType, startupId }),
       }),
+    /** Personal project of a plan draft, linked as its link says; `created: false`: this draft already had one. */
+    createFromPlan: (name: string, planDraft: string) =>
+      request<{ id: string; created: boolean }>('/projects/from-plan', {
+        method: 'POST', body: JSON.stringify({ name, planDraft }),
+      }),
     get: (id: string) => request<import('@systemodel/shared-types').Project>(`/projects/${id}`),
+    /** The project with this SysML v2 API id and its main file; `fileId: null`: undecided. */
+    byApiId: (apiId: string) =>
+      request<{ projectId: string; fileId: string | null }>(`/projects/by-api-id/${encodeURIComponent(apiId)}`),
     rename: (id: string, name: string, description?: string) =>
       request<import('@systemodel/shared-types').Project>(`/projects/${id}`, {
         method: 'PATCH', body: JSON.stringify({ name, description }),
@@ -144,15 +171,19 @@ export const api = {
   files: {
     list: (projectId: string) =>
       request<import('@systemodel/shared-types').SysMLFile[]>(`/projects/${projectId}/files`),
+    /** The project's other files with their text. */
+    context: (projectId: string, fileId: string) =>
+      request<{ name: string; content: string }[]>(`/projects/${projectId}/files/context/${fileId}`),
     create: (projectId: string, name: string, content: string) =>
       request<import('@systemodel/shared-types').SysMLFile>(`/projects/${projectId}/files`, {
         method: 'POST', body: JSON.stringify({ name, content }),
       }),
     get: (projectId: string, fileId: string) =>
       request<import('@systemodel/shared-types').SysMLFile>(`/projects/${projectId}/files/${fileId}`),
-    update: (projectId: string, fileId: string, content: string) =>
+    /** Refused with a 409 when the file no longer has `baseVersion`. */
+    update: (projectId: string, fileId: string, content: string, baseVersion?: string) =>
       request<import('@systemodel/shared-types').SysMLFile>(`/projects/${projectId}/files/${fileId}`, {
-        method: 'PUT', body: JSON.stringify({ content }),
+        method: 'PUT', body: JSON.stringify({ content, baseVersion }),
       }),
     /** Checks the part numbers of the saved file; only warns, a save never depends on it. */
     partNumbers: (projectId: string, fileId: string) =>
@@ -294,11 +325,9 @@ export const api = {
       ),
   },
   notifications: {
-    list: (unread?: boolean) =>
-      request<import('@systemodel/shared-types').LockNotification[]>(
-        `/notifications${unread ? '?unread=true' : ''}`,
-      ),
-    unreadCount: () => request<{ count: number }>('/notifications/unread-count'),
+    /** The latest ones and how many are unread in all. */
+    summary: () =>
+      request<{ notifications: import('@systemodel/shared-types').LockNotification[]; unread: number }>('/notifications/summary'),
     create: (elementName: string, fileId: string) =>
       request<import('@systemodel/shared-types').LockNotification>('/notifications', {
         method: 'POST', body: JSON.stringify({ elementName, fileId }),

@@ -1,5 +1,5 @@
 import { describe, it, expect, afterEach, vi } from 'vitest';
-import { render, cleanup, fireEvent, waitFor } from '@testing-library/react';
+import { render, cleanup, fireEvent, screen, waitFor } from '@testing-library/react';
 import type { SModelRoot } from '@systemodel/shared-types';
 import DiagramViewer from './DiagramViewer';
 import { mockNode } from '../../test-utils/mock-model';
@@ -37,24 +37,28 @@ function modelWithTypeEdge(): SModelRoot {
 }
 
 const edgeHits = (c: HTMLElement) => c.querySelectorAll('path[stroke="transparent"]').length;
-const toggle = (c: HTMLElement) => c.querySelector('button[title="Show the lines from each usage to its type"]') as HTMLElement | null;
+const openSettings = () => fireEvent.click(screen.getByRole('button', { name: 'View settings' }));
+const toggle = () => screen.queryByRole('checkbox', { name: /^Type links/ });
 
 describe('DiagramViewer type links (nested view)', () => {
   it('hides usage-to-type edges by default and shows them after the toggle', async () => {
     const { container } = render(<DiagramViewer model={modelWithTypeEdge()} viewMode="nested" />);
     await waitFor(() => expect(edgeHits(container)).toBe(1));
-    fireEvent.click(toggle(container)!);
+    openSettings();
+    expect(toggle()).not.toBeChecked();
+    fireEvent.click(toggle()!);
     await waitFor(() => expect(edgeHits(container)).toBe(2));
-    fireEvent.click(container.querySelector('button[title="Hide the lines from each usage to its type (the type is already written in the box)"]')!);
+    fireEvent.click(toggle()!);
     await waitFor(() => expect(edgeHits(container)).toBe(1));
   });
 
   it('hides type edges and other relations in the tree view until the button', async () => {
     const { container } = render(<DiagramViewer model={modelWithTypeEdge()} viewMode="tree" />);
     await waitFor(() => expect(edgeHits(container)).toBe(0));
-    expect(toggle(container)).toBeNull();
-    fireEvent.click(container.querySelector('button[title="Show all relation lines"]')!);
+    openSettings();
+    expect(toggle()).toBeNull();
+    fireEvent.click(screen.getByRole('checkbox', { name: /^Relation lines/ }));
     await waitFor(() => expect(edgeHits(container)).toBe(2));
-    expect(toggle(container)).toBeNull();
+    expect(toggle()).toBeNull();
   });
 });

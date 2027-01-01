@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { useTranslation } from 'react-i18next';
-import type { TrainingTask, ValidationResult } from '../../training/tasks.js';
+import type { TrainingTask } from '../../training/tasks.js';
 import { useTheme } from '../../store/theme.js';
 
 // ─── Mini markdown renderer: **bold** and `code` ─────────────────────────────
@@ -54,17 +54,17 @@ interface TaskCardProps {
   task: TrainingTask;
   taskIndex: number;
   totalTasks: number;
-  onValidate: () => void;
   onNext: () => void;
   onPrev: () => void;
-  lastResult: ValidationResult | null;
+  solutionOpen: boolean;
+  onToggleSolution: () => void;
   isCompleted: boolean;
   canGoNext: boolean;
   canGoPrev: boolean;
 }
 
 export default function TaskCard({
-  task, taskIndex, totalTasks, onValidate, onNext, onPrev, lastResult,
+  task, taskIndex, totalTasks, onNext, onPrev, solutionOpen, onToggleSolution,
   isCompleted, canGoNext, canGoPrev,
 }: TaskCardProps) {
   const t = useTheme();
@@ -75,8 +75,6 @@ export default function TaskCard({
   useEffect(() => {
     setShowHint(false);
   }, [task.id]);
-
-  const isLast = taskIndex + 1 >= totalTasks;
 
   const navBtnBase: React.CSSProperties = {
     background: t.btnBg, border: `1px solid ${t.border}`,
@@ -122,7 +120,8 @@ export default function TaskCard({
       {/* Prev / Next navigation */}
       <div style={{ display: 'flex', gap: 6 }}>
         <button
-          onClick={canGoPrev ? onPrev : undefined}
+          onClick={onPrev}
+          disabled={!canGoPrev}
           style={canGoPrev ? navBtnBase : navBtnDisabled}
           onMouseEnter={(e) => {
             if (canGoPrev) (e.currentTarget as HTMLButtonElement).style.background = t.btnBgHover;
@@ -134,7 +133,8 @@ export default function TaskCard({
           {tr('training_ui.btn_prev')}
         </button>
         <button
-          onClick={canGoNext ? onNext : undefined}
+          onClick={onNext}
+          disabled={!canGoNext}
           style={canGoNext ? navBtnBase : navBtnDisabled}
           onMouseEnter={(e) => {
             if (canGoNext) (e.currentTarget as HTMLButtonElement).style.background = t.btnBgHover;
@@ -149,7 +149,7 @@ export default function TaskCard({
 
       {/* Instruction */}
       <div style={{
-        fontSize: 12, color: t.text, lineHeight: 1.65,
+        fontSize: 13, color: t.text, lineHeight: 1.6,
         borderLeft: `2px solid ${t.border}`, paddingLeft: 10,
       }}>
         {renderText(task.instruction, t)}
@@ -157,7 +157,7 @@ export default function TaskCard({
 
       {/* Concept box */}
       <div style={{
-        fontSize: 11, background: t.bgTertiary,
+        fontSize: 12, background: t.bgTertiary,
         border: `1px solid ${t.border}`, borderRadius: 4,
         padding: '8px 10px',
       }}>
@@ -169,60 +169,19 @@ export default function TaskCard({
         </div>
       </div>
 
-      <div style={{ flex: 1 }} />
-
-      {/* Hint */}
-      {!showHint ? (
-        <button
-          onClick={() => setShowHint(true)}
-          style={{
-            background: 'none', border: `1px solid ${t.border}`,
-            borderRadius: 3, color: t.textDim, fontSize: 11,
-            padding: '4px 8px', cursor: 'pointer', textAlign: 'left',
-          }}
-          onMouseEnter={(e) => { (e.currentTarget as HTMLButtonElement).style.borderColor = t.textSecondary; }}
-          onMouseLeave={(e) => { (e.currentTarget as HTMLButtonElement).style.borderColor = t.border; }}
-        >
-          {tr('training_ui.btn_show_hint')}
+      {/* Help, only when asked for */}
+      <div style={{ display: 'flex', gap: 6 }}>
+        <button type="button" aria-expanded={showHint} onClick={() => setShowHint((v) => !v)} style={navBtnBase}>
+          {tr(showHint ? 'training_ui.btn_hide_hint' : 'training_ui.btn_show_hint')}
         </button>
-      ) : (
-        <div style={{
-          background: '#f0f8f0',
-          border: '1px solid #a0d0a0',
-          borderRadius: 4, padding: '7px 10px',
-          fontSize: 11, color: '#2a6a2a', lineHeight: 1.5,
-        }}>
-          <span style={{ opacity: 0.7 }}>{tr('training_ui.hint_prefix')} </span>{task.hint}
+        <button type="button" aria-expanded={solutionOpen} onClick={onToggleSolution} style={navBtnBase}>
+          {tr(solutionOpen ? 'training_ui.btn_hide_solution' : 'training_ui.btn_show_solution')}
+        </button>
+      </div>
+      {showHint && (
+        <div style={{ background: '#f0f8f0', border: '1px solid #a0d0a0', borderRadius: 4, padding: '7px 10px', fontSize: 12, color: '#2a6a2a', lineHeight: 1.5 }}>
+          {renderText(task.hint, t)}
         </div>
-      )}
-
-      {/* Action buttons */}
-      {lastResult?.passed ? (
-        <button
-          onClick={onNext}
-          style={{
-            background: '#0a6e37', border: 'none', borderRadius: 4,
-            color: '#fff', fontSize: 13, fontWeight: 600,
-            padding: '9px 16px', cursor: 'pointer', width: '100%',
-          }}
-          onMouseEnter={(e) => { (e.currentTarget as HTMLButtonElement).style.background = '#0d8a45'; }}
-          onMouseLeave={(e) => { (e.currentTarget as HTMLButtonElement).style.background = '#0a6e37'; }}
-        >
-          {isLast ? tr('training_ui.btn_complete_training') : tr('training_ui.btn_next_task')}
-        </button>
-      ) : (
-        <button
-          onClick={onValidate}
-          style={{
-            background: t.accent, border: 'none', borderRadius: 4,
-            color: '#fff', fontSize: 13, fontWeight: 600,
-            padding: '9px 16px', cursor: 'pointer', width: '100%',
-          }}
-          onMouseEnter={(e) => { (e.currentTarget as HTMLButtonElement).style.background = t.accentHover; }}
-          onMouseLeave={(e) => { (e.currentTarget as HTMLButtonElement).style.background = t.accent; }}
-        >
-          {tr('training_ui.btn_check_answer')}
-        </button>
       )}
     </div>
   );

@@ -81,7 +81,7 @@ export async function assertProjectAccess(
 export function assertWriteAccess(access: ProjectAccess): void {
   if (!access.allowed) throw NotFound('Project');
   if (access.isSystem && !access.isAdmin) throw Forbidden();
-  if (access.shareRole === 'VIEWER') throw Forbidden('This project is shared with you read-only');
+  if (access.shareRole === 'VIEWER') throw Forbidden('This project is shared with you read-only', 'shared_read_only');
   // Startup users with STARTUP_USER role can still write files (but not admin operations)
   // Element-level locking is handled separately
 }

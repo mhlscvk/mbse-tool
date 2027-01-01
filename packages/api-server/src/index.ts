@@ -35,6 +35,8 @@ import {
   startCommitSweep, flushPendingCommits,
 } from './services/sysml-commits.js';
 import { errorHandler } from './middleware/error.js';
+import { requireHttps } from './middleware/https.js';
+import { platformLimiter as createPlatformLimiter, screenLimiter } from './middleware/rate-limit.js';
 
 const PORT = parseInt(process.env.PORT ?? '3003', 10);
 const ALLOWED_ORIGINS = (process.env.ALLOWED_ORIGINS ?? 'http://localhost:5173')
@@ -92,12 +94,7 @@ app.use(helmet({
 
 // HTTPS enforcement in production
 if (process.env.NODE_ENV === 'production') {
-  app.use((req, res, next) => {
-    if (req.get('x-forwarded-proto') !== 'https') {
-      return res.redirect('https://' + req.get('host') + req.url);
-    }
-    next();
-  });
+  app.use(requireHttps());
 }
 
 // OAuth 2.0 protocol endpoints for remote MCP clients (routes/oauth.ts).
@@ -119,19 +116,21 @@ const limiterOpts = { standardHeaders: true, legacyHeaders: false } as const;
 
 const authLimiter = rateLimit({
   ...RATE_LIMIT.auth, ...limiterOpts,
-  message: { error: 'TooManyRequests', message: 'Too many attempts, try again later', statusCode: 429 },
+  message: { error: 'TooManyRequests', message: 'Too many attempts, try again later', statusCode: 429, messageCode: 'too_many_attempts' },
 });
 
 const registerLimiter = rateLimit({
   ...RATE_LIMIT.register, ...limiterOpts,
-  message: { error: 'TooManyRequests', message: 'Too many registrations, try again later', statusCode: 429 },
+  message: { error: 'TooManyRequests', message: 'Too many registrations, try again later', statusCode: 429, messageCode: 'too_many_attempts' },
 });
 
-const apiLimiter = rateLimit({ ...RATE_LIMIT.api, ...limiterOpts });
+// Counted per user; the other platforms' endpoints have a quota of their own (middleware/rate-limit.ts)
+const apiLimiter = screenLimiter(RATE_LIMIT.api, RATE_LIMIT.apiUser.max);
+const platformLimiter = createPlatformLimiter(RATE_LIMIT.api, RATE_LIMIT.platform.max);
 
 const aiChatLimiter = rateLimit({
   ...RATE_LIMIT.aiChat, ...limiterOpts,
-  message: { error: 'TooManyRequests', message: 'AI chat rate limit — try again shortly', statusCode: 429 },
+  message: { error: 'TooManyRequests', message: 'AI chat rate limit — try again shortly', statusCode: 429, messageCode: 'ai_rate_limit' },
 });
 
 const mcpLimiter = rateLimit({ ...RATE_LIMIT.mcp, ...limiterOpts });
@@ -194,17 +193,17 @@ app.use('/api/admin', apiLimiter, adminRoutes);
 app.use('/api/bug-reports', apiLimiter, express.json({ limit: '8mb' }), bugReportRoutes);
 app.use('/api/startups', apiLimiter, startupRoutes);
 app.use('/api/project-shares', apiLimiter, projectShareRoutes);
-app.use('/api/projects/:projectId/element-locks', apiLimiter, elementLockRoutes);
+app.use('/api/projects/:projectId/element-locks', elementLockRoutes); // counted by /api/projects above
 app.use('/api/notifications', apiLimiter, notificationRoutes);
 app.use('/api/users', apiLimiter, userRoutes);
 // Standard SysML v2 API (read-only): OMG Systems Modeling API and Services 1.0
-app.use('/api/sysml/v2', apiLimiter, sysmlApiRoutes);
+app.use('/api/sysml/v2', platformLimiter, sysmlApiRoutes);
 // Event stream for the other platforms (protocol: /events/v<n>); EVENTS_API=off closes it.
-if (process.env.EVENTS_API !== 'off') app.use('/events/v1', apiLimiter, eventRoutes);
+if (process.env.EVENTS_API !== 'off') app.use('/events/v1', platformLimiter, eventRoutes);
 // Engineering view of a commit (sozlesme/gorunum/v1), read by Payanda
-app.use('/api/gorunum/v1', apiLimiter, gorunumRoutes);
+app.use('/api/gorunum/v1', platformLimiter, gorunumRoutes);
 // Payanda plm → model metadata write-back (payanda:metadata-write tokens only)
-app.use('/api/payanda/v1', apiLimiter, payandaRoutes);
+app.use('/api/payanda/v1', platformLimiter, payandaRoutes);
 
 // Diagram HTTPS fallback (for networks that block the /diagram WebSocket)
 app.use('/api/diagram', diagramLimiter, express.json({ limit: DIAGRAM_RENDER_MAX_BODY }), diagramRoutes);

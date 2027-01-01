@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { api } from '../../services/api-client.js';
 import { useTheme } from '../../store/theme.js';
+import { confirmDialog } from '../ConfirmDialog.js';
 import type { Project, ProjectShare, ProjectShareRole } from '@systemodel/shared-types';
 
 /**
@@ -86,7 +87,7 @@ export default function ShareDialog({ project, onClose, onChanged }: {
   };
 
   const revoke = async (share: ProjectShare) => {
-    if (!confirm(tr('share.confirm_remove', { email: share.email }))) return;
+    if (!(await confirmDialog({ message: tr('share.confirm_remove', { email: share.email }), danger: true }))) return;
     setError('');
     try {
       await api.projects.shares.revoke(project.id, share.id);

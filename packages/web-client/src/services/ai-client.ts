@@ -1,3 +1,4 @@
+import { noAnswerMessage, serverMessage, type ErrorBody } from '../utils/server-message.js';
 import { useAuthStore } from '../store/auth.js';
 import type { AiProvider } from '../store/ai-settings.js';
 
@@ -81,6 +82,8 @@ export async function* streamChat(params: {
   model?: string;
   messages: { role: 'user' | 'assistant'; content: string }[];
   context?: { projectId?: string; fileId?: string; fileContent?: string; fileName?: string };
+  /** Stops the answer, on the server too. The generator then just ends: stopping is not an error. */
+  signal?: AbortSignal;
 }): AsyncGenerator<ChatStreamEvent> {
   const token = useAuthStore.getState().token;
 
@@ -88,6 +91,7 @@ export async function* streamChat(params: {
   try {
     response = await fetch('/api/ai/chat', {
       method: 'POST',
+      signal: params.signal,
       headers: {
         'Content-Type': 'application/json',
         ...(token ? { Authorization: `Bearer ${token}` } : {}),
@@ -100,15 +104,17 @@ export async function* streamChat(params: {
       }),
     });
   } catch (err) {
-    yield { type: 'error', message: err instanceof Error ? err.message : 'Network error' };
+    if (params.signal?.aborted) return;
+    yield { type: 'error', message: noAnswerMessage(err) ?? (err instanceof Error ? err.message : 'Network error') };
     return;
   }
 
   if (!response.ok || !response.body) {
     const text = await response.text().catch(() => `HTTP ${response.status}`);
-    let msg = text;
-    try { const p = JSON.parse(text); msg = p.message ?? p.error ?? text; } catch { /* */ }
-    yield { type: 'error', message: msg };
+    let body: ErrorBody | null = null;
+    try { body = JSON.parse(text); } catch { /* not from our server's code */ }
+    const { text: known, known: isKnown } = serverMessage(body, response.status, !!token);
+    yield { type: 'error', message: isKnown || body ? known : text };
     return;
   }
 
@@ -117,7 +123,15 @@ export async function* streamChat(params: {
   let buffer = '';
 
   while (true) {
-    const { done, value } = await reader.read();
+    const part = await reader.read().catch((err: unknown) => {
+      if (params.signal?.aborted) return null;
+      const text = noAnswerMessage(err);
+      if (!text) throw err;
+      return text;
+    });
+    if (!part) return;
+    if (typeof part === 'string') { yield { type: 'error', message: part }; return; }
+    const { done, value } = part;
     if (done) break;
 
     buffer += decoder.decode(value, { stream: true });

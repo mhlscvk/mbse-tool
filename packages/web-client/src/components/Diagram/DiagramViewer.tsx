@@ -7,10 +7,12 @@ import { getViewConfig } from '../../config/view-config.js';
 import { distributePinCoords } from './pin-distribution.js';
 import { countHits, curveHits, fanCurve, nudgeOverlaps, routeOrthogonal, segmentsOf, selectObstacles, spreadAttachments } from './orthogonalRouting.js';
 import type { ObstacleNode, Rect, RoutedEdge, Segment } from './orthogonalRouting.js';
+import { useIsMobile } from '../../hooks/useIsMobile.js';
 import { useLocalStorage } from '../../hooks/useLocalStorage.js';
 import { useTheme } from '../../store/theme.js';
 import DiagramContextMenu from './DiagramContextMenu.js';
 import type { ContextMenuData } from './DiagramContextMenu.js';
+import ViewSettings from './ViewSettings.js';
 import SequenceRenderer from './SequenceRenderer.js';
 import GridRenderer from './GridRenderer.js';
 import BrowserRenderer from './BrowserRenderer.js';
@@ -70,8 +72,6 @@ interface DiagramViewerProps {
   onToggleLegend?: () => void;
   /** Active SysML v2 standard view type */
   viewType?: ViewType;
-  /** Called when user selects a different view type */
-  onViewTypeChange?: (viewType: ViewType) => void;
   /** Show inherited features in definition compartments */
   showInherited?: boolean;
   /** Called when user toggles inherited features */
@@ -94,6 +94,8 @@ interface DiagramViewerProps {
   projectName?: string;
   /** File name for export filename */
   fileName?: string;
+  /** Set: the export stands in the page's own menu, which calls this; null while nothing is drawn. */
+  exportRef?: React.MutableRefObject<((format: 'png' | 'svg') => void) | null>;
 }
 
 // ContextMenu type imported from DiagramContextMenu
@@ -393,14 +395,14 @@ export default function DiagramViewer({
   showLegend = true,
   onToggleLegend,
   viewType = 'general',
-  onViewTypeChange,
   showInherited = false,
   onShowInheritedChange,
   onShowOnly, onResetView,
   locks, currentUserId, onCheckOut, onCheckIn, onRequestLock,
-  projectName = '', fileName = '',
+  projectName = '', fileName = '', exportRef,
 }: DiagramViewerProps) {
   const t = useTheme();
+  const mobile = useIsMobile();
   const { t: tr } = useTranslation();
   // Phase 1 (KARAR-1): renderer-produced SLabels may carry data.i18nKey for
   // structural strings (e.g. 'state_machine.compartment_entry'). Translate
@@ -444,15 +446,6 @@ export default function DiagramViewer({
 
   const svgRef = useRef<SVGSVGElement>(null);
   const [exporting, setExporting] = useState<'png' | 'svg' | null>(null);
-  const [showExportMenu, setShowExportMenu] = useState(false);
-  // Close export dropdown on outside click
-  useEffect(() => {
-    if (!showExportMenu) return;
-    const close = () => setShowExportMenu(false);
-    // Defer so the opening click doesn't immediately close
-    const id = setTimeout(() => document.addEventListener('click', close), 0);
-    return () => { clearTimeout(id); document.removeEventListener('click', close); };
-  }, [showExportMenu]);
   const [transform, setTransform] = useState({ x: 0, y: 0, scale: 1 });
   const [contextMenu, setContextMenu] = useState<ContextMenu | null>(null);
   const transformRef = useRef(transform);
@@ -1080,7 +1073,6 @@ export default function DiagramViewer({
   const handleExport = useCallback(async (format: 'png' | 'svg') => {
     if (!svgRef.current) return;
     setExporting(format);
-    setShowExportMenu(false);
     try {
       const fname = generateExportFilename(projectName, fileName, viewType || 'general', format);
       if (format === 'svg') {
@@ -1724,6 +1716,17 @@ export default function DiagramViewer({
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [renderEdges, elkEdgeRoutes, routedEdgePaths, edgeCurveOffset, positionsKey]);
 
+  useEffect(() => {
+    if (!exportRef) return;
+    exportRef.current = isEmpty ? null : (format) => { void handleExport(format); };
+    return () => { exportRef.current = null; };
+  }, [exportRef, isEmpty, handleExport]);
+
+  const toolStyle: React.CSSProperties = {
+    background: t.bgSecondary, border: `1px solid ${t.btnBorder}`, color: t.text, fontSize: 12, borderRadius: 3,
+    padding: mobile ? '8px 10px' : '3px 8px', cursor: 'pointer', fontFamily: 'inherit', whiteSpace: 'nowrap',
+  };
+
   return (
     <div style={{ width: '100%', height: '100%', position: 'relative' }}>
       <div style={{
@@ -1738,238 +1741,31 @@ export default function DiagramViewer({
             {tr('diagram.laying_out')}
           </div>
         )}
-        {/* View type selector */}
-        <div style={{ display: 'flex', gap: 1 }}>
-          {([
-            { key: 'general' as ViewType, label: 'GV', title: tr('diagram.view_general_title') },
-            { key: 'interconnection' as ViewType, label: 'IV', title: tr('diagram.view_interconnection_title') },
-            { key: 'action-flow' as ViewType, label: 'AFV', title: tr('diagram.view_action_flow_title') },
-            { key: 'state-transition' as ViewType, label: 'STV', title: tr('diagram.view_state_transition_title') },
-            { key: 'sequence' as ViewType, label: 'SEQ', title: tr('diagram.view_sequence_title') },
-            { key: 'grid' as ViewType, label: 'GRD', title: tr('diagram.view_grid_title') },
-            { key: 'browser' as ViewType, label: 'BRW', title: tr('diagram.view_browser_title') },
-            { key: 'geometry' as ViewType, label: 'GEO', title: tr('diagram.view_geometry_title') },
-          ]).map(({ key, label, title }) => {
-            const active = viewType === key;
-            return (
-              <button
-                key={key}
-                onClick={() => { if (onViewTypeChange && key !== viewType) onViewTypeChange(key); }}
-                title={title}
-                style={{
-                  background: active ? t.statusBar : t.bgSecondary,
-                  border: '1px solid', borderColor: active ? t.statusBar : t.btnBorder,
-                  color: active ? '#fff' : t.text,
-                  fontSize: 10, borderRadius: 3, padding: '3px 6px', cursor: 'pointer',
-                  fontWeight: active ? 700 : 400, letterSpacing: 0.5,
-                }}
-                onMouseEnter={e => { if (!active) e.currentTarget.style.background = t.btnBgHover; }}
-                onMouseLeave={e => { if (!active) e.currentTarget.style.background = t.bgSecondary; }}
-              >
-                {label}
-              </button>
-            );
-          })}
+        <div style={{ display: 'flex', gap: 4 }}>
+          <ViewSettings
+            buttonStyle={toolStyle}
+            mode={effectiveViewMode}
+            onMode={(mode) => { if (onViewModeChange && mode !== viewMode) { setPositionOverrides(new Map()); onViewModeChange(mode); } }}
+            switches={[
+              ...((effectiveViewMode === 'nested' ? hasBoxedRelations : viewType === 'general' || viewType === 'interconnection')
+                ? [{ key: 'relations', label: tr('diagram.relation_lines'), detail: tr(effectiveViewMode === 'tree' ? 'diagram.relation_lines_tree_show_title' : 'diagram.relation_lines_show_title'), on: showRelations, toggle: () => setShowRelations(v => !v) }] : []),
+              ...(effectiveViewMode === 'nested' && hasTypeEdges
+                ? [{ key: 'types', label: tr('diagram.type_links'), detail: tr('diagram.type_links_show_title'), on: showTypeEdges, toggle: () => setShowTypeEdges(v => !v) }] : []),
+              ...(onShowInheritedChange
+                ? [{ key: 'inherited', label: tr('diagram.inherited'), detail: tr('diagram.inherited_show_title'), on: showInherited, toggle: () => onShowInheritedChange(!showInherited) }] : []),
+              ...(onToggleLegend
+                ? [{ key: 'legend', label: tr('diagram.legend'), detail: tr('diagram.legend_show_title'), on: showLegend, toggle: onToggleLegend }] : []),
+            ]}
+            actions={[
+              ...(onResetView ? [{ key: 'reset', label: tr('diagram.default_title'), run: () => { onResetView(); setTimeout(fitToWindow, 100); } }] : []),
+              ...(exportRef ? [] : (['png', 'svg'] as const).map((format) => ({ key: format, label: tr(`diagram.export_as_${format}`), disabled: isEmpty || exporting !== null, run: () => { void handleExport(format); } }))),
+            ]}
+          />
+          <button type="button" onClick={fitToWindow} title={tr('diagram.fit_title')} style={toolStyle}>{tr('diagram.fit_label')}</button>
+          <button type="button" onClick={() => setTransform((v) => ({ ...v, scale: Math.max(0.1, v.scale * 0.7) }))} aria-label={tr('diagram.zoom_out_title')} title={tr('diagram.zoom_out_title')} style={{ ...toolStyle, minWidth: mobile ? 36 : 26 }}>−</button>
+          <button type="button" onClick={() => setTransform((v) => ({ ...v, scale: Math.min(5, v.scale * 1.3) }))} aria-label={tr('diagram.zoom_in_title')} title={tr('diagram.zoom_in_title')} style={{ ...toolStyle, minWidth: mobile ? 36 : 26 }}>+</button>
         </div>
-        {/* Layout mode selector */}
-        {<>
-          <span style={{ color: t.textDim, fontSize: 10 }}>|</span>
-          <div style={{ display: 'flex', gap: 2 }}>
-            {(['nested', 'tree'] as const).map(mode => {
-              const active = effectiveViewMode === mode;
-              return (
-                <button
-                  key={mode}
-                  onClick={() => {
-                    if (onViewModeChange && mode !== viewMode) {
-                      setPositionOverrides(new Map());
-                      onViewModeChange(mode);
-                    }
-                  }}
-                  title={mode === 'nested' ? tr('diagram.mode_nested_title') : tr('diagram.mode_tree_title')}
-                  style={{
-                    background: active ? t.statusBar : t.bgSecondary,
-                    border: '1px solid', borderColor: active ? t.statusBar : t.btnBorder,
-                    color: active ? '#fff' : t.text,
-                    fontSize: 11, borderRadius: 3, padding: '3px 8px', cursor: 'pointer',
-                    fontWeight: active ? 600 : 400,
-                  }}
-                  onMouseEnter={e => { if (!active) { e.currentTarget.style.background = t.btnBgHover; } }}
-                  onMouseLeave={e => { if (!active) { e.currentTarget.style.background = t.bgSecondary; } }}
-                >
-                  {mode === 'nested' ? tr('diagram.mode_nested_label') : tr('diagram.mode_tree_label')}
-                </button>
-              );
-            })}
-          </div>
-        </>}
-        {(effectiveViewMode === 'nested' ? hasBoxedRelations : viewType === 'general' || viewType === 'interconnection') && (
-          <button
-            onClick={() => setShowRelations(v => !v)}
-            title={tr(effectiveViewMode === 'tree'
-              ? (showRelations ? 'diagram.relation_lines_tree_hide_title' : 'diagram.relation_lines_tree_show_title')
-              : (showRelations ? 'diagram.relation_lines_hide_title' : 'diagram.relation_lines_show_title'))}
-            style={{
-              background: showRelations ? t.statusBar : t.bgSecondary,
-              border: '1px solid', borderColor: showRelations ? t.statusBar : t.btnBorder,
-              color: showRelations ? '#fff' : t.text,
-              fontSize: 11, borderRadius: 3, padding: '3px 8px', cursor: 'pointer',
-              fontWeight: showRelations ? 700 : 400,
-            }}
-          >
-            {tr('diagram.relation_lines')}
-          </button>
-        )}
-        {effectiveViewMode === 'nested' && hasTypeEdges && (
-          <button
-            onClick={() => setShowTypeEdges(v => !v)}
-            title={showTypeEdges ? tr('diagram.type_links_hide_title') : tr('diagram.type_links_show_title')}
-            style={{
-              background: showTypeEdges ? t.statusBar : t.bgSecondary,
-              border: '1px solid', borderColor: showTypeEdges ? t.statusBar : t.btnBorder,
-              color: showTypeEdges ? '#fff' : t.text,
-              fontSize: 11, borderRadius: 3, padding: '3px 8px', cursor: 'pointer',
-              fontWeight: showTypeEdges ? 700 : 400,
-            }}
-            onMouseEnter={e => { if (!showTypeEdges) e.currentTarget.style.background = t.btnBgHover; }}
-            onMouseLeave={e => { if (!showTypeEdges) e.currentTarget.style.background = t.bgSecondary; }}
-          >
-            {tr('diagram.type_links')}
-          </button>
-        )}
-        {onShowInheritedChange && (
-          <button
-            onClick={() => onShowInheritedChange(!showInherited)}
-            title={showInherited ? tr('diagram.inherited_hide_title') : tr('diagram.inherited_show_title')}
-            style={{
-              background: showInherited ? t.statusBar : t.bgSecondary,
-              border: '1px solid', borderColor: showInherited ? t.statusBar : t.btnBorder,
-              color: showInherited ? '#fff' : t.text,
-              fontSize: 10, borderRadius: 3, padding: '3px 6px', cursor: 'pointer',
-              fontWeight: showInherited ? 700 : 400,
-            }}
-            onMouseEnter={e => { if (!showInherited) e.currentTarget.style.background = t.btnBgHover; }}
-            onMouseLeave={e => { if (!showInherited) e.currentTarget.style.background = t.bgSecondary; }}
-          >
-            {tr('diagram.inherited')}
-          </button>
-        )}
-        {onToggleLegend && (
-          <button
-            onClick={onToggleLegend}
-            title={showLegend ? tr('diagram.legend_hide_title') : tr('diagram.legend_show_title')}
-            style={{
-              background: showLegend ? t.statusBar : t.bgSecondary,
-              border: '1px solid', borderColor: showLegend ? t.statusBar : t.btnBorder,
-              color: showLegend ? '#fff' : t.text,
-              fontSize: 10, borderRadius: 3, padding: '3px 6px', cursor: 'pointer',
-              fontWeight: showLegend ? 700 : 400,
-            }}
-            onMouseEnter={e => { if (!showLegend) e.currentTarget.style.background = t.btnBgHover; }}
-            onMouseLeave={e => { if (!showLegend) e.currentTarget.style.background = t.bgSecondary; }}
-          >
-            {tr('diagram.legend')}
-          </button>
-        )}
-        <button
-          onClick={fitToWindow}
-          title={tr('diagram.fit_title')}
-          style={{
-            background: t.bgSecondary, border: `1px solid ${t.btnBorder}`, color: t.text,
-            fontSize: 11, borderRadius: 3, padding: '3px 8px', cursor: 'pointer',
-            display: 'flex', alignItems: 'center', gap: 4,
-          }}
-          onMouseEnter={e => { e.currentTarget.style.background = t.statusBar; e.currentTarget.style.borderColor = t.statusBar; e.currentTarget.style.color = '#fff'; }}
-          onMouseLeave={e => { e.currentTarget.style.background = t.bgSecondary; e.currentTarget.style.borderColor = t.btnBorder; e.currentTarget.style.color = t.text; }}
-        >
-          {tr('diagram.fit_label')}
-        </button>
-        <button
-          onClick={() => setTransform((t) => ({ ...t, scale: Math.min(5, t.scale * 1.3) }))}
-          title={tr('diagram.zoom_in_title')}
-          style={{
-            background: t.bgSecondary, border: `1px solid ${t.btnBorder}`, color: t.text,
-            fontSize: 14, borderRadius: 3, padding: '3px 8px', cursor: 'pointer', lineHeight: 1,
-          }}
-          onMouseEnter={e => { e.currentTarget.style.background = t.statusBar; e.currentTarget.style.color = '#fff'; }}
-          onMouseLeave={e => { e.currentTarget.style.background = t.bgSecondary; e.currentTarget.style.color = t.text; }}
-        >+</button>
-        <button
-          onClick={() => setTransform((t) => ({ ...t, scale: Math.max(0.1, t.scale * 0.7) }))}
-          title={tr('diagram.zoom_out_title')}
-          style={{
-            background: t.bgSecondary, border: `1px solid ${t.btnBorder}`, color: t.text,
-            fontSize: 14, borderRadius: 3, padding: '3px 8px', cursor: 'pointer', lineHeight: 1,
-          }}
-          onMouseEnter={e => { e.currentTarget.style.background = t.statusBar; e.currentTarget.style.color = '#fff'; }}
-          onMouseLeave={e => { e.currentTarget.style.background = t.bgSecondary; e.currentTarget.style.color = t.text; }}
-        >−</button>
-        {onResetView && (
-          <button
-            onClick={() => { onResetView(); setTimeout(fitToWindow, 100); }}
-            title={tr('diagram.default_title')}
-            style={{
-              background: t.bgSecondary, border: `1px solid ${t.btnBorder}`, color: t.text,
-              fontSize: 11, borderRadius: 3, padding: '3px 8px', cursor: 'pointer',
-              display: 'flex', alignItems: 'center', gap: 4,
-            }}
-            onMouseEnter={e => { e.currentTarget.style.background = t.statusBar; e.currentTarget.style.borderColor = t.statusBar; e.currentTarget.style.color = '#fff'; }}
-            onMouseLeave={e => { e.currentTarget.style.background = t.bgSecondary; e.currentTarget.style.borderColor = t.btnBorder; e.currentTarget.style.color = t.text; }}
-          >
-            {tr('diagram.default_label')}
-          </button>
-        )}
-        <span style={{ color: t.textDim, fontSize: 10 }}>|</span>
-        <div style={{ position: 'relative' }}>
-          <button
-            onClick={() => setShowExportMenu(!showExportMenu)}
-            disabled={isEmpty || exporting !== null}
-            title={tr('diagram.export_title')}
-            style={{
-              background: t.bgSecondary, border: `1px solid ${t.btnBorder}`, color: isEmpty ? t.textDim : t.text,
-              fontSize: 11, borderRadius: 3, padding: '3px 8px', cursor: isEmpty ? 'not-allowed' : 'pointer',
-              display: 'flex', alignItems: 'center', gap: 4, opacity: isEmpty ? 0.5 : 1,
-            }}
-            onMouseEnter={e => { if (!isEmpty) { e.currentTarget.style.background = t.statusBar; e.currentTarget.style.borderColor = t.statusBar; e.currentTarget.style.color = '#fff'; } }}
-            onMouseLeave={e => { e.currentTarget.style.background = t.bgSecondary; e.currentTarget.style.borderColor = t.btnBorder; e.currentTarget.style.color = isEmpty ? t.textDim : t.text; }}
-          >
-            {exporting ? tr('diagram.export_progress', { format: exporting.toUpperCase() }) : tr('diagram.export_label')}
-          </button>
-          {showExportMenu && !isEmpty && (
-            <div
-              style={{
-                position: 'absolute', top: '100%', right: 0, marginTop: 4,
-                background: t.bg, border: `1px solid ${t.btnBorder}`, borderRadius: 4,
-                boxShadow: '0 2px 8px rgba(0,0,0,0.15)', zIndex: 100, minWidth: 140,
-              }}
-            >
-              <button
-                onClick={() => handleExport('png')}
-                style={{
-                  display: 'block', width: '100%', padding: '6px 12px', border: 'none',
-                  background: 'transparent', color: t.text, fontSize: 12, cursor: 'pointer',
-                  textAlign: 'left',
-                }}
-                onMouseEnter={e => { e.currentTarget.style.background = t.btnBgHover; }}
-                onMouseLeave={e => { e.currentTarget.style.background = 'transparent'; }}
-              >
-                {tr('diagram.export_as_png')}
-              </button>
-              <button
-                onClick={() => handleExport('svg')}
-                style={{
-                  display: 'block', width: '100%', padding: '6px 12px', border: 'none',
-                  background: 'transparent', color: t.text, fontSize: 12, cursor: 'pointer',
-                  textAlign: 'left',
-                }}
-                onMouseEnter={e => { e.currentTarget.style.background = t.btnBgHover; }}
-                onMouseLeave={e => { e.currentTarget.style.background = 'transparent'; }}
-              >
-                {tr('diagram.export_as_svg')}
-              </button>
-            </div>
-          )}
-        </div>
+        {exporting && <div role="status" style={{ ...toolStyle, cursor: 'default' }}>{tr('diagram.export_progress', { format: exporting.toUpperCase() })}</div>}
       </div>
       {/* Non-graph views: delegate to specialized renderers */}
       {viewType === 'sequence' && (

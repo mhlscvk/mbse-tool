@@ -8,8 +8,10 @@ import {
   MAX_SEARCH_RESULTS,
   MAX_SEARCH_FILES,
   MAX_LINE_PREVIEW_LENGTH,
+  DIAGRAM_CONTEXT_MAX_BYTES, DIAGRAM_CONTEXT_MAX_FILES,
 } from '../config/constants.js';
-import { NotFound, BadRequest, PayloadTooLarge, Forbidden, Conflict } from '../lib/errors.js';
+import { NotFound, BadRequest, PayloadTooLarge, Forbidden, Conflict, FileChanged } from '../lib/errors.js';
+import { contentVersion } from '../lib/content-version.js';
 import { generateFileDisplayId } from '../lib/id-generator.js';
 
 // ── Pure business logic — no Express, no MCP SDK ─────────────────────────────
@@ -50,7 +52,7 @@ export function normalizeSysMLFileName(name: string): string {
 
 export function sanitizeFileName(name: string): string {
   const normalized = normalizeSysMLFileName(name);
-  if (!normalized) throw BadRequest('Invalid file name');
+  if (!normalized) throw BadRequest('Invalid file name', 'file_name_invalid');
   // Ensure truncation preserves .sysml extension
   if (normalized.length <= MAX_FILE_NAME_LENGTH) return normalized;
   const base = normalized.slice(0, MAX_FILE_NAME_LENGTH - 6); // leave room for .sysml
@@ -121,6 +123,21 @@ export async function listFiles(projectId: string) {
     where: { projectId },
     select: { id: true, name: true, size: true, createdAt: true, updatedAt: true },
   });
+}
+
+/** The project's other files with their text, in one answer: what the diagram service needs to resolve imports. */
+export async function siblingContents(projectId: string, fileId: string) {
+  const others = await prisma.sysMLFile.findMany({
+    where: { projectId, id: { not: fileId } }, select: { id: true, size: true }, orderBy: { name: 'asc' }, take: DIAGRAM_CONTEXT_MAX_FILES,
+  });
+  const ids: string[] = [];
+  let total = 0;
+  for (const f of others) {
+    total += f.size;
+    if (total > DIAGRAM_CONTEXT_MAX_BYTES) break;
+    ids.push(f.id);
+  }
+  return prisma.sysMLFile.findMany({ where: { id: { in: ids } }, select: { name: true, content: true }, orderBy: { name: 'asc' } });
 }
 
 export async function getFile(fileId: string, projectId: string) {
@@ -220,7 +237,7 @@ export async function createFile(
     // Defense in depth: enforced here, not only in the MCP tool handler.
     await assertOwnedPersonalProject(projectId, userId);
     const existing = await prisma.sysMLFile.findFirst({ where: { projectId, name: safeName }, select: { id: true } });
-    if (existing) throw Conflict(`A file named "${safeName}" already exists in this project`);
+    if (existing) throw Conflict(`A file named "${safeName}" already exists in this project`, 'file_name_taken', { name: safeName });
   }
   const displayId = generateFileDisplayId();
   const file = await prisma.sysMLFile.create({
@@ -231,18 +248,41 @@ export async function createFile(
   return Object.assign(file, { commitId });
 }
 
+/**
+ * Writes only over the version the caller read, else 409 with the version the file has now. The write compares the
+ * content itself, so of two saves at the same time only one succeeds. Content the file already has is not written again.
+ */
+async function replaceVersion(fileId: string, content: string, size: number, baseVersion: string) {
+  return prisma.$transaction(async (tx) => {
+    const read = async () => {
+      const file = await tx.sysMLFile.findUnique({ where: { id: fileId } });
+      if (!file) throw NotFound('File');
+      return file;
+    };
+    const current = await read();
+    if (current.content === content) return { file: current, written: false }; // e.g. a save whose answer was lost
+    if (contentVersion(current.content) !== baseVersion) throw FileChanged(contentVersion(current.content));
+    const { count } = await tx.sysMLFile.updateMany({ where: { id: fileId, content: current.content }, data: { content, size } });
+    const file = await read();
+    if (count !== 1) throw FileChanged(contentVersion(file.content));
+    return { file, written: true };
+  });
+}
+
+/** Without `baseVersion` the content is replaced whatever it is. */
 export async function updateFileContent(
   fileId: string,
   content: string,
   userId: string,
   source?: 'mcp' | 'ai_chat' | 'rest',
+  baseVersion?: string,
 ) {
   const size = assertContentSize(content);
-  const updated = await prisma.sysMLFile.update({
-    where: { id: fileId },
-    data: { content, size },
-  });
-  mcpEvents.emitFileChange({ fileId, userId, action: 'updated', source });
+  const { file: updated, written } = baseVersion === undefined
+    ? { file: await prisma.sysMLFile.update({ where: { id: fileId }, data: { content, size } }), written: true }
+    : await replaceVersion(fileId, content, size, baseVersion);
+  if (written) mcpEvents.emitFileChange({ fileId, userId, action: 'updated', source });
+  // Unchanged content gives the commit the project already has.
   const commitId = await projectChanged(updated.projectId, { source, userId, note: `update ${updated.name}` });
   return Object.assign(updated, { commitId });
 }
@@ -267,7 +307,7 @@ export async function updateFilesContent(
         where: { id: c.fileId, projectId, content: c.expected },
         data: { content: c.content, size: Buffer.byteLength(c.content, 'utf8') },
       });
-      if (count !== 1) throw Conflict('A file changed while the change was being checked; nothing was saved. Read it again and retry');
+      if (count !== 1) throw Conflict('A file changed while the change was being checked; nothing was saved. Read it again and retry', 'file_changed');
     }
   });
   for (const c of changes) mcpEvents.emitFileChange({ fileId: c.fileId, userId, action: 'updated', source });
@@ -356,7 +396,7 @@ export async function applyEdit(
   userId: string,
   source?: 'mcp' | 'ai_chat' | 'rest',
   userRole?: string,
-  opts: { expectedContent?: string } = {},
+  opts: { expectedContent?: string; baseVersion?: string } = {},
 ) {
   // Verify access before the transaction (assertProjectAccess can't run inside $transaction)
   const { assertProjectAccess } = await import('../lib/auth-helpers.js');
@@ -367,6 +407,7 @@ export async function applyEdit(
   if (access.isSystem && !access.isAdmin) return { error: 'Error: System files are read-only', commitId: null };
   if (access.shareRole === 'VIEWER') return { error: 'Error: This project is shared with you read-only', commitId: null };
 
+  let version: string | undefined; // of the text that was written
   const result = await prisma.$transaction(async (tx) => {
     const file = await tx.sysMLFile.findUnique({
       where: { id: fileId },
@@ -378,12 +419,23 @@ export async function applyEdit(
       return 'Error: The file changed while the edit was being checked; read it again and retry';
     }
 
+    // The positions were read from another version: they may point at other text by now.
+    if (opts.baseVersion !== undefined && contentVersion(file.content) !== opts.baseVersion) {
+      throw FileChanged(contentVersion(file.content));
+    }
+
     const edited = computeEdit(file.content, startLine, startColumn, endLine, endColumn, newText);
     if ('error' in edited) return edited.error;
     const newContent = edited.content;
     const newSize = Buffer.byteLength(newContent, 'utf8');
 
-    await tx.sysMLFile.update({ where: { id: fileId }, data: { content: newContent, size: newSize } });
+    if (opts.baseVersion === undefined) {
+      await tx.sysMLFile.update({ where: { id: fileId }, data: { content: newContent, size: newSize } });
+    } else {
+      const { count } = await tx.sysMLFile.updateMany({ where: { id: fileId, content: file.content }, data: { content: newContent, size: newSize } });
+      if (count !== 1) throw Conflict('The file changed while it was being edited; nothing was saved', 'file_changed');
+    }
+    version = contentVersion(newContent);
     return null; // success
   });
 
@@ -391,7 +443,7 @@ export async function applyEdit(
 
   mcpEvents.emitFileChange({ fileId, userId, action: 'updated', source });
   const commitId = await projectChanged(check.projectId, { source, userId, note: `edit ${check.name}` });
-  return { error: null, commitId };
+  return { error: null, commitId, version };
 }
 
 export async function searchFiles(projectId: string, query: string) {

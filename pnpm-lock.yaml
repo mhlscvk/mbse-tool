@@ -228,7 +228,7 @@ importers:
         specifier: ^8.2.1
         version: 8.2.1
       monaco-editor:
-        specifier: ^0.55.0
+        specifier: 0.55.1
         version: 0.55.1
       monaco-languageclient:
         specifier: ^10.7.0

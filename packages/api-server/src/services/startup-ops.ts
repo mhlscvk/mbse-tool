@@ -10,7 +10,7 @@ const MAX_STARTUP_ID_RETRIES = 5;
 
 export async function createStartup(name: string, slug: string, createdByUserId: string) {
   const existing = await prisma.startup.findUnique({ where: { slug } });
-  if (existing) throw BadRequest('Startup slug already exists');
+  if (existing) throw BadRequest('Startup slug already exists', 'startup_slug_taken');
 
   // Use retry loop to handle race condition on count-based sequence number.
   // If two concurrent creates both read the same count, the unique PK constraint
@@ -36,7 +36,7 @@ export async function createStartup(name: string, slug: string, createdByUserId:
         // Distinguish slug collision from ID collision
         const meta = (err as { meta?: { target?: string[] } }).meta;
         if (meta?.target?.includes('slug')) {
-          throw BadRequest('Startup slug already exists');
+          throw BadRequest('Startup slug already exists', 'startup_slug_taken');
         }
         lastErr = err;
         continue; // ID collision — retry with next sequence number
@@ -82,7 +82,7 @@ export async function updateStartup(startupId: string, data: { name?: string; sl
 
   if (data.slug) {
     const existing = await prisma.startup.findUnique({ where: { slug: data.slug } });
-    if (existing && existing.id !== startupId) throw BadRequest('Slug already in use');
+    if (existing && existing.id !== startupId) throw BadRequest('Slug already in use', 'startup_slug_taken');
   }
 
   return prisma.startup.update({ where: { id: startupId }, data });
@@ -106,7 +106,7 @@ export async function addMember(startupId: string, userId: string, role: Startup
   const existing = await prisma.startupMember.findUnique({
     where: { startupId_userId: { startupId, userId } },
   });
-  if (existing) throw BadRequest('User is already a member of this startup');
+  if (existing) throw BadRequest('User is already a member of this startup', 'member_exists');
 
   return prisma.startupMember.create({
     data: { startupId, userId, role },
@@ -169,6 +169,6 @@ export async function assertStartupAccess(startupId: string, userId: string, use
 export function assertStartupWriteAccess(access: { allowed: boolean; memberRole: StartupRole | null; isSiteAdmin: boolean }) {
   if (!access.allowed) throw NotFound('Startup');
   if (access.memberRole === 'STARTUP_USER') {
-    throw Forbidden('Startup users cannot modify startup settings');
+    throw Forbidden('Startup users cannot modify startup settings', 'startup_user_no_settings');
   }
 }

@@ -49,7 +49,7 @@ describe('project-change hook', () => {
   it('applyEdit reports the commit and the project of the edited file', async () => {
     p.sysMLFile.findUnique.mockResolvedValue({ id: 'f1', name: 'A.sysml', projectId: 'p9', content: 'abc', project: { ownerId: 'u1' } });
     const r = await fileOps.applyEdit('f1', 1, 1, 1, 2, 'X', 'u1', 'mcp');
-    expect(r).toEqual({ error: null, commitId: 'commit-1' });
+    expect(r).toEqual({ error: null, commitId: 'commit-1', version: expect.stringMatching(/^[0-9a-f]{64}$/) });
     expect(handler).toHaveBeenCalledWith('p9', { source: 'mcp', userId: 'u1', note: 'edit A.sysml' });
   });
 

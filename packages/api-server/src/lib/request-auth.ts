@@ -15,6 +15,15 @@ import { SERVICE_TOKEN_PREFIX } from '../config/constants.js';
 
 export interface BearerUser { userId: string; userRole?: string; scope?: string }
 
+/** Whose a token kept in the database is, if it is valid now; grants nothing (used to count requests). */
+export async function storedTokenUser(token: string): Promise<string | null> {
+  if (token.startsWith(SERVICE_TOKEN_PREFIX)) return (await verifyServiceToken(token))?.userId ?? null;
+  if (!token.startsWith('mcp_')) return null;
+  const record = await prisma.mcpToken.findUnique({ where: { token }, select: { userId: true, revoked: true, expiresAt: true } });
+  if (!record || record.revoked || (record.expiresAt && record.expiresAt < new Date())) return null;
+  return record.userId;
+}
+
 export async function authenticateBearer(
   req: Request, opts: { allowOAuth?: boolean; acceptScope?: string } = {},
 ): Promise<BearerUser | null> {

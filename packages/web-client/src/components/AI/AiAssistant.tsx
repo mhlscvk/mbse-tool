@@ -23,6 +23,8 @@ interface ChatMessage {
   toolCalls?: ToolCallDisplay[];
 }
 
+const PANEL_WIDTH = 320;
+
 const PROVIDER_LABELS = { anthropic: 'Claude', openai: 'GPT', gemini: 'Gemini' } as const;
 const PROVIDER_COLORS = { anthropic: '#d4a27a', openai: '#74aa9c', gemini: '#4285f4' } as const;
 
@@ -118,6 +120,13 @@ export default function AiAssistant({ onClose, projectId, fileId, fileContent, f
     });
   }, [fileId]);
 
+  // The round bug report button sits in this corner of the screen: beside the panel, on phones above the text box.
+  useEffect(() => {
+    const [name, value] = mobile ? ['--bug-button-bottom', '140px'] : ['--bug-button-right', `${PANEL_WIDTH + 16}px`];
+    document.documentElement.style.setProperty(name, value);
+    return () => { document.documentElement.style.removeProperty(name); };
+  }, [mobile]);
+
   // Abort in-flight request on unmount
   useEffect(() => {
     return () => { abortControllerRef.current?.abort(); };
@@ -138,7 +147,7 @@ export default function AiAssistant({ onClose, projectId, fileId, fileContent, f
     setStreaming(true);
     // Abort any in-flight request before starting a new one
     abortControllerRef.current?.abort();
-    abortControllerRef.current = new AbortController();
+    const { signal } = (abortControllerRef.current = new AbortController());
 
     const history = [...messages, userMsg].map(m => ({ role: m.role, content: m.content }));
 
@@ -148,10 +157,11 @@ export default function AiAssistant({ onClose, projectId, fileId, fileContent, f
         model: activeKey?.model,
         messages: history,
         context: { projectId, fileId, fileContent, fileName },
+        signal,
       });
 
       for await (const event of gen) {
-        if (abortControllerRef.current?.signal.aborted) break;
+        if (signal.aborted) break;
 
         if (event.type === 'text') {
           setMessages(prev => {
@@ -204,6 +214,7 @@ export default function AiAssistant({ onClose, projectId, fileId, fileContent, f
           break;
         }
       }
+      if (signal.aborted && isFreeTier) fetchFreeTierStatus().then(setFreeStatus);
     } catch (err) {
       setMessages(prev => {
         const next = [...prev];
@@ -228,7 +239,7 @@ export default function AiAssistant({ onClose, projectId, fileId, fileContent, f
 
   return (
     <div style={{
-      ...(mobile ? { position: 'absolute', inset: 0, zIndex: 20 } : { width: 320, flexShrink: 0 }),
+      ...(mobile ? { position: 'absolute', inset: 0, zIndex: 20 } : { width: PANEL_WIDTH, flexShrink: 0 }),
       display: 'flex', flexDirection: 'column',
       background: t.bg, borderLeft: `1px solid ${t.border}`,
       overflow: 'hidden',

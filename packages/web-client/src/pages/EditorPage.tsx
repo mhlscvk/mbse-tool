@@ -2,56 +2,78 @@ import React, { useEffect, useState, useCallback, useRef, useMemo } from 'react'
 import { useTranslation } from 'react-i18next';
 import { findNodeByName, getNodeSourceRange } from '../utils/sysml-helpers.js';
 import { useParams, useNavigate } from 'react-router-dom';
-import { api } from '../services/api-client.js';
+import { api, type ApiError } from '../services/api-client.js';
+import { followFile } from '../services/live-updates.js';
+import { pollWhileVisible } from '../utils/poll.js';
 import { diagramClient } from '../services/diagram-client.js';
 import MonacoEditor from '../components/Editor/MonacoEditor.js';
 import type { EditorMarker, EditorMarkerFix, MonacoEditorHandle } from '../components/Editor/MonacoEditor.js';
 import PartNumberNotice from '../components/Editor/PartNumberNotice.js';
 import DiagramViewer from '../components/Diagram/DiagramViewer.js';
+import ViewPicker from '../components/Diagram/ViewPicker.js';
 import ElementPanel from '../components/Diagram/ElementPanel.js';
 import AiAssistant from '../components/AI/AiAssistant.js';
 import Header from '../components/Layout/Header.js';
+import { chooseDialog, confirmDialog } from '../components/ConfirmDialog.js';
 import { useLocalStorage } from '../hooks/useLocalStorage.js';
 import { useIsMobile } from '../hooks/useIsMobile.js';
 import { usePartNumberCheck } from '../hooks/usePartNumberCheck.js';
+import { HeldError, useFileSaves } from '../hooks/useFileSaves.js';
+import { draftStore, editorTextKey } from '../utils/editor-texts.js';
 import { useAuthStore } from '../store/auth.js';
 import { useTheme } from '../store/theme.js';
 import { useRecentFilesStore } from '../store/recent-files.js';
 import type { SysMLFile, SModelRoot, SNode, SEdge, DiagramDiagnostic, ViewType, ElementLock } from '@systemodel/shared-types';
 import { computeDiffHunks, type DiffHunk } from '../utils/line-diff.js';
 
-const AUTOSAVE_DEBOUNCE_MS = 1500;
 const MIN_PANE_PCT = 15; // minimum pane width as % of container
-// Sibling files sent to the diagram service (its message cap is 10 MB).
-const DIAGRAM_CONTEXT_MAX_FILES = 200;
-const DIAGRAM_CONTEXT_MAX_CHARS = 8_000_000;
+const SIGN_OUT_SAVE_MS = 5000; // signing out waits this long for the last save
 
+/** Every file gets an editor of its own: text, access and late answers of one file cannot reach another. */
 export default function EditorPage() {
   const { projectId, fileId } = useParams<{ projectId: string; fileId: string }>();
+  return <FileEditor key={`${projectId}/${fileId}`} projectId={projectId} fileId={fileId} />;
+}
+
+function FileEditor({ projectId, fileId }: { projectId?: string; fileId?: string }) {
   const navigate = useNavigate();
   const lsPrefix = `systemodel:${projectId ?? ''}:${fileId ?? ''}`;
 
   const [file, setFile] = useState<SysMLFile | null>(null);
   const [content, setContent] = useState('');
   const [diagram, setDiagram] = useState<SModelRoot | null>(null);
-  const [saving, setSaving] = useState(false);
-  const [error, setError] = useState('');
+  const [error, setError] = useState(''); // the file could not be opened
+  const [attempt, setAttempt] = useState(0); // opening it again after that
+  const [notice, setNotice] = useState(''); // an action was refused; the editor stays
   const [readOnly, setReadOnly] = useState(false);
-  const saveTimer = useRef<ReturnType<typeof setTimeout>>();
   const monacoRef = useRef<MonacoEditorHandle>(null);
 
   // Part numbers are checked after the save, on their own: the save neither waits nor fails for them.
   const { report: partNumbers, check: checkPartNumbers } = usePartNumberCheck(projectId, fileId);
-  const saveFile = useCallback(async (...args: Parameters<typeof api.files.update>) => {
-    const saved = await api.files.update(...args);
+  const versionRef = useRef<string | undefined>(); // of the text on the server, as far as this page knows
+  // Whose text this is: stays the same when the session ends while the file is open
+  const [ownerId] = useState(() => useAuthStore.getState().user?.id);
+  const [draft] = useState(() => draftStore(ownerId, fileId));
+  const { status: saveStatus, loaded, reread, hold, held, edited, saveNow, flush } = useFileSaves(async (text) => {
+    if (!projectId || !fileId) return;
+    try {
+      setVersion((await api.files.update(projectId, fileId, text, versionRef.current)).version);
+    } catch (e) {
+      const current = (e as Partial<ApiError>)?.currentVersion;
+      if (!current) throw e;
+      versionRef.current = current; // what a Save now replaces
+      setNotice(tr('editor.changed_by_other'));
+      throw new HeldError();
+    }
     checkPartNumbers();
-    return saved;
-  }, [checkPartNumbers]);
+  }, (text) => { if (text === null) draft.clear(); else draft.write({ text, version: held() === 'changed' ? null : versionRef.current ?? null }); });
+  const saving = saveStatus === 'saving';
 
   // ─── Content history (undo/redo, max 10 snapshots, persisted) ───────────
   const MAX_HISTORY = 10;
-  const historyKey = `systemodel:history:${fileId ?? ''}`;
-  const redoKey = `systemodel:redo:${fileId ?? ''}`;
+  const historyKey = editorTextKey('history', ownerId, fileId);
+  const redoKey = editorTextKey('redo', ownerId, fileId);
+  const versionKey = editorTextKey('version', ownerId, fileId);
   const historyRef = useRef<string[]>([]);
   const redoStackRef = useRef<string[]>([]);
   const [canUndo, setCanUndo] = useState(false);
@@ -75,19 +97,34 @@ export default function EditorPage() {
     persistStacks();
   }, [persistStacks]);
 
+  /** The text on screen is this version. The undo history belongs to it. */
+  const setVersion = useCallback((version: string | undefined) => {
+    versionRef.current = version;
+    try { sessionStorage.setItem(versionKey, version ?? ''); } catch { /* storage full: the history is dropped next time */ }
+  }, [versionKey]);
+
+  /** Undo replaces the whole text: a step from before someone else's change would remove that change. */
+  const clearHistory = useCallback(() => {
+    historyRef.current = [];
+    redoStackRef.current = [];
+    setCanUndo(false);
+    setCanRedo(false);
+    persistStacks();
+  }, [persistStacks]);
+
   // AI change tracking — persist preAiContent in sessionStorage so it survives refresh
-  const preAiStorageKey = `systemodel:ai-pre:${fileId ?? ''}`;
+  const preAiStorageKey = editorTextKey('ai-pre', ownerId, fileId);
   const preAiContentRef = useRef<string | null>(null);
   const [aiChangeHunks, setAiChangeHunks] = useState<DiffHunk[]>([]);
 
   // Reset AI tracking and restore history when navigating to a different file
   useEffect(() => {
-    preAiContentRef.current = fileId ? sessionStorage.getItem(`systemodel:ai-pre:${fileId}`) : null;
+    preAiContentRef.current = fileId ? sessionStorage.getItem(preAiStorageKey) : null;
     setAiChangeHunks([]);
     // Restore persisted history for this file
     try {
-      const savedH = sessionStorage.getItem(`systemodel:history:${fileId}`);
-      const savedR = sessionStorage.getItem(`systemodel:redo:${fileId}`);
+      const savedH = sessionStorage.getItem(historyKey);
+      const savedR = sessionStorage.getItem(redoKey);
       historyRef.current = savedH ? JSON.parse(savedH) : [];
       redoStackRef.current = savedR ? JSON.parse(savedR) : [];
     } catch {
@@ -100,6 +137,12 @@ export default function EditorPage() {
 
   // Diagnostics / debug
   const [diagnostics, setDiagnostics] = useState<DiagramDiagnostic[]>([]);
+  const mobile = useIsMobile();
+  // On phones the code and the diagram are two tabs. Both stay mounted at full size, so neither loses
+  // its place, its undo history or its zoom while the other one is shown.
+  const [phoneTab, setPhoneTab] = useLocalStorage<'code' | 'diagram'>(`${lsPrefix}:phoneTab`, 'code');
+  const phonePane = (tab: 'code' | 'diagram'): React.CSSProperties => ({ position: 'absolute', inset: 0, visibility: phoneTab === tab ? 'visible' : 'hidden' });
+  const phonePanel = (tab: 'code' | 'diagram') => (mobile ? { role: 'tabpanel', id: `editor-${tab}`, 'aria-labelledby': `editor-tab-${tab}` } : {});
   const [debugOpen, setDebugOpen] = useLocalStorage(`${lsPrefix}:debugOpen`, false);
 
   // Element visibility
@@ -203,11 +246,12 @@ export default function EditorPage() {
   const handleShowOnlyByName = useCallback((elementName: string) => {
     const allNodes = diagramRef.current?.children.filter((c): c is SNode => c.type === 'node') ?? [];
     const target = findNodeByName(allNodes, elementName);
-    if (target) handleShowOnly(target.id);
-  }, [handleShowOnly]);
+    if (target) { handleShowOnly(target.id); setPhoneTab('diagram'); }
+  }, [handleShowOnly, setPhoneTab]);
 
   // Navigate to an element's code by name
   const handleGoToCode = useCallback((elementName: string) => {
+    setPhoneTab('code');
     const allNodes = diagramRef.current?.children.filter((c): c is SNode => c.type === 'node') ?? [];
     const target = findNodeByName(allNodes, elementName);
     if (target) {
@@ -235,6 +279,7 @@ export default function EditorPage() {
 
   // Navigate to a relation's code by searching for the relationship keyword
   const handleEdgeGoToCode = useCallback((edgeKind: string, sourceName?: string, targetName?: string) => {
+    setPhoneTab('code');
     const lines = content.split('\n');
     // Map diagram edge kinds to SysML v2 keywords
     const kindToKeyword: Record<string, string[]> = {
@@ -336,6 +381,8 @@ export default function EditorPage() {
   const [projectName, setProjectName] = useState('');
   const [siblingFiles, setSiblingFiles] = useState<SysMLFile[]>([]);
   const [fileSwitcherOpen, setFileSwitcherOpen] = useState(false);
+  /** Set by the diagram; null while nothing is drawn. */
+  const exportDiagram = useRef<((format: 'png' | 'svg') => void) | null>(null);
 
   // Element locks
   const [locks, setLocks] = useState<ElementLock[]>([]);
@@ -359,11 +406,8 @@ export default function EditorPage() {
   const lastSplitPct = useRef(50); // remember split before closing
 
   // Resizable split pane state
-  // Side by side on wide screens (editor % width); on phones the editor is on top (editor % height).
-  const mobile = useIsMobile();
-  const sideSplit = useLocalStorage(`${lsPrefix}:splitPct`, 25);
-  const stackedSplit = useLocalStorage(`${lsPrefix}:splitPctStacked`, 45);
-  const [splitPct, setSplitPct] = mobile ? stackedSplit : sideSplit;
+  // Side by side on wide screens (editor % width); two tabs on phones.
+  const [splitPct, setSplitPct] = useLocalStorage(`${lsPrefix}:splitPct`, 25);
   const isDragging = useRef(false);
   const containerRef = useRef<HTMLDivElement>(null);
 
@@ -372,15 +416,13 @@ export default function EditorPage() {
   const startDrag = useCallback(() => {
     dividerCleanupRef.current?.();
     isDragging.current = true;
-    document.body.style.cursor = mobile ? 'row-resize' : 'col-resize';
+    document.body.style.cursor = 'col-resize';
     document.body.style.userSelect = 'none';
 
-    const onMove = (point: { clientX: number; clientY: number }) => {
+    const onMove = (point: { clientX: number }) => {
       if (!isDragging.current || !containerRef.current) return;
       const rect = containerRef.current.getBoundingClientRect();
-      const pct = mobile
-        ? ((point.clientY - rect.top) / rect.height) * 100
-        : ((point.clientX - rect.left) / rect.width) * 100;
+      const pct = ((point.clientX - rect.left) / rect.width) * 100;
       setSplitPct(Math.min(100 - MIN_PANE_PCT, Math.max(MIN_PANE_PCT, pct)));
     };
 
@@ -403,7 +445,7 @@ export default function EditorPage() {
     window.addEventListener('mouseup', cleanup);
     window.addEventListener('touchmove', onTouchMove, { passive: false });
     window.addEventListener('touchend', cleanup);
-  }, [mobile, setSplitPct]);
+  }, [setSplitPct]);
 
   const onDividerMouseDown = useCallback((e: React.MouseEvent) => {
     e.preventDefault();
@@ -415,6 +457,13 @@ export default function EditorPage() {
     startDrag();
   }, [startDrag]);
 
+  // False once another file is opened: the diagram connection is shared, so a late answer must not use it.
+  const openRef = useRef(true);
+  useEffect(() => {
+    openRef.current = true;
+    return () => { openRef.current = false; };
+  }, []);
+
   useEffect(() => {
     diagramClient.connect();
     const unsub = diagramClient.onModel((model, diags) => { setDiagram(model); setDiagnostics(diags); });
@@ -423,7 +472,7 @@ export default function EditorPage() {
       setDiagnostics([{ severity: 'error', message: msg, line: 1, column: 1 }]);
     });
     const unsubClear = diagramClient.onClear(() => setDiagram(null));
-    return () => { unsub(); unsubErr(); unsubClear(); diagramClient.disconnect(); clearTimeout(saveTimer.current); dividerCleanupRef.current?.(); };
+    return () => { unsub(); unsubErr(); unsubClear(); diagramClient.disconnect(); dividerCleanupRef.current?.(); };
   }, []);
 
   useEffect(() => {
@@ -443,26 +492,31 @@ export default function EditorPage() {
       .catch(() => {});
     api.files.get(projectId, fileId)
       .then((f) => {
+        if (!openRef.current) return;
         setFile(f);
         setContent(f.content);
+        loaded(f.content);
+        if (sessionStorage.getItem(versionKey) !== (f.version ?? '')) { clearHistory(); clearAiTracking(); }
+        setVersion(f.version);
         diagramClient.sendText(`file://${fileId}`, f.content, viewType, showInherited);
         // Restore AI change highlighting if preAiContent was persisted
-        const savedPreAi = sessionStorage.getItem(`systemodel:ai-pre:${fileId}`);
+        const savedPreAi = sessionStorage.getItem(preAiStorageKey);
         if (savedPreAi && savedPreAi !== f.content) {
           preAiContentRef.current = savedPreAi;
           setAiChangeHunks(computeDiffHunks(savedPreAi, f.content));
         } else if (savedPreAi) {
           // Content matches pre-AI — no changes to review
-          sessionStorage.removeItem(`systemodel:ai-pre:${fileId}`);
+          sessionStorage.removeItem(preAiStorageKey);
           preAiContentRef.current = null;
         }
+        void offerDraft(f);
       })
       .catch((e) => setError(e.message));
     // Fetch sibling files for file switcher
     api.files.list(projectId)
       .then((list) => setSiblingFiles(list.sort((a, b) => a.name.localeCompare(b.name))))
       .catch(() => {});
-  }, [projectId, fileId]);
+  }, [projectId, fileId, attempt]);
 
   // Set of element names locked by the current user
   const myLockedElements = useMemo(() => {
@@ -472,6 +526,11 @@ export default function EditorPage() {
     }
     return set;
   }, [locks, currentUserId]);
+
+  /** The text may be changed: also with an element checked out (MonacoEditor keeps the rest as it is). */
+  const canWrite = !readOnly || myLockedElements.size > 0;
+  const undoable = canUndo && canWrite;
+  const redoable = canRedo && canWrite;
 
   // For startup projects: editable only when user has checked-out elements
   useEffect(() => {
@@ -491,72 +550,71 @@ export default function EditorPage() {
 
   useEffect(() => {
     fetchLocks();
-    const interval = setInterval(fetchLocks, 15_000);
-    return () => clearInterval(interval);
+    return pollWhileVisible(fetchLocks, 15_000);
   }, [fetchLocks]);
 
   const handleCheckOut = async (elementName: string) => {
     if (!projectId || !fileId) return;
+    setNotice('');
     try {
       const lock = await api.elementLocks.checkOut(projectId, fileId, elementName);
       setLocks(prev => [...prev, lock]);
     } catch (e) {
-      setError(e instanceof Error ? e.message : tr('editor.err_check_out'));
+      setNotice(e instanceof Error ? e.message : tr('editor.err_check_out'));
     }
   };
 
   const handleCheckIn = async (elementName: string) => {
     if (!projectId || !fileId) return;
-    const save = confirm(tr('editor.confirm_save_and_check_in', { element: elementName }));
+    const save = await confirmDialog({ message: tr('editor.confirm_save_and_check_in', { element: elementName }) });
     if (!save) return;
+    setNotice('');
     try {
-      clearTimeout(saveTimer.current);
-      setSaving(true);
-      await saveFile(projectId, fileId, content);
-      setSaving(false);
+      // The text now, not when the question was asked: an AI edit may have arrived meanwhile.
+      await saveNow(contentRef.current);
       await api.elementLocks.checkIn(projectId, fileId, elementName);
       setLocks(prev => prev.filter(l => l.elementName !== elementName));
     } catch (e) {
-      setSaving(false);
-      setError(e instanceof Error ? e.message : tr('editor.err_check_in'));
+      setNotice(e instanceof HeldError ? tr(held() === 'changed' ? 'editor.changed_by_other' : 'editor.save_first') : e instanceof Error ? e.message : tr('editor.err_check_in'));
     }
   };
 
   const handleRequestLock = async (elementName: string) => {
     if (!fileId) return;
+    setNotice('');
     try {
       await api.notifications.create(elementName, fileId);
     } catch (e) {
-      setError(e instanceof Error ? e.message : tr('editor.err_send_lock_request'));
+      setNotice(e instanceof Error ? e.message : tr('editor.err_send_lock_request'));
     }
   };
 
-  // Poll for file changes by other users (check updatedAt timestamp)
-  const lastUpdatedAt = useRef<string | null>(null);
+  /** Shows a version someone else saved; unsaved text stays, see reread. */
+  const lookForOtherVersion = async () => {
+    if (!projectId || !fileId) return;
+    try {
+      const known = versionRef.current;
+      const latest = await api.files.get(projectId, fileId);
+      // Nothing new, or this page saved or loaded meanwhile and the answer is older than that
+      if (!openRef.current || !known || versionRef.current !== known || latest.version === known) return;
+      const next = reread(latest.content);
+      if (next === 'keep') {
+        versionRef.current = latest.version;
+        setNotice(tr('editor.changed_by_other'));
+      } else if (next === 'show') {
+        showOtherVersion(latest);
+        diagramClient.sendText(`file://${fileId}`, latest.content, viewType, showInherited);
+      }
+    } catch { /* ignore */ }
+  };
+  const lookRef = useRef(lookForOtherVersion);
+  lookRef.current = lookForOtherVersion;
+
+  // Poll for changes by other users, also while elements are checked out
   useEffect(() => {
     if (!projectId || !fileId || !isStartupProject) return;
-    // Set initial timestamp
-    if (file) lastUpdatedAt.current = file.updatedAt;
-
-    const poll = setInterval(async () => {
-      // Don't reload while user is actively editing (has locks)
-      const hasMyLocks = locks.some(l => l.lockedBy === currentUserId);
-      if (hasMyLocks) return;
-
-      try {
-        const latest = await api.files.get(projectId, fileId);
-        if (lastUpdatedAt.current && latest.updatedAt !== lastUpdatedAt.current) {
-          // File was updated by another user — reload content
-          lastUpdatedAt.current = latest.updatedAt;
-          setFile(latest);
-          setContent(latest.content);
-          diagramClient.sendText(`file://${fileId}`, latest.content, viewType, showInherited);
-        }
-      } catch { /* ignore */ }
-    }, 10_000); // poll every 10 seconds
-
-    return () => clearInterval(poll);
-  }, [projectId, fileId, isStartupProject, locks, currentUserId, viewType, showInherited]);
+    return pollWhileVisible(() => { void lookRef.current(); }, 10_000); // poll every 10 seconds
+  }, [projectId, fileId, isStartupProject]);
 
   // Record recent file visit once both file and project name are loaded
   useEffect(() => {
@@ -589,16 +647,7 @@ export default function EditorPage() {
     if (!projectId || !fileId) return;
     let cancelled = false;
     (async () => {
-      const list = await api.files.list(projectId);
-      const others = list.filter((f) => f.id !== fileId).slice(0, DIAGRAM_CONTEXT_MAX_FILES);
-      const files = await Promise.all(others.map((f) => api.files.get(projectId, f.id)));
-      const context: { name: string; content: string }[] = [];
-      let total = 0;
-      for (const f of files) {
-        total += f.content.length;
-        if (total > DIAGRAM_CONTEXT_MAX_CHARS) break;
-        context.push({ name: f.name, content: f.content });
-      }
+      const context = await api.files.context(projectId, fileId);
       if (cancelled) return;
       diagramClient.setContext(context);
       if (contentRef.current) {
@@ -607,12 +656,13 @@ export default function EditorPage() {
       }
     })().catch(() => { /* no context: sibling imports stay unresolved */ });
     return () => { cancelled = true; diagramClient.setContext(null); };
-  }, [projectId, fileId]);
+  }, [projectId, fileId, attempt]);
 
   const handleAiFileEdited = useCallback(async () => {
     if (!projectId || !fileId) return;
     try {
       const f = await api.files.get(projectId, fileId);
+      if (!openRef.current) return;
       const currentContent = contentRef.current;
       // Push current content to undo history before AI edit
       pushHistory(currentContent);
@@ -621,10 +671,13 @@ export default function EditorPage() {
         preAiContentRef.current = currentContent;
         sessionStorage.setItem(preAiStorageKey, currentContent);
       }
+      if (held()) setNotice(''); // it was about the text that is replaced now
       const hunks = computeDiffHunks(preAiContentRef.current, f.content);
       setAiChangeHunks(hunks);
       setFile(f);
       setContent(f.content);
+      loaded(f.content);
+      setVersion(f.version);
       checkPartNumbers();
       // Use executeEdits to preserve undo stack (Ctrl+Z works)
       monacoRef.current?.setContentWithUndo(f.content);
@@ -632,7 +685,7 @@ export default function EditorPage() {
     } catch {
       // Silently ignore — file may have been deleted
     }
-  }, [projectId, fileId, viewType, showInherited, preAiStorageKey, pushHistory, checkPartNumbers]);
+  }, [projectId, fileId, viewType, showInherited, preAiStorageKey, pushHistory, checkPartNumbers, loaded]);
 
   const clearAiTracking = useCallback(() => {
     preAiContentRef.current = null;
@@ -640,47 +693,17 @@ export default function EditorPage() {
     setAiChangeHunks([]);
   }, [preAiStorageKey]);
 
-  // ─── Subscribe to MCP edit events (Claude Desktop, Cursor, etc.) ──────
-  // Mints a short-lived SSE token (60s) instead of exposing the full session
-  // JWT in the query string.  Reconnects with a fresh token on expiry.
+  // ─── Follow MCP edits (Claude Desktop, Cursor, etc.) ──────────────────
+  const aiEditedRef = useRef(handleAiFileEdited);
+  aiEditedRef.current = handleAiFileEdited;
   useEffect(() => {
     if (!projectId || !fileId) return;
-    let es: EventSource | null = null;
-    let cancelled = false;
-
-    const connect = async () => {
-      const authToken = useAuthStore.getState().token;
-      if (!authToken || cancelled) return;
-
-      // Mint a purpose-limited 60s SSE token
-      try {
-        const resp = await fetch(`/api/projects/${projectId}/files/${fileId}/sse-token`, {
-          method: 'POST',
-          headers: { Authorization: `Bearer ${authToken}`, 'Content-Type': 'application/json' },
-        });
-        if (!resp.ok || cancelled) return;
-        const { token: sseToken } = await resp.json();
-
-        es = new EventSource(`/api/projects/${projectId}/files/${fileId}/events?token=${encodeURIComponent(sseToken)}`);
-        es.onmessage = (e) => {
-          try {
-            const data = JSON.parse(e.data);
-            if (data.action === 'updated') handleAiFileEdited();
-          } catch { /* malformed event */ }
-        };
-        es.onerror = () => {
-          // Token likely expired (60s) — reconnect with a fresh one
-          es?.close();
-          if (!cancelled) setTimeout(connect, 1000);
-        };
-      } catch { /* fetch failed — retry later */
-        if (!cancelled) setTimeout(connect, 5000);
-      }
-    };
-
-    connect();
-    return () => { cancelled = true; es?.close(); };
-  }, [projectId, fileId, handleAiFileEdited]);
+    return followFile({
+      projectId, fileId,
+      onUpdate: () => { void aiEditedRef.current(); },
+      onBack: () => { void lookRef.current(); },
+    });
+  }, [projectId, fileId]);
 
   const handleAcceptAiChange = useCallback((hunkId: string | 'all') => {
     if (hunkId === 'all') {
@@ -696,17 +719,15 @@ export default function EditorPage() {
 
   const handleRevertAiChange = useCallback((hunkId: string | 'all') => {
     const preContent = preAiContentRef.current;
-    if (!preContent) return;
+    if (!preContent || !canWrite) return;
 
     if (hunkId === 'all') {
       // Revert all — restore original content
       clearAiTracking();
       setContent(preContent);
+      saveNow(preContent).catch((e) => console.error('Save failed:', e)); // the status bar says so too
       monacoRef.current?.setContentWithUndo(preContent);
       diagramClient.sendText(`file://${fileId}`, preContent, viewType, showInherited);
-      if (projectId && fileId) {
-        saveFile(projectId, fileId, preContent).catch(() => {});
-      }
     } else {
       // Revert individual hunk — splice old lines back in
       const hunk = aiChangeHunks.find(h => h.id === hunkId);
@@ -728,29 +749,25 @@ export default function EditorPage() {
         setAiChangeHunks(newHunks);
       }
       setContent(newContent);
+      saveNow(newContent).catch((e) => console.error('Save failed:', e)); // the status bar says so too
       monacoRef.current?.setContentWithUndo(newContent);
       diagramClient.sendText(`file://${fileId}`, newContent, viewType, showInherited);
-      if (projectId && fileId) {
-        saveFile(projectId, fileId, newContent).catch(() => {});
-      }
     }
-  }, [content, aiChangeHunks, projectId, fileId, viewType, showInherited, clearAiTracking, saveFile]);
+  }, [content, aiChangeHunks, projectId, fileId, viewType, showInherited, clearAiTracking, saveNow, canWrite]);
 
   // ─── Undo / Redo handlers (must be after clearAiTracking) ──────────────
   const handleUndo = useCallback(() => {
     const h = historyRef.current;
-    if (h.length === 0) return;
+    if (h.length === 0 || !canWrite) return;
     const prev = h.pop()!;
     redoStackRef.current.push(content);
     setCanUndo(h.length > 0);
     setCanRedo(true);
     persistStacks();
     setContent(prev);
+    saveNow(prev).catch((e) => console.error('Save failed:', e)); // the status bar says so too
     monacoRef.current?.setContentWithUndo(prev);
     diagramClient.sendText(`file://${fileId}`, prev, viewType, showInherited);
-    if (projectId && fileId) {
-      saveFile(projectId, fileId, prev).catch(() => {});
-    }
     const preContent = preAiContentRef.current;
     if (preContent) {
       if (prev === preContent) {
@@ -761,22 +778,20 @@ export default function EditorPage() {
         if (newHunks.length === 0) clearAiTracking();
       }
     }
-  }, [content, projectId, fileId, viewType, showInherited, clearAiTracking, persistStacks, saveFile]);
+  }, [content, projectId, fileId, viewType, showInherited, clearAiTracking, persistStacks, saveNow, canWrite]);
 
   const handleRedo = useCallback(() => {
     const r = redoStackRef.current;
-    if (r.length === 0) return;
+    if (r.length === 0 || !canWrite) return;
     const next = r.pop()!;
     historyRef.current.push(content);
     setCanUndo(true);
     setCanRedo(r.length > 0);
     persistStacks();
     setContent(next);
+    saveNow(next).catch((e) => console.error('Save failed:', e)); // the status bar says so too
     monacoRef.current?.setContentWithUndo(next);
     diagramClient.sendText(`file://${fileId}`, next, viewType, showInherited);
-    if (projectId && fileId) {
-      saveFile(projectId, fileId, next).catch(() => {});
-    }
     const preContent = preAiContentRef.current;
     if (preContent) {
       if (next === preContent) {
@@ -787,15 +802,11 @@ export default function EditorPage() {
         if (newHunks.length === 0) clearAiTracking();
       }
     }
-  }, [content, projectId, fileId, viewType, showInherited, clearAiTracking, persistStacks, saveFile]);
-
-  const aiChangeHunksRef = useRef(aiChangeHunks);
-  aiChangeHunksRef.current = aiChangeHunks;
+  }, [content, projectId, fileId, viewType, showInherited, clearAiTracking, persistStacks, saveNow, canWrite]);
 
   const handleChange = useCallback((value: string) => {
     // Allow edits when user has checked-out elements (MonacoEditor handles per-element restriction)
-    const hasLocks = myLockedElements.size > 0;
-    if (readOnly && !hasLocks) return;
+    if (!canWrite) return;
     setContent(value);
     // Send text to diagram-service for server-side parsing → BDD generation
     diagramClient.sendText(`file://${fileId}`, value, viewType, showInherited);
@@ -813,55 +824,142 @@ export default function EditorPage() {
       }
     }
 
-    // Suppress autosave while AI changes are pending review (AI tools already saved to server)
-    if (aiChangeHunksRef.current.length > 0) return;
-
-    // Debounced autosave — push snapshot before saving
-    clearTimeout(saveTimer.current);
-    const prevContent = content;
-    saveTimer.current = setTimeout(async () => {
-      if (!projectId || !fileId) return;
-      pushHistory(prevContent);
-      setSaving(true);
-      try {
-        await saveFile(projectId, fileId, value);
-      } catch (e) {
-        console.error('Autosave failed:', e);
-      } finally {
-        setSaving(false);
-      }
-    }, AUTOSAVE_DEBOUNCE_MS);
-  }, [projectId, fileId, readOnly, viewType, showInherited, myLockedElements, clearAiTracking, content, pushHistory, saveFile]);
+    // Debounced autosave — push snapshot before saving. Text the server already has (an AI edit) is not sent again.
+    edited(value, () => pushHistory(content));
+  }, [fileId, canWrite, viewType, showInherited, clearAiTracking, content, pushHistory, edited]);
 
   const handleSave = async () => {
-    const hasLocks = myLockedElements.size > 0;
-    if (!projectId || !fileId || (readOnly && !hasLocks)) return;
-    clearTimeout(saveTimer.current);
-    setSaving(true);
+    if (!projectId || !fileId || !canWrite) return;
+    if (held() === 'changed') {
+      const choice = await chooseDialog({
+        message: tr('editor.choose_version', { file: file?.name }),
+        options: [tr('editor.choose_mine'), tr('editor.choose_theirs')],
+      });
+      if (choice === null || !openRef.current) return;
+      if (choice === 1) { await takeOtherVersion(); return; }
+    }
+    setNotice('');
     try {
-      await saveFile(projectId, fileId, content);
+      await saveNow(contentRef.current, true);
     } catch (e) {
-      setError(e instanceof Error ? e.message : tr('editor.err_save'));
-    } finally {
-      setSaving(false);
+      if (e instanceof HeldError) return; // changed once more: the notice says so
+      setNotice(e instanceof Error ? e.message : tr('editor.err_save'));
     }
   };
 
-  if (error) return <div style={{ padding: 32, color: '#f48771' }}>{error}</div>;
+  /** Someone else's version takes the place of the text on screen. */
+  const showOtherVersion = (latest: SysMLFile) => {
+    clearHistory();
+    clearAiTracking();
+    setVersion(latest.version);
+    setFile(latest);
+    setContent(latest.content);
+    contentRef.current = latest.content;
+  };
+
+  const takeOtherVersion = async () => {
+    if (!projectId || !fileId) return;
+    try {
+      const latest = await api.files.get(projectId, fileId);
+      if (!openRef.current) return;
+      loaded(latest.content);
+      showOtherVersion(latest);
+      setNotice('');
+      diagramClient.sendText(`file://${fileId}`, latest.content, viewType, showInherited);
+    } catch (e) {
+      setNotice(e instanceof Error ? e.message : tr('editor.err_save'));
+    }
+  };
+
+  /** Text that was not saved when this file was left in this tab: shown again only if the user wants it. */
+  const offerDraft = async (f: SysMLFile) => {
+    const left = draft.read();
+    if (!left) return;
+    if (left.text === f.content) { draft.clear(); return; } // its save had arrived after all
+    const changed = left.version !== (f.version ?? null);
+    const choice = await chooseDialog({
+      message: tr(changed ? 'editor.draft_found_changed' : 'editor.draft_found', { file: f.name }),
+      options: [tr('editor.draft_restore'), tr('editor.draft_delete')],
+    });
+    if (choice === null || !openRef.current) return; // asked again when the file is next opened
+    draft.clear();
+    if (choice !== 0) return;
+    if (!changed) pushHistory(contentRef.current);
+    setContent(left.text);
+    hold(left.text, changed ? 'changed' : 'draft');
+    setNotice(tr(changed ? 'editor.draft_restored_changed' : 'editor.draft_restored'));
+    diagramClient.sendText(`file://${fileId}`, left.text, viewType, showInherited);
+  };
+
+  const saveBeforeLeaving = () =>
+    Promise.race([flush(), new Promise((_, no) => { setTimeout(() => no(new Error('timeout')), SIGN_OUT_SAVE_MS); })]);
+
+  /** Opening another project: save first; text that could not be saved stays in this tab as a draft, if the user goes. */
+  const beforeLeave = () => saveBeforeLeaving().then(() => true, () =>
+    confirmDialog({ message: tr('editor.confirm_leave_unsaved', { file: file?.name }), danger: true }));
+
+  /** Signing out: save first; false when the user would rather stay than lose text that could not be saved. */
+  const beforeSignOut = async () => {
+    try {
+      await saveBeforeLeaving();
+      return true;
+    } catch {
+      if (!(await confirmDialog({ message: tr('editor.confirm_sign_out_unsaved', { file: file?.name }), danger: true }))) return false;
+      loaded(contentRef.current); // given up: neither sent nor kept
+      return true;
+    }
+  };
+
+  if (error) {
+    return (
+      <div style={{ padding: 32, color: '#f48771' }}>
+        <div role="alert">{error}</div>
+        <button type="button" onClick={() => { setError(''); setAttempt((n) => n + 1); }}
+          style={{ marginTop: 12, padding: '8px 14px', fontSize: 13, borderRadius: 4, cursor: 'pointer', border: `1px solid ${t.btnBorder}`, background: t.btnBg, color: t.text }}>{tr('project_address.retry')}</button>
+      </div>
+    );
+  }
   if (!file) return <div style={{ padding: 32, color: '#666' }}>{tr('common.loading')}</div>;
+
+  // Next to Save; on phones, where the top bar has no room, in the status bar
+  const saveState = (
+    <span style={{
+      fontSize: 12, whiteSpace: 'nowrap', flexShrink: 0, color: mobile ? '#fff' : t.textSecondary,
+      ...(saveStatus === 'failed' ? { background: t.error, color: '#fff', padding: '2px 6px', borderRadius: 3 } : {}),
+    }}>
+      {saving ? tr('common.saving')
+        : saveStatus === 'failed' ? tr('editor.save_failed')
+        : saveStatus === 'unsaved' ? tr('editor.unsaved')
+        : tr('common.saved')}
+    </span>
+  );
 
   return (
     <div style={{ height: '100%', display: 'flex', flexDirection: 'column', background: t.bg }}>
       <Header
+        project={{ id: projectId, name: projectName }}
+        beforeLeave={beforeLeave}
         title={`${file.name}${readOnly ? (isStartupProject ? tr('editor.check_out_to_edit_suffix') : tr('editor.read_only_suffix')) : ''}`}
-        titleExtra={siblingFiles.length > 1 ? (
-          <div ref={fileSwitcherRef} style={{ position: 'relative', display: 'inline-flex' }}>
+        titleExtra={(
+          <div
+            ref={fileSwitcherRef}
+            style={{ position: 'relative', display: 'inline-flex' }}
+            onKeyDown={(e) => {
+              if (e.key !== 'Escape' || !fileSwitcherOpen) return;
+              setFileSwitcherOpen(false);
+              e.currentTarget.querySelector('button')?.focus();
+            }}
+            onBlur={(e) => { if (e.relatedTarget && !e.currentTarget.contains(e.relatedTarget)) setFileSwitcherOpen(false); }}
+          >
             <button
+              type="button"
+              aria-expanded={fileSwitcherOpen}
+              aria-label={tr('editor.switch_file_title')}
               onClick={() => setFileSwitcherOpen((v) => !v)}
               style={{
                 background: 'transparent', border: 'none', color: t.textSecondary,
                 cursor: 'pointer', fontSize: 10, padding: '2px 4px', borderRadius: 3,
-                display: 'flex', alignItems: 'center',
+                display: 'flex', alignItems: 'center', ...(mobile ? { minHeight: 24 } : {}),
               }}
               onMouseEnter={(e) => { e.currentTarget.style.color = t.info; }}
               onMouseLeave={(e) => { e.currentTarget.style.color = t.textSecondary; }}
@@ -871,19 +969,22 @@ export default function EditorPage() {
               <div style={{
                 position: 'absolute', top: 28, left: -8, zIndex: 9999,
                 background: t.bgSecondary, border: `1px solid ${t.border}`, borderRadius: 6,
-                boxShadow: t.shadow, minWidth: 220, maxWidth: 340, padding: '4px 0',
+                boxShadow: t.shadow, minWidth: 220, maxWidth: 340, padding: '4px 0', maxHeight: 'calc(100vh - 80px)', overflowY: 'auto',
               }}>
-                <div style={{ padding: '6px 12px', color: t.textMuted, fontSize: 10, textTransform: 'uppercase', letterSpacing: 0.5 }}>
+                {siblingFiles.length > 1 && <div style={{ padding: '6px 12px', color: t.textMuted, fontSize: 11 }}>
                   {tr('editor.project_files_header', { project: projectName })}
-                </div>
-                {siblingFiles.map((sf) => (
-                  <div
+                </div>}
+                {siblingFiles.length > 1 && siblingFiles.map((sf) => (
+                  <button
+                    type="button"
                     key={sf.id}
+                    aria-current={sf.id === fileId ? 'page' : undefined}
                     onClick={() => {
                       if (sf.id !== fileId) navigate(`/projects/${projectId}/files/${sf.id}`);
                       setFileSwitcherOpen(false);
                     }}
                     style={{
+                      width: '100%', border: 'none', fontFamily: 'inherit', textAlign: 'left',
                       padding: '7px 12px', cursor: sf.id === fileId ? 'default' : 'pointer',
                       display: 'flex', alignItems: 'center', justifyContent: 'space-between',
                       background: sf.id === fileId ? t.accentBg : 'transparent',
@@ -898,16 +999,36 @@ export default function EditorPage() {
                     <span style={{ color: t.textDim, fontSize: 10, flexShrink: 0, marginLeft: 8 }}>
                       {(sf.size / 1024).toFixed(1)} KB
                     </span>
-                  </div>
+                  </button>
+                ))}
+                {siblingFiles.length > 1 && <div style={{ borderTop: `1px solid ${t.border}`, margin: '4px 0' }} />}
+                <div style={{ padding: '6px 12px', color: t.textMuted, fontSize: 11 }}>{tr('diagram.export_title')}</div>
+                {(['png', 'svg'] as const).map((format) => (
+                  <button
+                    key={format} type="button" disabled={!exportDiagram.current}
+                    onClick={() => { exportDiagram.current?.(format); setFileSwitcherOpen(false); }}
+                    onMouseEnter={(e) => { e.currentTarget.style.background = t.bgHover; }}
+                    onMouseLeave={(e) => { e.currentTarget.style.background = 'transparent'; }}
+                    style={{ width: '100%', border: 'none', background: 'transparent', fontFamily: 'inherit', fontSize: 12, textAlign: 'left', padding: '7px 12px', justifyContent: 'flex-start', cursor: exportDiagram.current ? 'pointer' : 'default', color: exportDiagram.current ? t.text : t.textDim }}
+                  >{tr(`diagram.export_as_${format}`)}</button>
                 ))}
               </div>
             )}
           </div>
-        ) : undefined}
+        )}
+        status={mobile ? undefined : saveState}
         showSave={!readOnly}
         onSave={handleSave}
+        beforeSignOut={beforeSignOut}
         saving={saving}
       />
+      {notice && (
+        <div role="alert" style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '6px 12px', background: t.errorBg, color: t.error, borderBottom: `1px solid ${t.border}`, fontSize: 13, flexShrink: 0 }}>
+          <span style={{ flex: 1, wordBreak: 'break-word' }}>{notice}</span>
+          <button type="button" onClick={() => setNotice('')} aria-label={tr('common.close')} title={tr('common.close')}
+            style={{ background: 'none', border: 'none', color: t.error, cursor: 'pointer', fontSize: 16, lineHeight: 1, padding: 4 }}>&times;</button>
+        </div>
+      )}
       {/* ── Checkout warning toast ───────────────────────────────── */}
       {checkoutWarning && (
         <div style={{
@@ -927,14 +1048,16 @@ export default function EditorPage() {
         if (otherLocks.length === 0) return null;
         return (
           <div style={{ background: t.bgTertiary, borderBottom: `1px solid ${t.border}`, padding: '0 12px', flexShrink: 0 }}>
-            <div
+            <button
+              type="button"
+              aria-expanded={lockBarOpen}
               onClick={() => setLockBarOpen(v => !v)}
-              style={{ display: 'flex', alignItems: 'center', gap: 6, padding: '3px 0', cursor: 'pointer', fontSize: 10, color: t.textMuted }}
+              style={{ width: '100%', background: 'none', border: 'none', fontFamily: 'inherit', textAlign: 'left', display: 'flex', alignItems: 'center', gap: 6, padding: '3px 0', cursor: 'pointer', fontSize: 10, color: t.textMuted }}
             >
               <span style={{ color: t.warning }}>&#128274;</span>
               <span>{tr('editor.locked_by_others_count', { count: otherLocks.length })}</span>
               <span style={{ fontSize: 8 }}>{lockBarOpen ? '\u25B2' : '\u25BC'}</span>
-            </div>
+            </button>
             {lockBarOpen && (
               <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', paddingBottom: 4 }}>
                 {otherLocks.map(lock => (
@@ -959,12 +1082,30 @@ export default function EditorPage() {
           </div>
         );
       })()}
+      {mobile && (
+        <div role="tablist" aria-label={tr('editor.phone_tabs')} style={{ display: 'flex', flexShrink: 0, background: t.bgSecondary, borderBottom: `1px solid ${t.border}` }}
+          onKeyDown={(e) => {
+            if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
+            e.preventDefault();
+            const next = phoneTab === 'code' ? 'diagram' : 'code';
+            setPhoneTab(next);
+            document.getElementById(`editor-tab-${next}`)?.focus();
+          }}>
+          {(['code', 'diagram'] as const).map((tab) => (
+            <button key={tab} type="button" role="tab" id={`editor-tab-${tab}`} aria-controls={`editor-${tab}`} aria-selected={phoneTab === tab} tabIndex={phoneTab === tab ? 0 : -1}
+              onClick={() => setPhoneTab(tab)}
+              style={{ flex: 1, minHeight: 44, border: 'none', borderBottom: `2px solid ${phoneTab === tab ? t.accent : 'transparent'}`, background: 'none', color: phoneTab === tab ? t.text : t.textSecondary, fontSize: 14, fontWeight: phoneTab === tab ? 600 : 400, fontFamily: 'inherit', cursor: 'pointer' }}>
+              {tr(`editor.phone_tab_${tab}`)}
+            </button>
+          ))}
+        </div>
+      )}
       {/* ── Main layout ─────────────────────────────────────────── */}
-      <div ref={containerRef} style={{ flex: 1, display: 'flex', flexDirection: mobile ? 'column' : 'row', overflow: 'hidden' }}>
+      <div ref={containerRef} style={{ flex: 1, display: 'flex', overflow: 'hidden', position: 'relative' }}>
           {/* Editor pane */}
-          <div style={{
+          <div {...phonePanel('code')} style={{
             ...(mobile
-              ? { height: editorOpen ? `${splitPct}%` : 0, transition: 'height 0.2s ease' }
+              ? phonePane('code')
               : { width: editorOpen ? `${splitPct}%` : 0, transition: 'width 0.2s ease' }),
             flexShrink: 0,
             overflow: 'hidden',
@@ -1062,10 +1203,8 @@ export default function EditorPage() {
           </div>
 
           {/* Divider with toggle button */}
-          <div style={{
-            ...(mobile
-              ? { height: 30, flexDirection: 'row', justifyContent: 'center', borderTop: `1px solid ${t.border}`, borderBottom: `1px solid ${t.border}` }
-              : { width: 22, flexDirection: 'column', borderLeft: `1px solid ${t.border}`, borderRight: `1px solid ${t.border}` }),
+          {!mobile && <div style={{
+            width: 22, flexDirection: 'column', borderLeft: `1px solid ${t.border}`, borderRight: `1px solid ${t.border}`,
             flexShrink: 0,
             display: 'flex',
             alignItems: 'center',
@@ -1080,7 +1219,7 @@ export default function EditorPage() {
                 onTouchStart={onDividerTouchStart}
                 style={{
                   position: 'absolute', inset: 0,
-                  cursor: mobile ? 'row-resize' : 'col-resize',
+                  cursor: 'col-resize',
                   touchAction: 'none',
                 }}
                 onMouseEnter={e => (e.currentTarget.style.background = '#007acc22')}
@@ -1101,10 +1240,10 @@ export default function EditorPage() {
               title={editorOpen ? tr('editor.close_editor_title') : tr('editor.open_editor_title')}
               style={{
                 position: 'relative', zIndex: 2,
-                ...(mobile ? {} : { marginTop: 'auto', marginBottom: 'auto' }),
+                marginTop: 'auto', marginBottom: 'auto',
                 background: t.btnBg, border: 'none',
                 color: t.text, cursor: 'pointer',
-                width: mobile ? 64 : 18, height: mobile ? 26 : 32, borderRadius: 3,
+                width: 18, height: 32, borderRadius: 3,
                 fontSize: 12, display: 'flex', alignItems: 'center',
                 justifyContent: 'center', padding: 0,
                 lineHeight: 1,
@@ -1112,21 +1251,21 @@ export default function EditorPage() {
               onMouseEnter={e => (e.currentTarget.style.background = t.statusBar)}
               onMouseLeave={e => (e.currentTarget.style.background = t.btnBg)}
             >
-              {mobile ? (editorOpen ? '\u25B2' : '\u25BC') : editorOpen ? '\u2039' : '\u203A'}
+              {editorOpen ? '\u2039' : '\u203A'}
             </button>
-          </div>
+          </div>}
 
           {/* Diagram pane: element panel + viewer + AI panel */}
-          <div style={{ flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column', overflow: 'hidden' }}>
+          <div {...phonePanel('diagram')} style={{ ...(mobile ? phonePane('diagram') : { flex: 1, minHeight: 0 }), display: 'flex', flexDirection: 'column', overflow: 'hidden' }}>
             {/* Diagram toolbar */}
             <div style={{
               display: 'flex', alignItems: 'center', gap: 8, padding: '3px 10px',
               background: t.bgSecondary, borderBottom: `1px solid ${t.border}`, flexShrink: 0,
             }}>
-              <span style={{ fontSize: 11, color: t.text, fontWeight: 600, marginRight: 4 }}>
-                {tr(`editor.view_${viewType.replace('-', '_')}`)}
-              </span>
-              <span style={{ fontSize: 10, color: t.textMuted }}>SysML v2</span>
+              <ViewPicker value={viewType} onChange={(view) => {
+                setViewType(view);
+                if (fileId) diagramClient.sendText(`file://${fileId}`, content, view, showInherited);
+              }} />
               <span style={{ flex: 1 }} />
               <button
                 onClick={() => setAiOpen((v) => !v)}
@@ -1223,10 +1362,6 @@ export default function EditorPage() {
                 showLegend={showLegend}
                 onToggleLegend={() => setShowLegend(!showLegend)}
                 viewType={viewType}
-                onViewTypeChange={(vt) => {
-                  setViewType(vt);
-                  if (fileId) diagramClient.sendText(`file://${fileId}`, content, vt, showInherited);
-                }}
                 showInherited={showInherited}
                 onShowInheritedChange={(v) => {
                   setShowInherited(v);
@@ -1234,6 +1369,7 @@ export default function EditorPage() {
                 }}
                 projectName={projectName}
                 fileName={file?.name || ''}
+                exportRef={exportDiagram}
                 locks={locks}
                 currentUserId={currentUserId}
                 onCheckOut={handleCheckOut}
@@ -1261,34 +1397,36 @@ export default function EditorPage() {
       }}>
         <span>SysML v2</span>
         <span style={{ opacity: 0.5 }}>|</span>
-        <span>{saving ? tr('common.saving') : tr('common.saved')}</span>
-        <span style={{ opacity: 0.5 }}>|</span>
+        {mobile && <>{saveState}<span style={{ opacity: 0.5 }}>|</span></>}
         <button
           onClick={handleUndo}
-          disabled={!canUndo}
+          disabled={!undoable}
           title={tr('editor.undo_title')}
           style={{
-            background: 'none', border: 'none', color: canUndo ? '#fff' : '#555',
-            cursor: canUndo ? 'pointer' : 'default', fontSize: 16,
+            background: 'none', border: 'none', color: undoable ? '#fff' : '#555',
+            cursor: undoable ? 'pointer' : 'default', fontSize: 16,
             padding: '0 3px', display: 'flex', alignItems: 'center',
-            fontWeight: 700, opacity: canUndo ? 1 : 0.4,
+            fontWeight: 700, opacity: undoable ? 1 : 0.4,
           }}
         >{'\u21B6'}</button>
         <button
           onClick={handleRedo}
-          disabled={!canRedo}
+          disabled={!redoable}
           title={tr('editor.redo_title')}
           style={{
-            background: 'none', border: 'none', color: canRedo ? '#fff' : '#555',
-            cursor: canRedo ? 'pointer' : 'default', fontSize: 16,
+            background: 'none', border: 'none', color: redoable ? '#fff' : '#555',
+            cursor: redoable ? 'pointer' : 'default', fontSize: 16,
             padding: '0 3px', display: 'flex', alignItems: 'center',
-            fontWeight: 700, opacity: canRedo ? 1 : 0.4,
+            fontWeight: 700, opacity: redoable ? 1 : 0.4,
           }}
         >{'\u21B7'}</button>
         <span style={{ opacity: 0.5 }}>|</span>
         {/* Error / warning badge — click to toggle debug panel */}
         <button
-          onClick={() => setDebugOpen(v => !v)}
+          onClick={() => {
+            // On phones the list of problems lies under the code.
+            if (mobile && phoneTab === 'diagram') { setPhoneTab('code'); setDebugOpen(true); } else setDebugOpen(v => !v);
+          }}
           style={{
             background: 'none', border: 'none', cursor: 'pointer', color: '#fff',
             display: 'flex', alignItems: 'center', gap: 6, padding: 0, fontSize: 12,

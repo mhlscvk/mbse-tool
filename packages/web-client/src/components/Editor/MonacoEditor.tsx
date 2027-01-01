@@ -3,6 +3,9 @@ import * as monaco from 'monaco-editor';
 import { parseSysmlElementRanges } from '../../utils/sysml-helpers.js';
 import { SYSML_KEYWORDS } from '../../utils/sysml-keywords.js';
 import type { DiffHunk } from '../../utils/line-diff.js';
+import { shiftBetween } from '../../utils/text-shift.js';
+import { useTranslation } from 'react-i18next';
+import { translateBuiltInMenu } from './built-in-menu.js';
 
 // ─── Register SysML v2 language ────────────────────────────────────────────
 
@@ -227,6 +230,10 @@ const MonacoEditor = forwardRef<MonacoEditorHandle, MonacoEditorProps>(function 
   onReadOnlyEditRef.current = onReadOnlyEdit;
   const onChangeRef = useRef(onChange);
   onChangeRef.current = onChange;
+  // True while the page itself replaces the text: that is no edit outside the checked-out elements.
+  const replacingRef = useRef(false);
+  // True while a new `value` is shown: the page has that text already, so it is no change to report.
+  const showingRef = useRef(false);
 
   useImperativeHandle(ref, () => ({
     revealRange(startLine: number, startCol: number, endLine: number, endCol: number) {
@@ -250,7 +257,8 @@ const MonacoEditor = forwardRef<MonacoEditorHandle, MonacoEditorProps>(function 
       const model = editor.getModel();
       if (!model) return;
       const fullRange = model.getFullModelRange();
-      editor.executeEdits('ai-edit', [{ range: fullRange, text: newContent }]);
+      replacingRef.current = true;
+      try { editor.executeEdits('ai-edit', [{ range: fullRange, text: newContent }]); } finally { replacingRef.current = false; }
       valueRef.current = newContent;
     },
   }));
@@ -319,11 +327,11 @@ const MonacoEditor = forwardRef<MonacoEditorHandle, MonacoEditorProps>(function 
     let isReverting = false;
 
     editor.onDidChangeModelContent((e) => {
-      if (isReverting) return;
+      if (isReverting || showingRef.current) return;
 
       // If we have locked elements, check if the edit is within an allowed range
       const locked = myLockedRef.current;
-      if (locked && locked.size > 0) {
+      if (locked && locked.size > 0 && !replacingRef.current) {
         const model = editor.getModel();
         if (model) {
           const elementRanges = parseSysmlElementRanges(model.getValue());
@@ -463,6 +471,10 @@ const MonacoEditor = forwardRef<MonacoEditorHandle, MonacoEditorProps>(function 
     return () => disposable.dispose();
   }, []);
 
+  // The menu is in the user's language, also when it changes while the editor is open.
+  const { t: tr } = useTranslation();
+  useEffect(() => translateBuiltInMenu(tr), [tr]);
+
   // Determine lock status of current cursor element
   const cursorElementLocked = cursorElementName && myLockedElements ? myLockedElements.has(cursorElementName) : false;
 
@@ -475,8 +487,8 @@ const MonacoEditor = forwardRef<MonacoEditorHandle, MonacoEditorProps>(function 
     const checkInAction = editor.addAction({
       id: 'sysml.checkIn',
       label: cursorElementLocked
-        ? `Check In: ${cursorElementName}`
-        : `Check In (not checked out)`,
+        ? tr('editor_menu.check_in', { name: cursorElementName })
+        : tr('editor_menu.check_in_not_yours'),
       contextMenuGroupId: '9_locks',
       contextMenuOrder: 1,
       precondition: undefined,
@@ -495,10 +507,10 @@ const MonacoEditor = forwardRef<MonacoEditorHandle, MonacoEditorProps>(function 
     const checkOutAction = editor.addAction({
       id: 'sysml.checkOut',
       label: cursorElementLocked
-        ? `Check Out (already checked out)`
+        ? tr('editor_menu.check_out_already_yours')
         : cursorElementName
-          ? `Check Out: ${cursorElementName}`
-          : 'Check Out Element',
+          ? tr('editor_menu.check_out', { name: cursorElementName })
+          : tr('editor_menu.check_out_element'),
       contextMenuGroupId: '9_locks',
       contextMenuOrder: 2,
       precondition: undefined,
@@ -516,7 +528,7 @@ const MonacoEditor = forwardRef<MonacoEditorHandle, MonacoEditorProps>(function 
 
     const findReplaceAction = editor.addAction({
       id: 'sysml.findReplaceElement',
-      label: 'Find & Replace Element Name',
+      label: tr('editor_menu.find_replace'),
       contextMenuGroupId: '9_locks',
       contextMenuOrder: 3,
       precondition: undefined,
@@ -536,7 +548,7 @@ const MonacoEditor = forwardRef<MonacoEditorHandle, MonacoEditorProps>(function 
 
     const selectAllAction = editor.addAction({
       id: 'sysml.selectAllOccurrences',
-      label: 'Select All Occurrences',
+      label: tr('editor_menu.select_all'),
       contextMenuGroupId: '9_locks',
       contextMenuOrder: 4,
       precondition: undefined,
@@ -561,8 +573,8 @@ const MonacoEditor = forwardRef<MonacoEditorHandle, MonacoEditorProps>(function 
     const showOnlyAction = editor.addAction({
       id: 'sysml.showOnly',
       label: cursorElementName
-        ? `Show Only: ${cursorElementName}`
-        : 'Show Only This Element',
+        ? tr('editor_menu.show_only', { name: cursorElementName })
+        : tr('editor_menu.show_only_element'),
       contextMenuGroupId: '9_locks',
       contextMenuOrder: 5,
       precondition: undefined,
@@ -579,7 +591,7 @@ const MonacoEditor = forwardRef<MonacoEditorHandle, MonacoEditorProps>(function 
       selectAllAction.dispose();
       showOnlyAction.dispose();
     };
-  }, [cursorElementName, cursorElementLocked]);
+  }, [cursorElementName, cursorElementLocked, tr]);
 
   // ─── AI change highlighting & context menu ──────────────────────────────
   const aiDecorationsRef = useRef<string[]>([]);
@@ -635,7 +647,7 @@ const MonacoEditor = forwardRef<MonacoEditorHandle, MonacoEditorProps>(function 
 
     const acceptAllAction = editor.addAction({
       id: 'ai.acceptAll',
-      label: 'Accept All AI Changes',
+      label: tr('editor_menu.ai_accept_all'),
       contextMenuGroupId: '8_ai_changes',
       contextMenuOrder: 1,
       run: () => { onAcceptAiChangeRef.current?.('all'); },
@@ -643,15 +655,16 @@ const MonacoEditor = forwardRef<MonacoEditorHandle, MonacoEditorProps>(function 
 
     const revertAllAction = editor.addAction({
       id: 'ai.revertAll',
-      label: 'Revert All AI Changes',
+      label: tr('editor_menu.ai_revert_all'),
       contextMenuGroupId: '8_ai_changes',
       contextMenuOrder: 2,
+      precondition: '!editorReadonly',
       run: () => { onRevertAiChangeRef.current?.('all'); },
     });
 
     const acceptThisAction = editor.addAction({
       id: 'ai.acceptThis',
-      label: 'Accept This Change',
+      label: tr('editor_menu.ai_accept_this'),
       contextMenuGroupId: '8_ai_changes',
       contextMenuOrder: 3,
       precondition: undefined,
@@ -663,10 +676,10 @@ const MonacoEditor = forwardRef<MonacoEditorHandle, MonacoEditorProps>(function 
 
     const revertThisAction = editor.addAction({
       id: 'ai.revertThis',
-      label: 'Revert This Change',
+      label: tr('editor_menu.ai_revert_this'),
       contextMenuGroupId: '8_ai_changes',
       contextMenuOrder: 4,
-      precondition: undefined,
+      precondition: '!editorReadonly',
       run: () => {
         const hunk = getHunkAtCursor();
         if (hunk) onRevertAiChangeRef.current?.(hunk.id);
@@ -679,7 +692,7 @@ const MonacoEditor = forwardRef<MonacoEditorHandle, MonacoEditorProps>(function 
       acceptThisAction.dispose();
       revertThisAction.dispose();
     };
-  }, [aiChangeHunks]);
+  }, [aiChangeHunks, tr]);
 
   // Sync readOnly state and detect edit attempts
   const readOnlyRef = useRef(readOnly);
@@ -711,16 +724,34 @@ const MonacoEditor = forwardRef<MonacoEditorHandle, MonacoEditorProps>(function 
     return () => disposable.dispose();
   }, []);
 
-  // Sync external value changes without resetting cursor
+  // Sync external value changes; cursor, selection and scroll position stay on the text they were on
   useEffect(() => {
     const editor = editorRef.current;
     if (!editor) return;
     if (editor.getValue() !== value && valueRef.current !== value) {
-      const pos = editor.getPosition();
-      const scrollTop = editor.getScrollTop();
-      editor.setValue(value);
-      if (pos) editor.setPosition(pos);
-      editor.setScrollTop(scrollTop);
+      const model = editor.getModel();
+      if (!model) return;
+      const before = model.getValue();
+      const selections = (editor.getSelections() ?? []).map((s) => [
+        model.getOffsetAt({ lineNumber: s.selectionStartLineNumber, column: s.selectionStartColumn }),
+        model.getOffsetAt({ lineNumber: s.positionLineNumber, column: s.positionColumn }),
+      ]);
+      const topLine = editor.getVisibleRanges()[0]?.startLineNumber ?? 1;
+      const topOffset = model.getOffsetAt({ lineNumber: topLine, column: 1 });
+      const intoLine = editor.getScrollTop() - editor.getTopForLineNumber(topLine);
+      showingRef.current = true;
+      try { editor.setValue(value); } finally { showingRef.current = false; }
+      valueRef.current = value;
+      const shift = shiftBetween(before, model.getValue());
+      if (selections.length > 0) {
+        editor.setSelections(selections.map(([anchor, active]) => {
+          const a = model.getPositionAt(shift(anchor));
+          const b = model.getPositionAt(shift(active));
+          return new monaco.Selection(a.lineNumber, a.column, b.lineNumber, b.column);
+        }));
+      }
+      const newTopLine = model.getPositionAt(shift(topOffset)).lineNumber;
+      editor.setScrollTop(editor.getTopForLineNumber(newTopLine) + intoLine, monaco.editor.ScrollType.Immediate);
     }
   }, [value]);
 

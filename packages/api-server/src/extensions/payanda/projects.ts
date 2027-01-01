@@ -16,6 +16,7 @@
  * members for a startup project), so a site admin is listed only when one of
  * those rules reaches them (decision 2026-12-16).
  */
+import type { Prisma } from '@prisma/client';
 import { prisma } from '../../db.js';
 import { isAdmin } from '../../lib/auth-helpers.js';
 import { NotFound, Forbidden } from '../../lib/errors.js';
@@ -39,26 +40,28 @@ type ProjectRow = {
 };
 
 /** Set or clear the link. Same people who may administer the project. */
-export async function setPayandaLink(projectId: string, userId: string, userRole: string | undefined, linked: boolean) {
-  const project = await prisma.project.findUnique({ where: { id: projectId } });
+export async function setPayandaLink(
+  projectId: string, userId: string, userRole: string | undefined, linked: boolean, db: Prisma.TransactionClient = prisma,
+) {
+  const project = await db.project.findUnique({ where: { id: projectId } });
   if (!project) throw NotFound('Project');
   const admin = isAdmin(userRole);
   if (!admin) {
     if (project.isSystem) throw Forbidden();
     if (project.projectType === 'STARTUP' && project.startupId) {
-      const m = await prisma.startupMember.findUnique({
+      const m = await db.startupMember.findUnique({
         where: { startupId_userId: { startupId: project.startupId, userId } },
       });
       if (!m) throw NotFound('Project');
       if (m.role !== 'STARTUP_ADMIN' && m.role !== 'SITE_ADMIN') {
-        throw Forbidden('Only a startup admin can link a startup project to Payanda');
+        throw Forbidden('Only a startup admin can link a startup project to Payanda', 'startup_admin_only_link');
       }
     } else if (project.ownerId !== userId) {
       throw NotFound('Project');
     }
   }
   if (project.payandaLinked === linked) return project;
-  return prisma.project.update({ where: { id: projectId }, data: { payandaLinked: linked } });
+  return db.project.update({ where: { id: projectId }, data: { payandaLinked: linked } });
 }
 
 /** Linked projects the caller can read, each with everyone who can read it. */

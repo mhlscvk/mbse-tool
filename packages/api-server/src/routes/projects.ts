@@ -6,8 +6,10 @@ import { isAdmin } from '../lib/auth-helpers.js';
 import { asyncHandler, NotFound, Forbidden, BadRequest } from '../lib/errors.js';
 import { MAX_PROJECT_DEPTH } from '../config/constants.js';
 import { generateProjectDisplayId, generateFileDisplayId, projectOwnerRef } from '../lib/id-generator.js';
-import { setPayandaLink } from '../extensions/routes.js';
+import { createProjectFromPlan, setPayandaLink } from '../extensions/routes.js';
+import { planDraftId } from '../config/schemas.js';
 import { projectUuid } from '../lib/sysml-uuid.js';
+import { findByApiId } from '../services/project-address.js';
 import * as shareOps from '../services/project-share-ops.js';
 
 const router: IRouter = Router();
@@ -18,6 +20,11 @@ const createSchema = z.object({
   parentId: z.string().optional(),
   projectType: z.enum(['SYSTEM', 'STARTUP', 'USER']).optional(),
   startupId: z.string().optional(),
+});
+
+const fromPlanSchema = z.object({
+  name: z.string().trim().pipe(createSchema.shape.name),
+  planDraft: planDraftId,
 });
 
 router.use(requireAuth);
@@ -55,7 +62,7 @@ async function assertWrite(project: { ownerId: string; isSystem: boolean; projec
       where: { startupId_userId: { startupId: project.startupId, userId } },
     });
     if (!membership) throw NotFound('Project');
-    if (membership.role === 'STARTUP_USER') throw Forbidden('Startup users cannot modify projects');
+    if (membership.role === 'STARTUP_USER') throw Forbidden('Startup users cannot modify projects', 'startup_user_no_project_change');
     return;
   }
   if (!project.isSystem && project.ownerId !== userId && !admin) throw NotFound('Project');
@@ -151,7 +158,7 @@ router.post('/', asyncHandler(async (req: AuthRequest, res) => {
           where: { startupId_userId: { startupId: parent.startupId, userId: req.userId! } },
         });
         if (!membership) throw NotFound('Parent project');
-        if (membership.role === 'STARTUP_USER') throw Forbidden('Startup users cannot create projects');
+        if (membership.role === 'STARTUP_USER') throw Forbidden('Startup users cannot create projects', 'startup_user_no_project_create');
       }
       startupId = parent.startupId;
       projectType = 'STARTUP';
@@ -164,7 +171,7 @@ router.post('/', asyncHandler(async (req: AuthRequest, res) => {
       throw NotFound('Parent project');
     }
 
-    if (parent.depth >= MAX_PROJECT_DEPTH) throw BadRequest(`Maximum nesting depth (${MAX_PROJECT_DEPTH + 1} levels) reached`);
+    if (parent.depth >= MAX_PROJECT_DEPTH) throw BadRequest(`Maximum nesting depth (${MAX_PROJECT_DEPTH + 1} levels) reached`, 'project_depth_limit', { max: MAX_PROJECT_DEPTH + 1 });
     depth = parent.depth + 1;
   }
 
@@ -175,7 +182,7 @@ router.post('/', asyncHandler(async (req: AuthRequest, res) => {
         where: { startupId_userId: { startupId, userId: req.userId! } },
       });
       if (!membership) throw NotFound('Startup');
-      if (membership.role === 'STARTUP_USER') throw Forbidden('Startup users cannot create projects');
+      if (membership.role === 'STARTUP_USER') throw Forbidden('Startup users cannot create projects', 'startup_user_no_project_create');
     }
   }
 
@@ -196,6 +203,18 @@ router.post('/', asyncHandler(async (req: AuthRequest, res) => {
     },
   });
   res.status(201).json({ data: project });
+}));
+
+// Personal project opened from a plan draft and linked to Payanda; the same draft again answers the same project
+router.post('/from-plan', asyncHandler(async (req: AuthRequest, res) => {
+  const body = fromPlanSchema.parse(req.body);
+  const project = await createProjectFromPlan(req.userId!, body.name, body.planDraft);
+  res.status(project.created ? 201 : 200).json({ data: project });
+}));
+
+// Where a project's permanent address leads: the project and its main file (fileId null: undecided)
+router.get('/by-api-id/:apiId', asyncHandler(async (req: AuthRequest, res) => {
+  res.json({ data: await findByApiId(req.params.apiId, req.userId!, req.userRole) });
 }));
 
 // Get single project (own, system, or startup member)

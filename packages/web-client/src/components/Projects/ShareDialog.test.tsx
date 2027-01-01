@@ -1,5 +1,6 @@
 import { describe, it, expect, afterEach, vi, beforeEach } from 'vitest';
-import { render, cleanup, screen, fireEvent, waitFor } from '@testing-library/react';
+import { act, render, cleanup, screen, fireEvent, waitFor } from '@testing-library/react';
+import { MemoryRouter } from 'react-router-dom';
 import type { Project, ProjectShare } from '@systemodel/shared-types';
 
 vi.mock('react-i18next', () => ({
@@ -14,6 +15,7 @@ vi.mock('../../services/api-client.js', () => ({
 }));
 
 import ShareDialog from './ShareDialog';
+import { ConfirmDialogHost } from '../ConfirmDialog';
 
 const project = { id: 'p1', name: 'Perde' } as Project;
 const share = (over: Partial<ProjectShare>): ProjectShare => ({
@@ -75,12 +77,20 @@ describe('ShareDialog', () => {
     expect(screen.queryByText('share.confirm')).toBeNull();
   });
 
-  it('removes a share after confirmation', async () => {
+  it('removes a share only after the in-app confirmation; Escape closes the question, not the dialog', async () => {
     list.mockResolvedValue([share({})]);
     revoke.mockResolvedValue(undefined);
-    vi.spyOn(window, 'confirm').mockReturnValue(true);
-    render(<ShareDialog project={project} onClose={() => {}} onChanged={() => {}} />);
+    const onClose = vi.fn();
+    render(<MemoryRouter><ShareDialog project={project} onClose={onClose} onChanged={() => {}} /><ConfirmDialogHost /></MemoryRouter>);
     fireEvent.click(await screen.findByText('share.remove'));
+    expect(await screen.findByRole('alertdialog')).toHaveTextContent('share.confirm_remove:bob@x.com');
+    await act(async () => { fireEvent.keyDown(document.activeElement!, { key: 'Escape' }); });
+    expect(screen.queryByRole('alertdialog')).toBeNull();
+    expect(onClose).not.toHaveBeenCalled();
+    expect(revoke).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByText('share.remove'));
+    fireEvent.click(await screen.findByText('common.ok'));
     await waitFor(() => expect(revoke).toHaveBeenCalledWith('p1', 's1'));
     await waitFor(() => expect(screen.queryByText('bob@x.com')).toBeNull());
   });

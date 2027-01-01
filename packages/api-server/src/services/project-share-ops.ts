@@ -144,11 +144,11 @@ async function assertShareableByOwner(projectId: string, userId: string) {
   if (project.ownerId !== userId) {
     // A person it is shared with gets a clear answer; anyone else sees nothing.
     const role = await shareRoleFor(project.id, project.parentId, userId);
-    if (role) throw Forbidden('Only the project owner can share it');
+    if (role) throw Forbidden('Only the project owner can share it', 'share_owner_only');
     throw NotFound('Project');
   }
   if (project.isSystem || project.projectType !== 'USER') {
-    throw Forbidden('Only personal projects can be shared this way');
+    throw Forbidden('Only personal projects can be shared this way', 'share_personal_only');
   }
   return project;
 }
@@ -190,20 +190,20 @@ export async function createShare(projectId: string, ownerId: string, rawEmail: 
   const email = rawEmail.trim().toLowerCase();
   const owner = await prisma.user.findUnique({ where: { id: ownerId }, select: { name: true, email: true } });
   if (!owner) throw NotFound('User');
-  if (owner.email.toLowerCase() === email) throw BadRequest('You cannot share a project with yourself');
+  if (owner.email.toLowerCase() === email) throw BadRequest('You cannot share a project with yourself', 'share_self');
 
   const existing = await prisma.projectShare.findUnique({ where: { projectId_email: { projectId, email } } });
-  if (existing && !isExpired(existing)) throw Conflict('This project is already shared with this address');
+  if (existing && !isExpired(existing)) throw Conflict('This project is already shared with this address', 'share_exists');
 
   const count = await prisma.projectShare.count({ where: { projectId } });
   if (!existing && count >= MAX_SHARES_PER_PROJECT) {
-    throw BadRequest(`A project can be shared with at most ${MAX_SHARES_PER_PROJECT} addresses`);
+    throw BadRequest(`A project can be shared with at most ${MAX_SHARES_PER_PROJECT} addresses`, 'share_limit', { max: MAX_SHARES_PER_PROJECT });
   }
   const recent = await prisma.projectShare.count({
     where: { invitedById: ownerId, createdAt: { gt: new Date(Date.now() - DAY_MS) } },
   });
   if (recent >= MAX_SHARE_INVITES_PER_DAY) {
-    throw BadRequest(`You can send at most ${MAX_SHARE_INVITES_PER_DAY} invitations a day`);
+    throw BadRequest(`You can send at most ${MAX_SHARE_INVITES_PER_DAY} invitations a day`, 'share_invite_limit', { max: MAX_SHARE_INVITES_PER_DAY });
   }
 
   // An expired invitation is replaced by a fresh one.
@@ -242,13 +242,13 @@ export async function confirmShare(projectId: string, shareId: string, ownerId: 
     include: { user: { select: { email: true } } },
   });
   if (!share) throw NotFound('Share');
-  if (share.status !== 'AWAITING_OWNER') throw Conflict('This share is not waiting for your confirmation');
+  if (share.status !== 'AWAITING_OWNER') throw Conflict('This share is not waiting for your confirmation', 'share_not_waiting');
   // Only a row still waiting is confirmed (no confirm after the person withdrew).
   const res = await prisma.projectShare.updateMany({
     where: { id: shareId, status: 'AWAITING_OWNER' },
     data: { status: 'ACCEPTED', confirmedAt: new Date() },
   });
-  if (res.count === 0) throw Conflict('This share is not waiting for your confirmation');
+  if (res.count === 0) throw Conflict('This share is not waiting for your confirmation', 'share_not_waiting');
   const updated = await prisma.projectShare.findUniqueOrThrow({
     where: { id: shareId }, include: { user: { select: { name: true } } },
   });
@@ -330,7 +330,7 @@ async function myPendingInvitation(shareId: string, userId: string) {
   if (!share || share.status !== 'PENDING' || share.email !== me.email || isExpired(share)) {
     throw NotFound('Invitation');
   }
-  if (!me.verified) throw Forbidden('Verify your e-mail address first');
+  if (!me.verified) throw Forbidden('Verify your e-mail address first', 'verify_email_first');
   return share;
 }
 

@@ -82,7 +82,7 @@ interface ElementPanelProps {
 
 // i18n key per SysML element kind — resolved via tr() at the call site so
 // the label updates immediately when the user switches language.
-const KIND_LABEL_KEYS: Record<string, string> = {
+export const KIND_LABEL_KEYS: Record<string, string> = {
   package:                  'element_panel.kind_package',
   partdefinition:           'element_panel.kind_part_def',
   attributedefinition:      'element_panel.kind_attribute_def',
@@ -140,6 +140,47 @@ const KIND_LABEL_KEYS: Record<string, string> = {
   referenceusage:           'element_panel.kind_reference',
   alias:                    'element_panel.kind_alias',
   comment:                  'element_panel.kind_comment',
+  requirementdefinition:    'element_panel.kind_requirement_def',
+  requirementusage:         'element_panel.kind_requirement_usage',
+  constraintdefinition:     'element_panel.kind_constraint_def',
+  constraintusage:          'element_panel.kind_constraint_usage',
+  interfacedefinition:      'element_panel.kind_interface_def',
+  interfaceusage:           'element_panel.kind_interface_usage',
+  enumdefinition:           'element_panel.kind_enum_def',
+  enumusage:                'element_panel.kind_enum_usage',
+  calcdefinition:           'element_panel.kind_calc_def',
+  calcusage:                'element_panel.kind_calc_usage',
+  allocationdefinition:     'element_panel.kind_allocation_def',
+  allocationusage:          'element_panel.kind_allocation_usage',
+  usecasedefinition:        'element_panel.kind_use_case_def',
+  usecaseusage:             'element_panel.kind_use_case_usage',
+  analysiscasedefinition:   'element_panel.kind_analysis_case_def',
+  analysiscaseusage:        'element_panel.kind_analysis_case_usage',
+  verificationcasedefinition: 'element_panel.kind_verification_case_def',
+  verificationcaseusage:    'element_panel.kind_verification_case_usage',
+  concerndefinition:        'element_panel.kind_concern_def',
+  concernusage:             'element_panel.kind_concern_usage',
+  viewdefinition:           'element_panel.kind_view_def',
+  viewusage:                'element_panel.kind_view_usage',
+  viewpointdefinition:      'element_panel.kind_viewpoint_def',
+  viewpointusage:           'element_panel.kind_viewpoint_usage',
+  renderingdefinition:      'element_panel.kind_rendering_def',
+  renderingusage:           'element_panel.kind_rendering_usage',
+  metadatadefinition:       'element_panel.kind_metadata_def',
+  flowdefinition:           'element_panel.kind_flow_def',
+  occurrencedefinition:     'element_panel.kind_occurrence_def',
+  occurrenceusage:          'element_panel.kind_occurrence_usage',
+  entryactionusage:         'element_panel.kind_entry_action',
+  doactionusage:            'element_panel.kind_do_action',
+  exitactionusage:          'element_panel.kind_exit_action',
+  requirementconstraintmembership: 'element_panel.kind_requirement_constraint',
+  framedconcernmembership:  'element_panel.kind_framed_concern',
+  requirementverificationmembership: 'element_panel.kind_requirement_verification',
+  transitionfeaturemembership: 'element_panel.kind_transition_feature',
+  statesubactionmembership: 'element_panel.kind_state_subaction',
+  variantmembership:        'element_panel.kind_variant',
+  triggerinvocationexpression: 'element_panel.kind_trigger',
+  expose:                   'element_panel.kind_expose',
   stdlib:                   'element_panel.kind_stdlib',
   default:                  'element_panel.kind_default',
 };
@@ -837,31 +878,35 @@ export default function ElementPanel({
     });
   };
 
+  // The arrow keys go from tab to tab
+  const moveTab = (e: React.KeyboardEvent<HTMLDivElement>) => {
+    const step = { ArrowRight: 1, ArrowLeft: -1 }[e.key];
+    if (!step) return;
+    const all = Array.from(e.currentTarget.querySelectorAll<HTMLElement>('[role=tab]'));
+    const next = all[(all.indexOf(e.target as HTMLElement) + step + all.length) % all.length];
+    next.focus();
+    next.click();
+    e.preventDefault();
+  };
+
   if (collapsed) {
     return (
       <div style={{
         width: 20, background: t.bgTertiary, borderRight: `1px solid ${t.border}`,
         display: 'flex', flexDirection: 'column', alignItems: 'stretch', flexShrink: 0, overflow: 'hidden',
       }}>
-        {([
-          { key: 'elements' as Tab, label: tr('element_panel.tab_elements', { count: nodes.length }) },
-          { key: 'relationships' as Tab, label: tr('element_panel.tab_relations', { count: edges.length }) },
-          ...(viewStorageKey ? [{ key: 'views' as Tab, label: tr('element_panel.tab_views', { count: savedViews.length }) }] : []),
-        ]).map(({ key, label }) => (
-          <button
-            key={key}
-            onClick={() => { setTab(key); setCollapsed(false); }}
-            title={tr('element_panel.btn_show_panel')}
-            style={{
-              writingMode: 'vertical-rl', background: 'none', border: 'none', borderBottom: `1px solid ${t.border}`,
-              color: t.textSecondary, cursor: 'pointer', fontSize: 11, padding: '10px 0', whiteSpace: 'nowrap',
-            }}
-            onMouseEnter={e => { e.currentTarget.style.background = t.btnBgHover; }}
-            onMouseLeave={e => { e.currentTarget.style.background = 'none'; }}
-          >
-            {label}
-          </button>
-        ))}
+        <button
+          onClick={() => setCollapsed(false)}
+          aria-expanded={false}
+          style={{
+            writingMode: 'vertical-rl', background: 'none', border: 'none', borderBottom: `1px solid ${t.border}`,
+            color: t.textSecondary, cursor: 'pointer', fontSize: 11, padding: '10px 0', whiteSpace: 'nowrap',
+          }}
+          onMouseEnter={e => { e.currentTarget.style.background = t.btnBgHover; }}
+          onMouseLeave={e => { e.currentTarget.style.background = 'none'; }}
+        >
+          {tr('element_panel.btn_show_panel')}
+        </button>
       </div>
     );
   }
@@ -922,7 +967,7 @@ export default function ElementPanel({
 
 
       {/* Tab bar */}
-      <div style={{ display: 'flex', borderBottom: `1px solid ${t.border}`, flexShrink: 0 }}>
+      <div role="tablist" aria-label={tr('element_panel.btn_show_panel')} onKeyDown={moveTab} style={{ display: 'flex', borderBottom: `1px solid ${t.border}`, flexShrink: 0 }}>
         {([
           { key: 'elements' as Tab, label: tr('element_panel.tab_elements', { count: nodes.length }) },
           { key: 'relationships' as Tab, label: tr('element_panel.tab_relations', { count: edges.length }) },
@@ -931,6 +976,9 @@ export default function ElementPanel({
         ]).map(({ key, label }) => (
           <button
             key={key}
+            role="tab"
+            aria-selected={tab === key}
+            tabIndex={tab === key ? 0 : -1}
             onClick={() => setTab(key)}
             style={{
               flex: 1, background: tab === key ? t.bg : t.bgSecondary,

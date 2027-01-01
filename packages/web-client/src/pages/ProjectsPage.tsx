@@ -1,16 +1,23 @@
 import React, { useEffect, useState, useRef, useCallback } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { api } from '../services/api-client.js';
+import { noAnswerMessage, serverMessage, type ErrorBody } from '../utils/server-message.js';
 import { useAuthStore } from '../store/auth.js';
 import { useTheme } from '../store/theme.js';
 import { useI18nStore } from '../store/i18n.js';
 import { useIsMobile } from '../hooks/useIsMobile.js';
+import { useLocalStorage } from '../hooks/useLocalStorage.js';
+import { useRecentFiles } from '../hooks/useRecentFiles.js';
+import { plain } from '../components/SearchList.js';
 import Header from '../components/Layout/Header.js';
+import NewProjectDialog from '../components/Projects/NewProjectDialog.js';
 import ShareDialog from '../components/Projects/ShareDialog.js';
+import { chooseDialog, confirmDialog, promptDialog } from '../components/ConfirmDialog.js';
 import { plmProjectUrl } from '../config/payanda.js';
 import { loadEditor, preloadEditorWhenIdle } from './lazy-pages.js';
-import type { Project, SysMLFile, Startup, ProjectType, ProjectShareInvitation, ProjectShareAwaiting } from '@systemodel/shared-types';
+import type { OpenedProject } from './NewPlanProjectPage.js';
+import type { Project, SysMLFile, Startup, ProjectShareInvitation, ProjectShareAwaiting } from '@systemodel/shared-types';
 
 // ─── Context Menu ────────────────────────────────────────────────────────────
 
@@ -28,9 +35,26 @@ function ContextMenu({ menu, onClose }: { menu: ContextMenuState; onClose: () =>
     return () => document.removeEventListener('mousedown', handle);
   }, [onClose]);
 
+  // The keyboard starts on the first item; whatever had the focus gets it back.
+  const opener = useRef(document.activeElement as HTMLElement | null);
+  useEffect(() => { (ref.current?.firstElementChild as HTMLElement | null)?.focus({ preventScroll: true }); }, []);
+  const choose = (item: ContextMenuItem) => { opener.current?.focus({ preventScroll: true }); item.onClick(); onClose(); };
+  const onKeyDown = (e: React.KeyboardEvent) => {
+    const all = Array.from(ref.current?.children ?? []) as HTMLElement[];
+    const at = all.indexOf(document.activeElement as HTMLElement);
+    if (e.key === 'ArrowDown') all[(at + 1) % all.length].focus();
+    else if (e.key === 'ArrowUp') all[(at <= 0 ? all.length : at) - 1].focus();
+    else if ((e.key === 'Enter' || e.key === ' ') && at >= 0) choose(menu.items[at]);
+    else if (e.key === 'Escape' || e.key === 'Tab') { opener.current?.focus({ preventScroll: true }); onClose(); }
+    else return;
+    e.preventDefault();
+  };
+
   return (
     <div
       ref={ref}
+      role="menu"
+      onKeyDown={onKeyDown}
       style={{
         position: 'fixed', left: menu.x, top: menu.y, zIndex: 9999,
         background: t.bgSecondary, border: `1px solid ${t.btnBorder}`, borderRadius: 4,
@@ -40,7 +64,9 @@ function ContextMenu({ menu, onClose }: { menu: ContextMenuState; onClose: () =>
       {menu.items.map((item, i) => (
         <div
           key={i}
-          onClick={() => { item.onClick(); onClose(); }}
+          role="menuitem"
+          tabIndex={-1}
+          onClick={() => choose(item)}
           style={{
             padding: '6px 16px', fontSize: 12, cursor: 'pointer',
             color: item.danger ? t.error : t.text,
@@ -53,6 +79,36 @@ function ContextMenu({ menu, onClose }: { menu: ContextMenuState; onClose: () =>
       ))}
     </div>
   );
+}
+
+/** Lets a row or card that is clicked be used with Enter and Space too; keys of a button inside it are left alone. */
+function clickable(run: () => void, onKey?: (key: string) => boolean) {
+  return {
+    role: 'button',
+    tabIndex: 0,
+    onClick: run,
+    onKeyDown: (e: React.KeyboardEvent) => {
+      if (e.target !== e.currentTarget) return;
+      if (e.key === 'Enter' || e.key === ' ') run();
+      else if (!onKey?.(e.key)) return;
+      e.preventDefault();
+    },
+  };
+}
+
+/** Downloads a file of the API; a refusal is an error with the server's reason, not a file. */
+async function saveDownload(url: string, fileName: string): Promise<void> {
+  const res = await fetch(url, { headers: { Authorization: `Bearer ${useAuthStore.getState().token}` } })
+    .catch((err: unknown) => { throw new Error(noAnswerMessage(err) ?? String(err)); });
+  if (!res.ok) {
+    const body = await res.json().catch(() => null) as ErrorBody | null;
+    throw new Error(serverMessage(body, res.status, true).text);
+  }
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(await res.blob());
+  a.download = fileName;
+  a.click();
+  URL.revokeObjectURL(a.href);
 }
 
 // ─── Main Page ───────────────────────────────────────────────────────────────
@@ -85,6 +141,7 @@ function MoreButton({ label, color, onOpen, style }: {
 
 export default function ProjectsPage() {
   const navigate = useNavigate();
+  const location = useLocation();
   const user = useAuthStore((s) => s.user);
   const isAdmin = user?.role === 'admin';
   const t = useTheme();
@@ -93,18 +150,19 @@ export default function ProjectsPage() {
   const [projects, setProjects] = useState<Project[]>([]);
   const [selectedProject, setSelectedProject] = useState<Project | null>(null);
   const [files, setFiles] = useState<SysMLFile[]>([]);
-  const [newProjectName, setNewProjectName] = useState('');
   const [creating, setCreating] = useState(false);
+  const [query, setQuery] = useState('');
+  const [closedSections, setClosedSections] = useLocalStorage<string[]>('systemodel:projects:closedSections', []);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
+  const [listFailed, setListFailed] = useState(false);
+  const [notice, setNotice] = useState('');
   const [contextMenu, setContextMenu] = useState<ContextMenuState | null>(null);
   const [collapsed, setCollapsed] = useState<Record<string, boolean>>({});
-  const [projectFilter, setProjectFilter] = useState<'all' | 'SYSTEM' | 'STARTUP' | 'USER' | 'SHARED'>('all');
   const [shareTarget, setShareTarget] = useState<Project | null>(null);
   const [invitations, setInvitations] = useState<ProjectShareInvitation[]>([]);
   const [awaiting, setAwaiting] = useState<ProjectShareAwaiting[]>([]);
   const [userStartups, setUserStartups] = useState<Startup[]>([]);
-  const [createTarget, setCreateTarget] = useState<'personal' | string>('personal'); // 'personal' or startupId
 
   const toggleCollapse = (id: string) =>
     setCollapsed((prev) => ({ ...prev, [id]: !prev[id] }));
@@ -113,7 +171,9 @@ export default function ProjectsPage() {
     try {
       const list = await api.projects.list();
       setProjects(list);
+      setListFailed(false);
     } catch (e) {
+      setListFailed(true);
       setError(e instanceof Error ? e.message : tr('projects.err_load_projects'));
     }
   };
@@ -148,7 +208,7 @@ export default function ProjectsPage() {
   };
 
   const withdrawAcceptance = async (inv: ProjectShareInvitation) => {
-    if (!confirm(tr('share.confirm_withdraw', { name: inv.projectName }))) return;
+    if (!(await confirmDialog({ message: tr('share.confirm_withdraw', { name: inv.projectName }), danger: true }))) return;
     setError('');
     try {
       await api.projectShares.leave(inv.id);
@@ -172,7 +232,7 @@ export default function ProjectsPage() {
   };
 
   const rejectAwaiting = async (a: ProjectShareAwaiting) => {
-    if (!confirm(tr('share.confirm_remove', { email: a.email }))) return;
+    if (!(await confirmDialog({ message: tr('share.confirm_remove', { email: a.email }), danger: true }))) return;
     setError('');
     try {
       await api.projects.shares.revoke(a.projectId, a.id);
@@ -185,7 +245,7 @@ export default function ProjectsPage() {
   };
 
   const declineInvitation = async (inv: ProjectShareInvitation) => {
-    if (!confirm(tr('share.confirm_decline', { name: inv.projectName }))) return;
+    if (!(await confirmDialog({ message: tr('share.confirm_decline', { name: inv.projectName }), danger: true }))) return;
     setError('');
     try {
       await api.projectShares.decline(inv.id);
@@ -196,38 +256,55 @@ export default function ProjectsPage() {
     }
   };
 
+  /** The project whose files are on screen: an answer about another one, arriving late, must not change them. */
+  const shownProject = useRef<string | null>(null);
+  const changeFiles = (projectId: string, change: (prev: SysMLFile[]) => SysMLFile[]) => {
+    if (shownProject.current === projectId) setFiles(change);
+  };
+
   const selectProject = async (project: Project) => {
+    shownProject.current = project.id;
     setSelectedProject(project);
     setFiles([]);
     try {
       const f = await api.files.list(project.id);
-      setFiles(f);
+      changeFiles(project.id, () => f);
     } catch (e) {
-      setError(e instanceof Error ? e.message : tr('projects.err_load_files'));
+      if (shownProject.current === project.id) setError(e instanceof Error ? e.message : tr('projects.err_load_files'));
     }
   };
 
-  const createProject = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!newProjectName.trim() || creating) return;
-    setCreating(true);
-    setError('');
-    try {
-      const projectType: ProjectType = createTarget === 'personal' ? 'USER' : 'STARTUP';
-      const startupId = createTarget === 'personal' ? undefined : createTarget;
-      await api.projects.create(newProjectName.trim(), undefined, undefined, projectType, startupId);
-      await refreshProjects();
-      setNewProjectName('');
-    } catch (e) {
-      setError(e instanceof Error ? e.message : tr('projects.err_create_project'));
-    } finally {
-      setCreating(false);
+  const showHome = () => {
+    shownProject.current = null;
+    setSelectedProject(null);
+    setFiles([]);
+  };
+
+  // Coming from the plan form or a project's permanent address: open that project.
+  useEffect(() => {
+    const opened = location.state as OpenedProject | null;
+    if (loading || !opened?.openProject) return;
+    const project = findProject(projects, opened.openProject);
+    if (project) {
+      selectProject(project);
+      if (opened.created !== undefined) setNotice(tr(opened.created ? 'plan_project.created' : 'plan_project.existing', { name: project.name }));
+    } else {
+      // Not in this list, e.g. an admin opening someone else's project.
+      api.projects.get(opened.openProject).then(selectProject)
+        .catch((e) => setError(e instanceof Error ? e.message : tr('projects.err_load_projects')));
     }
+    navigate('.', { replace: true, state: null });
+  }, [loading, location.state]);
+
+  const createProject = async (name: string, startupId?: string) => {
+    const project = await api.projects.create(name, undefined, undefined, startupId ? 'STARTUP' : 'USER', startupId);
+    await refreshProjects();
+    void selectProject(project);
   };
 
   const createFile = async () => {
     if (!selectedProject) return;
-    const baseName = prompt(tr('projects.prompt_file_name'));
+    const baseName = await promptDialog({ message: tr('projects.prompt_file_name') });
     if (!baseName || !baseName.trim()) return;
     // Strip any extension the user typed — backend enforces .sysml anyway
     let name = baseName.trim().replace(/\.sysml$/i, '');
@@ -240,7 +317,7 @@ export default function ProjectsPage() {
       const pkgName = /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(name) ? name : `'${name}'`;
       const content = `package ${pkgName} {\n  // SysML v2 model\n}\n`;
       const file = await api.files.create(selectedProject.id, fullName, content);
-      setFiles((prev) => [...prev, file]);
+      changeFiles(selectedProject.id, (prev) => [...prev, file]);
     } catch (e) {
       setError(e instanceof Error ? e.message : tr('projects.err_create_file'));
     }
@@ -255,7 +332,7 @@ export default function ProjectsPage() {
         const content = await file.text();
         const name = file.name.endsWith('.sysml') ? file.name : `${file.name}.sysml`;
         const created = await api.files.create(selectedProject.id, name, content);
-        setFiles((prev) => [...prev, created]);
+        changeFiles(selectedProject.id, (prev) => [...prev, created]);
       } catch (e) {
         setError(e instanceof Error ? e.message : tr('projects.err_upload_file', { name: file.name }));
       }
@@ -297,7 +374,7 @@ export default function ProjectsPage() {
   // ─── Project actions ─────────────────────────────────────────────────────
 
   const createSubproject = async (parent: Project) => {
-    const name = prompt(tr('projects.prompt_subproject_name'));
+    const name = await promptDialog({ message: tr('projects.prompt_subproject_name') });
     if (!name?.trim()) return;
     try {
       await api.projects.create(name.trim(), undefined, parent.id);
@@ -309,8 +386,8 @@ export default function ProjectsPage() {
   };
 
   const renameProject = async (project: Project) => {
-    const newName = prompt(tr('projects.prompt_rename_project'), project.name);
-    if (!newName || newName === project.name) return;
+    const newName = await promptDialog({ message: tr('projects.prompt_rename_project'), value: project.name });
+    if (!newName?.trim() || newName === project.name) return;
     try {
       const updated = await api.projects.rename(project.id, newName.trim());
       if (selectedProject?.id === project.id) setSelectedProject(updated);
@@ -325,7 +402,7 @@ export default function ProjectsPage() {
     const msg = hasChildren
       ? tr('projects.confirm_delete_project_with_children', { name: project.name })
       : tr('projects.confirm_delete_project', { name: project.name });
-    if (!confirm(msg)) return;
+    if (!(await confirmDialog({ message: msg, danger: true }))) return;
     try {
       await api.projects.delete(project.id);
       await refreshProjects();
@@ -343,7 +420,7 @@ export default function ProjectsPage() {
     const msg = linked
       ? tr('projects.confirm_payanda_link', { name: project.name })
       : tr('projects.confirm_payanda_unlink', { name: project.name });
-    if (!confirm(msg)) return;
+    if (!(await confirmDialog({ message: msg, danger: !linked }))) return;
     try {
       const updated = await api.projects.setPayandaLink(project.id, linked);
       if (selectedProject?.id === project.id) setSelectedProject({ ...selectedProject, payandaLinked: updated.payandaLinked });
@@ -355,7 +432,7 @@ export default function ProjectsPage() {
 
   const leaveShare = async (project: Project) => {
     if (!project.shareId) return;
-    if (!confirm(tr('share.confirm_leave', { name: project.name }))) return;
+    if (!(await confirmDialog({ message: tr('share.confirm_leave', { name: project.name }), danger: true }))) return;
     try {
       await api.projectShares.leave(project.shareId);
       await refreshProjects();
@@ -367,68 +444,36 @@ export default function ProjectsPage() {
   };
 
   const downloadProject = (project: Project) => {
-    const token = useAuthStore.getState().token;
-    const url = api.projects.download(project.id);
-    fetch(url, { headers: { Authorization: `Bearer ${token}` } })
-      .then((r) => r.blob())
-      .then((blob) => {
-        const a = document.createElement('a');
-        a.href = URL.createObjectURL(blob);
-        a.download = `${project.name}.json`;
-        a.click();
-        URL.revokeObjectURL(a.href);
-      })
+    setError('');
+    saveDownload(api.projects.download(project.id), `${project.name}.json`)
       .catch((e) => setError(e instanceof Error ? e.message : tr('projects.err_download_project')));
   };
 
-  const onProjectContextMenu = useCallback((e: React.MouseEvent, project: Project) => {
+  const projectItems = (project: Project): ContextMenuItem[] => {
+    const download = { label: tr('projects.menu_download'), onClick: () => downloadProject(project) };
+    const plm = project.payandaLinked && project.payandaId ? [{ label: tr('projects.menu_open_in_plm'), onClick: () => openInPlm(project) }] : [];
+    if (project.isSystem && !isAdmin) return [download];
+    // Shared with the user: project-level actions stay with the owner.
+    if (project.shareRole) {
+      return [download, ...plm, ...(project.shareId ? [{ label: tr('share.menu_leave'), onClick: () => { void leaveShare(project); }, danger: true }] : [])];
+    }
+    return [
+      { label: tr('projects.menu_rename'), onClick: () => { void renameProject(project); } },
+      ...(canShare(project) ? [{ label: tr('share.menu_share') + (project.shareCount ? ` (${project.shareCount})` : ''), onClick: () => setShareTarget(project) }] : []),
+      ...(project.depth < 2 ? [{ label: tr('projects.menu_new_subproject'), onClick: () => { void createSubproject(project); } }] : []),
+      ...plm,
+      { label: tr(project.payandaLinked ? 'projects.menu_payanda_unlink' : 'projects.menu_payanda_link'), onClick: () => { void togglePayandaLink(project); } },
+      download,
+      { label: tr('projects.menu_delete'), onClick: () => { void deleteProject(project); }, danger: true },
+    ];
+  };
+
+  const openMenu = (e: React.MouseEvent, items: ContextMenuItem[]) => {
     e.preventDefault();
     e.stopPropagation();
-    if (project.isSystem && !isAdmin) {
-      setContextMenu({
-        x: e.clientX, y: e.clientY,
-        items: [
-          { label: tr('projects.menu_download'), onClick: () => downloadProject(project) },
-        ],
-      });
-      return;
-    }
-    if (project.shareRole) {
-      // Shared with the user: project-level actions stay with the owner.
-      const items: ContextMenuItem[] = [
-        { label: tr('projects.menu_download'), onClick: () => downloadProject(project) },
-      ];
-      if (project.payandaLinked && project.payandaId) {
-        items.push({ label: tr('projects.menu_open_in_plm'), onClick: () => openInPlm(project) });
-      }
-      if (project.shareId) {
-        items.push({ label: tr('share.menu_leave'), onClick: () => leaveShare(project), danger: true });
-      }
-      setContextMenu({ x: e.clientX, y: e.clientY, items });
-      return;
-    }
-    const items: ContextMenuItem[] = [
-      { label: tr('projects.menu_rename'), onClick: () => renameProject(project) },
-    ];
-    if (project.projectType === 'USER' && !project.isSystem && project.ownerId === user?.id) {
-      items.push({ label: tr('share.menu_share'), onClick: () => setShareTarget(project) });
-    }
-    if (project.depth < 2) {
-      items.push({ label: tr('projects.menu_new_subproject'), onClick: () => createSubproject(project) });
-    }
-    if (project.payandaLinked && project.payandaId) {
-      items.push({ label: tr('projects.menu_open_in_plm'), onClick: () => openInPlm(project) });
-    }
-    items.push(
-      {
-        label: project.payandaLinked ? tr('projects.menu_payanda_unlink') : tr('projects.menu_payanda_link'),
-        onClick: () => togglePayandaLink(project),
-      },
-      { label: tr('projects.menu_download'), onClick: () => downloadProject(project) },
-      { label: tr('projects.menu_delete'), onClick: () => deleteProject(project), danger: true },
-    );
     setContextMenu({ x: e.clientX, y: e.clientY, items });
-  }, [projects, selectedProject, isAdmin, user]);
+  };
+  const onProjectContextMenu = (e: React.MouseEvent, project: Project) => openMenu(e, projectItems(project));
 
   // ─── File actions ────────────────────────────────────────────────────────
 
@@ -448,15 +493,12 @@ export default function ProjectsPage() {
     if (!selectedProject) return;
     const targets = collectProjects(projects).filter((tt) => tt.id !== selectedProject.id);
     if (targets.length === 0) { setError(tr('projects.err_no_other_projects')); return; }
-    const choice = prompt(
-      tr('projects.prompt_move_header') + '\n' + targets.map((tt, i) => `  ${i + 1}. ${tt.label}`).join('\n') + '\n\n' + tr('projects.prompt_enter_number'),
-    );
-    if (!choice) return;
-    const idx = parseInt(choice, 10) - 1;
-    if (isNaN(idx) || idx < 0 || idx >= targets.length) { setError(tr('projects.err_invalid_selection')); return; }
+    const idx = await chooseDialog({ message: tr('projects.prompt_move_header'), options: targets.map((tt) => tt.label) });
+    if (idx === null) return;
     try {
       await api.files.move(selectedProject.id, file.id, targets[idx].id);
-      setFiles((prev) => prev.filter((f) => f.id !== file.id));
+      changeFiles(selectedProject.id, (prev) => prev.filter((f) => f.id !== file.id));
+      recent.refresh(selectedProject.id);
     } catch (e) {
       setError(e instanceof Error ? e.message : tr('projects.err_move_file'));
     }
@@ -466,7 +508,7 @@ export default function ProjectsPage() {
     if (!selectedProject) return;
     // Show current base name (without .sysml) for editing
     const currentBase = file.name.replace(/\.sysml$/i, '');
-    const newBase = prompt(tr('projects.prompt_rename_file'), currentBase);
+    const newBase = await promptDialog({ message: tr('projects.prompt_rename_file'), value: currentBase });
     if (!newBase || !newBase.trim()) return;
     let name = newBase.trim().replace(/\.sysml$/i, '');
     const dotIdx = name.lastIndexOf('.');
@@ -477,7 +519,8 @@ export default function ProjectsPage() {
     if (fullName === file.name) return;
     try {
       const updated = await api.files.rename(selectedProject.id, file.id, fullName);
-      setFiles((prev) => prev.map((f) => (f.id === file.id ? updated : f)));
+      changeFiles(selectedProject.id, (prev) => prev.map((f) => (f.id === file.id ? updated : f)));
+      recent.refresh(selectedProject.id);
     } catch (e) {
       setError(e instanceof Error ? e.message : tr('projects.err_rename_file'));
     }
@@ -485,10 +528,11 @@ export default function ProjectsPage() {
 
   const deleteFile = async (file: SysMLFile) => {
     if (!selectedProject) return;
-    if (!confirm(tr('projects.confirm_delete_file', { name: file.name }))) return;
+    if (!(await confirmDialog({ message: tr('projects.confirm_delete_file', { name: file.name }), danger: true }))) return;
     try {
       await api.files.delete(selectedProject.id, file.id);
-      setFiles((prev) => prev.filter((f) => f.id !== file.id));
+      changeFiles(selectedProject.id, (prev) => prev.filter((f) => f.id !== file.id));
+      recent.refresh(selectedProject.id);
     } catch (e) {
       setError(e instanceof Error ? e.message : tr('projects.err_delete_file'));
     }
@@ -496,17 +540,8 @@ export default function ProjectsPage() {
 
   const downloadFile = (file: SysMLFile) => {
     if (!selectedProject) return;
-    const token = useAuthStore.getState().token;
-    const url = api.files.download(selectedProject.id, file.id);
-    fetch(url, { headers: { Authorization: `Bearer ${token}` } })
-      .then((r) => r.blob())
-      .then((blob) => {
-        const a = document.createElement('a');
-        a.href = URL.createObjectURL(blob);
-        a.download = file.name;
-        a.click();
-        URL.revokeObjectURL(a.href);
-      })
+    setError('');
+    saveDownload(api.files.download(selectedProject.id, file.id), file.name)
       .catch((e) => setError(e instanceof Error ? e.message : tr('projects.err_download_file')));
   };
 
@@ -515,12 +550,8 @@ export default function ProjectsPage() {
     // Only show user-owned (non-system) projects as targets
     const userProjects = collectProjects(projects.filter(p => !p.isSystem));
     if (userProjects.length === 0) { setError(tr('projects.err_create_project_first')); return; }
-    const choice = prompt(
-      tr('projects.prompt_copy_header') + '\n' + userProjects.map((tt, i) => `  ${i + 1}. ${tt.label}`).join('\n') + '\n\n' + tr('projects.prompt_enter_number'),
-    );
-    if (!choice) return;
-    const idx = parseInt(choice, 10) - 1;
-    if (isNaN(idx) || idx < 0 || idx >= userProjects.length) { setError(tr('projects.err_invalid_selection')); return; }
+    const idx = await chooseDialog({ message: tr('projects.prompt_copy_header'), options: userProjects.map((tt) => tt.label) });
+    if (idx === null) return;
     try {
       // Read the file content, then create a copy in the target project
       const sourceFile = await api.files.get(selectedProject.id, file.id);
@@ -557,15 +588,34 @@ export default function ProjectsPage() {
 
   // ─── Project Tree Item ───────────────────────────────────────────────────
 
-  const ProjectTreeItem = useCallback(({ project, depth }: { project: Project; depth: number }) => {
-    const hasChildren = project.children && project.children.length > 0;
-    const isCollapsed = collapsed[project.id] ?? false;
+  /** At most one: shared with the user, then shared by them, then linked to Payanda. */
+  const badge = (project: Project, depth: number) => {
+    const [text, title] = project.shareRole && depth === 0
+      ? [tr(project.shareRole === 'EDITOR' ? 'share.badge_editor' : 'share.badge_viewer'), tr('share.badge_shared_title', { owner: project.sharedBy?.name || project.sharedBy?.email || '', role: tr(project.shareRole === 'EDITOR' ? 'share.role_editor' : 'share.role_viewer') })]
+      : !project.shareRole && project.shareCount ? [tr('share.badge_owner', { count: project.shareCount }), tr('share.badge_owner_title', { count: project.shareCount })]
+        : project.payandaLinked ? ['Payanda', tr('projects.payanda_badge_title')] : [];
+    return text && <span title={title} style={{ fontSize: 10, border: `1px solid ${t.border}`, color: t.textSecondary, borderRadius: 3, padding: '0 4px', flexShrink: 0 }}>{text}</span>;
+  };
+
+  // A function, not a component: a component made anew on every render would lose the keyboard focus.
+  const projectRow = (project: Project, depth: number): React.ReactElement => {
+    const children = (project.children ?? []).filter((c) => !found || found.has(c.id));
+    const hasChildren = children.length > 0;
+    const isCollapsed = !found && (collapsed[project.id] ?? false);
     const isSelected = selectedProject?.id === project.id;
 
+    const fold = (key: string) => {
+      if (!hasChildren || key !== (isCollapsed ? 'ArrowRight' : 'ArrowLeft')) return false;
+      toggleCollapse(project.id);
+      return true;
+    };
+
     return (
-      <>
+      <React.Fragment key={project.id}>
         <div
-          onClick={() => selectProject(project)}
+          {...clickable(() => selectProject(project), fold)}
+          aria-current={isSelected}
+          aria-expanded={hasChildren ? !isCollapsed : undefined}
           onContextMenu={(e) => onProjectContextMenu(e, project)}
           style={{
             paddingLeft: 12 + depth * 16,
@@ -586,6 +636,7 @@ export default function ProjectsPage() {
         >
           {hasChildren ? (
             <span
+              aria-hidden
               onClick={(e) => { e.stopPropagation(); toggleCollapse(project.id); }}
               style={{ cursor: 'pointer', fontSize: 9, width: 14, textAlign: 'center', userSelect: 'none', color: t.textSecondary }}
             >
@@ -597,25 +648,7 @@ export default function ProjectsPage() {
           <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
             {project.name}
           </span>
-          {project.projectType === 'STARTUP' && depth === 0 && (
-            <span title={tr('projects.ent_badge_title')} style={{ fontSize: 9, background: t.warning, color: '#fff', borderRadius: 3, padding: '1px 4px', flexShrink: 0, display: 'inline-flex', alignItems: 'center', gap: 2 }}>&#128274; ENT</span>
-          )}
-          {project.shareRole && depth === 0 && (
-            <span
-              title={tr('share.badge_shared_title', { owner: project.sharedBy?.name || project.sharedBy?.email || '', role: project.shareRole === 'EDITOR' ? tr('share.role_editor') : tr('share.role_viewer') })}
-              style={{ fontSize: 9, border: `1px solid ${t.info}`, color: t.info, borderRadius: 3, padding: '0 4px', flexShrink: 0 }}
-            >
-              {project.shareRole === 'EDITOR' ? tr('share.badge_editor') : tr('share.badge_viewer')}
-            </span>
-          )}
-          {!project.shareRole && (project.shareCount ?? 0) > 0 && (
-            <span title={tr('share.badge_owner_title', { count: project.shareCount })} style={{ fontSize: 9, border: `1px solid ${t.textSecondary}`, color: t.textSecondary, borderRadius: 3, padding: '0 4px', flexShrink: 0 }}>
-              {tr('share.badge_owner', { count: project.shareCount })}
-            </span>
-          )}
-          {project.payandaLinked && (
-            <span title={tr('projects.payanda_badge_title')} style={{ fontSize: 9, border: `1px solid ${t.textSecondary}`, color: t.textSecondary, borderRadius: 3, padding: '0 4px', flexShrink: 0 }}>Payanda</span>
-          )}
+          {badge(project, depth)}
           {(project._count?.files ?? 0) > 0 && (
             <span style={{ color: t.textDim, fontSize: 10, marginLeft: 'auto', flexShrink: 0 }}>
               {project._count!.files}
@@ -626,12 +659,10 @@ export default function ProjectsPage() {
               style={{ marginLeft: (project._count?.files ?? 0) > 0 ? 0 : 'auto', marginTop: -8, marginBottom: -8, marginRight: -12 }} />
           )}
         </div>
-        {hasChildren && !isCollapsed && project.children!.map((child) => (
-          <ProjectTreeItem key={child.id} project={child} depth={depth + 1} />
-        ))}
-      </>
+        {!isCollapsed && children.map((child) => projectRow(child, depth + 1))}
+      </React.Fragment>
     );
-  }, [collapsed, selectedProject, onProjectContextMenu, t, mobile]);
+  };
 
   // The selected project as the latest list has it (share count and Payanda id change after a share or a link).
   const findProject = (nodes: Project[], id: string): Project | null => {
@@ -642,266 +673,143 @@ export default function ProjectsPage() {
     }
     return null;
   };
+  // Searched: the projects with that name, what lies in them, and the projects they lie in
+  const sought = plain(query.trim());
+  const found = sought ? new Set<string>() : null;
+  const seek = (nodes: Project[], inside: boolean): boolean => nodes.map((p) => {
+    const hit = inside || plain(p.name).includes(sought);
+    const below = seek(p.children ?? [], hit);
+    if (hit || below) found!.add(p.id);
+    return hit || below;
+  }).includes(true);
+  // The examples are there in both languages: only those in the user's are listed.
+  const listed = projects.filter((p) => !(p.projectType === 'SYSTEM' && !p.parentId && p.name === (language === 'tr' ? 'Examples' : 'Örnekler')));
+  if (found) seek(listed, false);
+  const sections = ([
+    ['personal', tr('projects.section_personal'), (p: Project) => p.projectType === 'USER' && !p.shareRole],
+    ['shared', tr('share.section_shared'), (p: Project) => !!p.shareRole],
+    ['enterprise', `${tr('projects.section_enterprise')} ${tr('projects.section_enterprise_restricted')}`, (p: Project) => p.projectType === 'STARTUP' && !p.shareRole],
+    ['system', tr('projects.section_system'), (p: Project) => p.projectType === 'SYSTEM' && !p.shareRole],
+  ] as const).map(([key, label, own]) => ({ key, label, list: listed.filter((p) => own(p) && (!found || found.has(p.id))) })).filter((x) => x.list.length > 0);
+
+  const recent = useRecentFiles((id) => findProject(projects, id)?.name);
+
   const currentProject = selectedProject ? findProject(projects, selectedProject.id) ?? selectedProject : null;
+
+  const button = (main = false): React.CSSProperties => ({
+    background: main ? t.accent : t.btnBg, color: main ? '#fff' : t.text, border: `1px solid ${main ? t.accent : t.btnBorder}`,
+    borderRadius: 4, padding: mobile ? '9px 12px' : '5px 12px', cursor: 'pointer', fontSize: 12, fontFamily: 'inherit', flexShrink: 0, whiteSpace: 'nowrap',
+  });
+  const tag: React.CSSProperties = { color: t.textSecondary, fontSize: 12, fontWeight: 400, marginLeft: 8 };
+  const strip: React.CSSProperties = { display: 'flex', alignItems: 'center', gap: 8, flexWrap: mobile ? 'wrap' : 'nowrap', padding: '8px 16px', fontSize: 12, borderBottom: `1px solid ${t.border}` };
+  /** One line: who, which project, and the answers. */
+  const invitation = (key: string, text: string, name: string | null | undefined, email: string, project: string, role: string, answers: React.ReactNode) => {
+    const line = tr(text, { who: name ? `${name} (${email})` : email, name: project, role: tr(role === 'EDITOR' ? 'share.role_editor' : 'share.role_viewer') });
+    return (
+      <div key={key} style={{ ...strip, background: t.accentBg, color: t.text }}>
+        <span title={line} style={mobile ? { overflowWrap: 'anywhere' } : { overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{line}</span>
+        {answers}
+      </div>
+    );
+  };
 
   // ─── Render ──────────────────────────────────────────────────────────────
 
   return (
     <div style={{ height: '100%', display: 'flex', flexDirection: 'column', background: t.bg }}>
-      <Header />
+      <Header project={currentProject ?? undefined} />
       {contextMenu && <ContextMenu menu={contextMenu} onClose={() => setContextMenu(null)} />}
       {shareTarget && (
         <ShareDialog project={shareTarget} onClose={() => setShareTarget(null)} onChanged={() => { refreshProjects(); refreshInvitations(); }} />
       )}
-      <div style={{ flex: 1, display: 'flex', flexDirection: mobile ? 'column' : 'row', overflow: 'hidden' }}>
-        {/* Projects panel */}
-        <div style={{
-          ...(mobile ? { height: '45%', flexShrink: 0, borderBottom: `1px solid ${t.border}` } : { width: 280, borderRight: `1px solid ${t.border}` }),
-          display: 'flex',
-          flexDirection: 'column',
-        }}>
-          <div style={{ padding: '16px 16px 8px', borderBottom: `1px solid ${t.border}` }}>
-            <div style={{ color: t.text, fontSize: 13, fontWeight: 600, marginBottom: 12 }}>{tr('projects.header')}</div>
-            <form onSubmit={createProject} style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-              <input
-                value={newProjectName}
-                onChange={(e) => setNewProjectName(e.target.value)}
-                placeholder={tr('projects.new_placeholder')}
-                disabled={creating}
-                style={{ flex: 1, minWidth: 100, background: t.bgSecondary, border: `1px solid ${t.border}`, borderRadius: 4, padding: '6px 8px', color: t.text, fontSize: 12, outline: 'none' }}
-              />
-              {userStartups.length > 0 && (
-                <select
-                  value={createTarget}
-                  onChange={(e) => setCreateTarget(e.target.value)}
-                  style={{ background: t.bgSecondary, border: `1px solid ${t.border}`, borderRadius: 4, padding: '4px 6px', color: t.text, fontSize: 11 }}
-                >
-                  <option value="personal">{tr('projects.personal_option')}</option>
-                  {userStartups.map(s => (
-                    <option key={s.id} value={s.id}>{s.name}</option>
-                  ))}
-                </select>
-              )}
-              <button
-                type="submit"
-                disabled={creating || !newProjectName.trim()}
-                style={{ background: creating ? t.btnDisabled : t.accent, color: '#fff', border: 'none', borderRadius: 4, padding: '6px 10px', cursor: creating ? 'not-allowed' : 'pointer', fontSize: 12 }}
-              >
-                {creating ? '...' : '+'}
-              </button>
-            </form>
-            {error && (
-              <div style={{ marginTop: 8, color: t.error, fontSize: 11, wordBreak: 'break-word' }}>
-                {error}
-              </div>
+      {creating && <NewProjectDialog startups={userStartups} create={createProject} onClose={() => setCreating(false)} />}
+      {notice && <div role="status" style={{ padding: '8px 16px', color: t.success, fontSize: 12, overflowWrap: 'anywhere', borderBottom: `1px solid ${t.border}` }}>{notice}</div>}
+      {error && (
+        <div role="alert" style={{ ...strip, color: t.error }}>
+          <span style={{ overflowWrap: 'anywhere' }}>{error}</span>
+          {listFailed && <button type="button" onClick={() => { setError(''); void refreshProjects(); }} style={button()}>{tr('project_address.retry')}</button>}
+        </div>
+      )}
+      {invitations.map((inv) => invitation(inv.id, 'share.invitation_text', inv.invitedBy.name, inv.invitedBy.email, inv.projectName, inv.role, inv.status === 'AWAITING_OWNER' ? (
+        <>
+          <span style={{ color: t.info, flexShrink: 0 }}>{tr('share.waiting_for_owner')}</span>
+          <button onClick={() => withdrawAcceptance(inv)} style={button()}>{tr('share.withdraw')}</button>
+        </>
+      ) : (
+        <>
+          <button onClick={() => acceptInvitation(inv)} style={button(true)}>{tr('share.accept')}</button>
+          <button onClick={() => declineInvitation(inv)} style={button()}>{tr('share.decline')}</button>
+        </>
+      )))}
+      {awaiting.map((a) => invitation(a.id, 'share.awaiting_text', a.userName, a.email, a.projectName, a.role, (
+        <>
+          <button onClick={() => confirmAwaiting(a)} style={button(true)}>{tr('share.confirm')}</button>
+          <button onClick={() => rejectAwaiting(a)} style={button()}>{tr('share.reject')}</button>
+        </>
+      )))}
+      <div style={{ flex: 1, minHeight: 0, display: 'flex', flexDirection: mobile ? 'column' : 'row', overflow: mobile && !selectedProject ? 'auto' : 'hidden' }}>
+        {/* Projects: beside the files; on phones instead of them, until a project is chosen */}
+        {!(mobile && selectedProject) && (
+        <div style={{ display: 'flex', flexDirection: 'column', ...(mobile ? { order: 2, flexShrink: 0 } : { width: 300, flexShrink: 0, borderRight: `1px solid ${t.border}` }) }}>
+          <div style={{ display: 'flex', gap: 8, padding: '12px 12px 10px' }}>
+            <input
+              type="search" value={query} onChange={(e) => setQuery(e.target.value)}
+              placeholder={tr('projects.search')} aria-label={tr('projects.search')}
+              style={{ flex: 1, minWidth: 0, background: t.bgInput, border: `1px solid ${t.border}`, borderRadius: 4, padding: '6px 8px', color: t.text, fontSize: 12 }}
+            />
+            <button type="button" onClick={() => setCreating(true)} style={button(true)}>{tr('projects.new_project')}</button>
+          </div>
+          <div style={{ flex: 1, overflowY: mobile ? undefined : 'auto' }}>
+            {!mobile && !found && recent.files.length > 0 && (
+              <div {...clickable(showHome)} aria-current={!selectedProject} style={{ padding: '8px 14px', fontSize: 13, cursor: 'pointer', color: selectedProject ? t.textSecondary : t.text, background: selectedProject ? 'transparent' : t.bgSelected }}>{tr('projects.recent')}</div>
             )}
-          </div>
-          {invitations.length > 0 && (
-            <div style={{ padding: '8px 12px', borderBottom: `1px solid ${t.border}`, background: t.accentBg }}>
-              <div style={{ color: t.text, fontSize: 11, fontWeight: 600, marginBottom: 6 }}>{tr('share.invitations_header')}</div>
-              {invitations.map((inv) => (
-                <div key={inv.id} style={{ marginBottom: 8 }}>
-                  <div style={{ color: t.text, fontSize: 12, wordBreak: 'break-word' }}>
-                    {tr('share.invitation_text', {
-                      who: inv.invitedBy.name ? `${inv.invitedBy.name} (${inv.invitedBy.email})` : inv.invitedBy.email,
-                      name: inv.projectName,
-                      role: inv.role === 'EDITOR' ? tr('share.role_editor') : tr('share.role_viewer'),
-                    })}
-                  </div>
-                  {inv.status === 'AWAITING_OWNER' ? (
-                    <div style={{ display: 'flex', gap: 6, marginTop: 4, alignItems: 'center' }}>
-                      <span style={{ color: t.info, fontSize: 11 }}>{tr('share.waiting_for_owner')}</span>
-                      <button onClick={() => withdrawAcceptance(inv)} style={{ background: t.btnBg, color: t.text, border: `1px solid ${t.btnBorder}`, borderRadius: 4, padding: '3px 10px', cursor: 'pointer', fontSize: 11 }}>
-                        {tr('share.withdraw')}
-                      </button>
-                    </div>
-                  ) : (
-                  <div style={{ display: 'flex', gap: 6, marginTop: 4 }}>
-                    <button onClick={() => acceptInvitation(inv)} style={{ background: t.accent, color: '#fff', border: 'none', borderRadius: 4, padding: '3px 10px', cursor: 'pointer', fontSize: 11 }}>
-                      {tr('share.accept')}
-                    </button>
-                    <button onClick={() => declineInvitation(inv)} style={{ background: t.btnBg, color: t.text, border: `1px solid ${t.btnBorder}`, borderRadius: 4, padding: '3px 10px', cursor: 'pointer', fontSize: 11 }}>
-                      {tr('share.decline')}
-                    </button>
-                  </div>
-                  )}
-                </div>
-              ))}
-            </div>
-          )}
-          {awaiting.length > 0 && (
-            <div style={{ padding: '8px 12px', borderBottom: `1px solid ${t.border}`, background: t.accentBg }}>
-              <div style={{ color: t.text, fontSize: 11, fontWeight: 600, marginBottom: 6 }}>{tr('share.awaiting_header')}</div>
-              {awaiting.map((a) => (
-                <div key={a.id} style={{ marginBottom: 8 }}>
-                  <div style={{ color: t.text, fontSize: 12, wordBreak: 'break-word' }}>
-                    {tr('share.awaiting_text', {
-                      who: a.userName ? `${a.userName} (${a.email})` : a.email,
-                      name: a.projectName,
-                      role: a.role === 'EDITOR' ? tr('share.role_editor') : tr('share.role_viewer'),
-                    })}
-                  </div>
-                  <div style={{ display: 'flex', gap: 6, marginTop: 4 }}>
-                    <button onClick={() => confirmAwaiting(a)} style={{ background: t.accent, color: '#fff', border: 'none', borderRadius: 4, padding: '3px 10px', cursor: 'pointer', fontSize: 11 }}>
-                      {tr('share.confirm')}
-                    </button>
-                    <button onClick={() => rejectAwaiting(a)} style={{ background: t.btnBg, color: t.text, border: `1px solid ${t.btnBorder}`, borderRadius: 4, padding: '3px 10px', cursor: 'pointer', fontSize: 11 }}>
-                      {tr('share.reject')}
-                    </button>
-                  </div>
-                </div>
-              ))}
-            </div>
-          )}
-          {/* Filter pills */}
-          <div style={{ display: 'flex', gap: 4, padding: '8px 12px', borderBottom: `1px solid ${t.border}`, flexWrap: 'wrap' }}>
-            {(['all', 'SYSTEM', 'STARTUP', 'USER', 'SHARED'] as const)
-              .filter(f => f !== 'SHARED' || projects.some(p => p.shareRole))
-              .map(f => (
-              <button
-                key={f}
-                onClick={() => setProjectFilter(f)}
-                style={{
-                  background: projectFilter === f ? t.accent : 'transparent',
-                  color: projectFilter === f ? '#fff' : t.textSecondary,
-                  border: `1px solid ${projectFilter === f ? t.accent : t.border}`,
-                  borderRadius: 12, padding: '2px 10px', fontSize: 11, cursor: 'pointer',
-                }}
-              >
-                {f === 'all' ? tr('projects.filter_all') : f === 'SYSTEM' ? tr('projects.filter_system') : f === 'STARTUP' ? tr('projects.filter_enterprise') : f === 'SHARED' ? tr('share.filter_shared') : tr('projects.filter_personal')}
-              </button>
-            ))}
-          </div>
-          <div style={{ flex: 1, overflowY: 'auto' }}>
             {loading && <div style={{ padding: 16, color: t.textMuted, fontSize: 13 }}>{tr('projects.loading')}</div>}
-            {(() => {
-              // Hide the system-examples root that does not match the UI
-              // language ("Examples" in TR mode, "Örnekler" in EN mode).
-              const hiddenSystemRoot = language === 'tr' ? 'Examples' : 'Örnekler';
-              const isHiddenLangSystemRoot = (p: Project) =>
-                p.projectType === 'SYSTEM' && !p.parentId && p.name === hiddenSystemRoot;
-
-              const visible = projects.filter(p => !isHiddenLangSystemRoot(p));
-              const filtered = projectFilter === 'all'
-                ? visible
-                : projectFilter === 'SHARED'
-                  ? visible.filter(p => p.shareRole)
-                  : visible.filter(p => p.projectType === projectFilter && !(projectFilter === 'USER' && p.shareRole));
-              if (projectFilter === 'all') {
-                // Group by type
-                const system = filtered.filter(p => p.projectType === 'SYSTEM');
-                const enterprise = filtered.filter(p => p.projectType === 'STARTUP');
-                const personal = filtered.filter(p => p.projectType === 'USER' && !p.shareRole);
-                const sharedWithMe = filtered.filter(p => p.shareRole);
-                return (
-                  <>
-                    {system.length > 0 && (
-                      <>
-                        <div style={{ padding: '6px 12px', fontSize: 10, color: t.textMuted, textTransform: 'uppercase', letterSpacing: 0.5, background: t.bgTertiary }}>{tr('projects.section_system')}</div>
-                        {system.map(p => <ProjectTreeItem key={p.id} project={p} depth={0} />)}
-                      </>
-                    )}
-                    {enterprise.length > 0 && (
-                      <>
-                        <div style={{ padding: '6px 12px', fontSize: 10, color: t.textMuted, textTransform: 'uppercase', letterSpacing: 0.5, background: t.bgTertiary, display: 'flex', alignItems: 'center', gap: 6 }}>
-                          <span>&#128274;</span> {tr('projects.section_enterprise')} <span style={{ fontWeight: 400, textTransform: 'none', fontSize: 9 }}>{tr('projects.section_enterprise_restricted')}</span>
-                        </div>
-                        {enterprise.map(p => <ProjectTreeItem key={p.id} project={p} depth={0} />)}
-                      </>
-                    )}
-                    {personal.length > 0 && (
-                      <>
-                        <div style={{ padding: '6px 12px', fontSize: 10, color: t.textMuted, textTransform: 'uppercase', letterSpacing: 0.5, background: t.bgTertiary }}>{tr('projects.section_personal')}</div>
-                        {personal.map(p => <ProjectTreeItem key={p.id} project={p} depth={0} />)}
-                      </>
-                    )}
-                    {sharedWithMe.length > 0 && (
-                      <>
-                        <div style={{ padding: '6px 12px', fontSize: 10, color: t.textMuted, textTransform: 'uppercase', letterSpacing: 0.5, background: t.bgTertiary }}>{tr('share.section_shared')}</div>
-                        {sharedWithMe.map(p => <ProjectTreeItem key={p.id} project={p} depth={0} />)}
-                      </>
-                    )}
-                  </>
-                );
-              }
-              return filtered.map(p => <ProjectTreeItem key={p.id} project={p} depth={0} />);
-            })()}
+            {found && sections.length === 0 && <div role="status" style={{ padding: 16, color: t.textMuted, fontSize: 13 }}>{tr('common.nothing_found')}</div>}
+            {sections.map(({ key, label, list }) => {
+              const open = !!found || !closedSections.includes(key);
+              return (
+                <section key={key} aria-label={label}>
+                  <button
+                    type="button" aria-expanded={open}
+                    onClick={() => setClosedSections(open ? [...closedSections, key] : closedSections.filter((k) => k !== key))}
+                    style={{ display: 'flex', alignItems: 'center', gap: 6, width: '100%', padding: mobile ? '12px' : '7px 12px', border: 'none', background: t.bgTertiary, color: t.textSecondary, fontSize: 12, fontFamily: 'inherit', textAlign: 'left', cursor: 'pointer' }}
+                  ><span aria-hidden="true" style={{ fontSize: 9 }}>{open ? '\u25BC' : '\u25B6'}</span>{label}</button>
+                  {open && list.map((p) => projectRow(p, 0))}
+                </section>
+              );
+            })}
           </div>
         </div>
+        )}
 
-        {/* Files panel */}
-        <div style={{ flex: 1, display: 'flex', flexDirection: 'column' }}>
+        {/* The files of a project, or the files opened last */}
+        <div style={{ display: 'flex', flexDirection: 'column', minWidth: 0, ...(mobile && !selectedProject ? { flexShrink: 0 } : { flex: 1 }) }}>
           {selectedProject ? (
             <>
-              <div style={{ padding: '12px 16px 8px', borderBottom: `1px solid ${t.border}`, display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap' }}>
-                <div style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0 }}>
-                  <span style={{ color: t.text, fontSize: 13, fontWeight: 600, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                  {selectedProject.name}
-                  {selectedProject.projectType === 'SYSTEM' && !isAdmin && <span style={{ color: t.textSecondary, fontSize: 11, marginLeft: 8 }}>{tr('projects.read_only')}</span>}
-                  {selectedProject.projectType === 'SYSTEM' && isAdmin && <span style={{ color: t.textSecondary, fontSize: 11, marginLeft: 8 }}>{tr('projects.system_tag')}</span>}
-                  {selectedProject.shareRole && (
-                    <span style={{ color: t.info, fontSize: 11, marginLeft: 8 }}>
-                      {selectedProject.shareRole === 'VIEWER'
-                        ? tr('share.panel_viewer', { owner: selectedProject.sharedBy?.name || selectedProject.sharedBy?.email || '' })
-                        : tr('share.panel_editor', { owner: selectedProject.sharedBy?.name || selectedProject.sharedBy?.email || '' })}
-                    </span>
-                  )}
-                  {selectedProject.projectType === 'STARTUP' && (
-                    <span style={{ color: t.warning, fontSize: 11, marginLeft: 8, display: 'inline-flex', alignItems: 'center', gap: 4 }}>
-                      &#128274; {tr('projects.enterprise_members_only')}
-                    </span>
-                  )}
+              <div style={{ padding: '10px 16px', borderBottom: `1px solid ${t.border}`, display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                {mobile && <button type="button" onClick={showHome} style={{ ...button(), background: 'none', border: 'none', color: t.info, paddingLeft: 0 }}>&#8249; {tr('nav.projects')}</button>}
+                <span style={{ flex: 1, minWidth: mobile ? 70 : 120, color: t.text, fontSize: 14, fontWeight: 600, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                  {currentProject!.name}
+                  {selectedProject.projectType === 'SYSTEM' && <span style={tag}>{tr(isAdmin ? 'projects.system_tag' : 'projects.read_only')}</span>}
+                  {selectedProject.shareRole && <span style={tag}>{tr(selectedProject.shareRole === 'VIEWER' ? 'share.panel_viewer' : 'share.panel_editor', { owner: selectedProject.sharedBy?.name || selectedProject.sharedBy?.email || '' })}</span>}
+                  {selectedProject.projectType === 'STARTUP' && <span style={tag}>{tr('projects.enterprise_members_only')}</span>}
                 </span>
-                </div>
-                {(canShare(currentProject) || (currentProject?.payandaLinked && currentProject.payandaId)) && (
-                  <div style={{ display: 'flex', gap: 6, marginLeft: 'auto' }}>
-                    {canShare(currentProject) && (
-                      <button
-                        onClick={() => setShareTarget(currentProject)}
-                        title={tr('share.button_share_title')}
-                        style={{ background: t.btnBg, color: t.text, border: `1px solid ${t.btnBorder}`, borderRadius: 4, padding: '5px 12px', cursor: 'pointer', fontSize: 12 }}
-                        onMouseEnter={(e) => { e.currentTarget.style.background = t.btnBgHover; }}
-                        onMouseLeave={(e) => { e.currentTarget.style.background = t.btnBg; }}
-                      >
-                        {tr('share.button_share')}{(currentProject?.shareCount ?? 0) > 0 ? ` (${currentProject!.shareCount})` : ''}
-                      </button>
-                    )}
-                    {currentProject?.payandaLinked && currentProject.payandaId && (
-                      <a
-                        href={plmProjectUrl(currentProject.payandaId)}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        title={tr('projects.open_in_plm_title')}
-                        style={{ background: t.btnBg, color: t.text, border: `1px solid ${t.btnBorder}`, borderRadius: 4, padding: '5px 12px', fontSize: 12, textDecoration: 'none' }}
-                      >
-                        {tr('projects.open_in_plm')} &#8599;
-                      </a>
-                    )}
-                  </div>
-                )}
                 {canWrite(selectedProject) && (
-                  <div style={{ display: 'flex', gap: 6 }}>
-                    <input
-                      ref={fileInputRef}
-                      type="file"
-                      accept=".sysml,.txt"
-                      multiple
-                      onChange={handleFileInput}
-                      style={{ display: 'none' }}
-                    />
-                    <button
-                      onClick={() => fileInputRef.current?.click()}
-                      style={{ background: t.btnBg, color: t.text, border: `1px solid ${t.btnBorder}`, borderRadius: 4, padding: '5px 12px', cursor: 'pointer', fontSize: 12 }}
-                      onMouseEnter={(e) => { e.currentTarget.style.background = t.btnBgHover; }}
-                      onMouseLeave={(e) => { e.currentTarget.style.background = t.btnBg; }}
-                    >
-                      {tr('projects.upload_button')}
-                    </button>
-                    <button onClick={createFile} style={{ background: t.accent, color: '#fff', border: 'none', borderRadius: 4, padding: '5px 12px', cursor: 'pointer', fontSize: 12 }}>
-                      {tr('projects.new_file_button')}
-                    </button>
-                  </div>
+                  <>
+                    <input ref={fileInputRef} type="file" accept=".sysml,.txt" multiple onChange={handleFileInput} style={{ display: 'none' }} />
+                    <button type="button" onClick={createFile} style={button(true)}>{tr('projects.new_file_button')}</button>
+                  </>
                 )}
+                <button
+                  type="button" aria-haspopup="menu" aria-expanded={!!contextMenu} style={button()}
+                  onClick={(e) => {
+                    const box = e.currentTarget.getBoundingClientRect();
+                    setContextMenu({ x: Math.max(8, box.right - 220), y: box.bottom + 4, items: [
+                      ...(canWrite(selectedProject) ? [{ label: tr('projects.upload_button'), onClick: () => fileInputRef.current?.click() }] : []),
+                      ...projectItems(currentProject!),
+                    ] });
+                  }}
+                >{tr('projects.more')} <span aria-hidden="true" style={{ fontSize: 9 }}>&#9660;</span></button>
               </div>
               <div
                 onDragOver={(e) => { e.preventDefault(); setDragOver(true); }}
@@ -917,7 +825,7 @@ export default function ProjectsPage() {
                 {[...files].sort((a, b) => a.name.localeCompare(b.name)).map((file) => (
                   <div
                     key={file.id}
-                    onClick={() => openFile(file)}
+                    {...clickable(() => openFile(file))}
                     onContextMenu={(e) => onFileContextMenu(e, file)}
                     style={{
                       background: t.bgSecondary, border: `1px solid ${t.border}`, borderRadius: 6,
@@ -944,9 +852,25 @@ export default function ProjectsPage() {
               </div>
             </>
           ) : (
-            <div style={{ flex: 1, display: 'flex', alignItems: 'center', justifyContent: 'center', color: t.textDim, fontSize: 14 }}>
-              {tr('projects.select_prompt')}
-            </div>
+            recent.files.length > 0 ? (
+              <section aria-label={tr('projects.recent')} style={{ padding: mobile ? '12px 12px 4px' : 24 }}>
+                <h2 style={{ margin: '0 0 12px', color: t.text, fontSize: 15, fontWeight: 600 }}>{tr('projects.recent')}</h2>
+                <div style={{ display: 'flex', flexDirection: mobile ? 'column' : 'row', flexWrap: 'wrap', gap: mobile ? 8 : 12 }}>
+                  {recent.files.map((f) => (
+                    <Link
+                      key={f.fileId} to={`/projects/${f.projectId}/files/${f.fileId}`}
+                      onMouseEnter={() => { loadEditor().catch(() => {}); }}
+                      style={{ padding: '12px 16px', minWidth: 200, background: t.bgSecondary, border: `1px solid ${t.border}`, borderRadius: 6, textDecoration: 'none' }}
+                    >
+                      <span style={{ display: 'block', color: t.text, fontSize: 14, overflowWrap: 'anywhere' }}>{f.fileName}</span>
+                      <span style={{ display: 'block', color: t.textSecondary, fontSize: 12, marginTop: 2 }}>{f.projectName}</span>
+                    </Link>
+                  ))}
+                </div>
+              </section>
+            ) : !mobile && !loading && !recent.loading && (
+              <div style={{ flex: 1, display: 'flex', alignItems: 'center', justifyContent: 'center', color: t.textSecondary, fontSize: 14 }}>{tr('projects.select_prompt')}</div>
+            )
           )}
         </div>
       </div>
