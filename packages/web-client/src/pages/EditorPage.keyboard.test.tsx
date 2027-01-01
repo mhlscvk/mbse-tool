@@ -21,15 +21,18 @@ vi.mock('../components/Editor/MonacoEditor.js', async () => {
   const React = await import('react');
   return { default: React.forwardRef((p: { value: string }, _ref: React.Ref<unknown>) => <output data-testid="text">{p.value}</output>) };
 });
-vi.mock('../components/Diagram/DiagramViewer.js', () => ({ default: () => null }));
+const exported = vi.hoisted(() => vi.fn());
+vi.mock('../components/Diagram/DiagramViewer.js', () => ({ default: (p: { viewType: string; exportRef: { current: unknown } }) => { p.exportRef.current = exported; return <output data-testid="view">{p.viewType}</output>; } }));
 vi.mock('../components/Diagram/ElementPanel.js', () => ({ default: () => null }));
 vi.mock('../components/AI/AiAssistant.js', () => ({ default: () => null }));
 vi.mock('../components/Layout/Header.js', () => ({ default: (p: { titleExtra?: React.ReactNode }) => <>{p.titleExtra}</> }));
 
 import EditorPage from './EditorPage';
+import { diagramClient } from '../services/diagram-client';
 
 beforeEach(() => {
   sessionStorage.clear();
+  localStorage.clear();
   render(
     <MemoryRouter initialEntries={['/projects/p1/files/f1']}>
       <Routes><Route path="/projects/:projectId/files/:fileId" element={<EditorPage />} /></Routes>
@@ -58,6 +61,28 @@ it('Escape closes the switcher and gives the focus back; leaving it closes it to
   fireEvent.click(opener);
   act(() => screen.getByRole('button', { name: /editor\.locked_by_others_count/ }).focus());
   expect(opener).toHaveAttribute('aria-expanded', 'false');
+});
+
+it('exports the diagram from the file menu', async () => {
+  fireEvent.click(await screen.findByRole('button', { name: 'editor.switch_file_title' }));
+  fireEvent.click(screen.getByRole('button', { name: 'diagram.export_as_svg' }));
+  expect(exported).toHaveBeenCalledWith('svg');
+  expect(screen.queryByRole('button', { name: 'diagram.export_as_svg' })).toBeNull();
+});
+
+it('changes the view from the list, found by its short name, and remembers it for the file', async () => {
+  const view = await screen.findByRole('button', { name: /^editor\.view:\s*editor\.view_general/ });
+  view.focus();
+  fireEvent.keyDown(view, { key: 'ArrowDown' });
+  expect(screen.getAllByRole('option')).toHaveLength(8);
+  const search = screen.getByRole('combobox');
+  fireEvent.change(search, { target: { value: 'afv' } });
+  expect(screen.getAllByRole('option')).toHaveLength(1);
+  expect(screen.getByRole('option')).toHaveTextContent('editor.view_action_flow_detail');
+  fireEvent.keyDown(search, { key: 'Enter' });
+  expect(screen.getByTestId('view')).toHaveTextContent('action-flow');
+  expect(diagramClient.sendText).toHaveBeenLastCalledWith('file://f1', 'package f1 {}', 'action-flow', false);
+  expect(localStorage.getItem('systemodel:p1:f1:viewType')).toBe('"action-flow"');
 });
 
 it('opens the bar of locks held by others', async () => {

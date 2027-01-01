@@ -878,31 +878,35 @@ export default function ElementPanel({
     });
   };
 
+  // The arrow keys go from tab to tab
+  const moveTab = (e: React.KeyboardEvent<HTMLDivElement>) => {
+    const step = { ArrowRight: 1, ArrowLeft: -1 }[e.key];
+    if (!step) return;
+    const all = Array.from(e.currentTarget.querySelectorAll<HTMLElement>('[role=tab]'));
+    const next = all[(all.indexOf(e.target as HTMLElement) + step + all.length) % all.length];
+    next.focus();
+    next.click();
+    e.preventDefault();
+  };
+
   if (collapsed) {
     return (
       <div style={{
         width: 20, background: t.bgTertiary, borderRight: `1px solid ${t.border}`,
         display: 'flex', flexDirection: 'column', alignItems: 'stretch', flexShrink: 0, overflow: 'hidden',
       }}>
-        {([
-          { key: 'elements' as Tab, label: tr('element_panel.tab_elements', { count: nodes.length }) },
-          { key: 'relationships' as Tab, label: tr('element_panel.tab_relations', { count: edges.length }) },
-          ...(viewStorageKey ? [{ key: 'views' as Tab, label: tr('element_panel.tab_views', { count: savedViews.length }) }] : []),
-        ]).map(({ key, label }) => (
-          <button
-            key={key}
-            onClick={() => { setTab(key); setCollapsed(false); }}
-            title={tr('element_panel.btn_show_panel')}
-            style={{
-              writingMode: 'vertical-rl', background: 'none', border: 'none', borderBottom: `1px solid ${t.border}`,
-              color: t.textSecondary, cursor: 'pointer', fontSize: 11, padding: '10px 0', whiteSpace: 'nowrap',
-            }}
-            onMouseEnter={e => { e.currentTarget.style.background = t.btnBgHover; }}
-            onMouseLeave={e => { e.currentTarget.style.background = 'none'; }}
-          >
-            {label}
-          </button>
-        ))}
+        <button
+          onClick={() => setCollapsed(false)}
+          aria-expanded={false}
+          style={{
+            writingMode: 'vertical-rl', background: 'none', border: 'none', borderBottom: `1px solid ${t.border}`,
+            color: t.textSecondary, cursor: 'pointer', fontSize: 11, padding: '10px 0', whiteSpace: 'nowrap',
+          }}
+          onMouseEnter={e => { e.currentTarget.style.background = t.btnBgHover; }}
+          onMouseLeave={e => { e.currentTarget.style.background = 'none'; }}
+        >
+          {tr('element_panel.btn_show_panel')}
+        </button>
       </div>
     );
   }
@@ -963,7 +967,7 @@ export default function ElementPanel({
 
 
       {/* Tab bar */}
-      <div style={{ display: 'flex', borderBottom: `1px solid ${t.border}`, flexShrink: 0 }}>
+      <div role="tablist" aria-label={tr('element_panel.btn_show_panel')} onKeyDown={moveTab} style={{ display: 'flex', borderBottom: `1px solid ${t.border}`, flexShrink: 0 }}>
         {([
           { key: 'elements' as Tab, label: tr('element_panel.tab_elements', { count: nodes.length }) },
           { key: 'relationships' as Tab, label: tr('element_panel.tab_relations', { count: edges.length }) },
@@ -972,6 +976,9 @@ export default function ElementPanel({
         ]).map(({ key, label }) => (
           <button
             key={key}
+            role="tab"
+            aria-selected={tab === key}
+            tabIndex={tab === key ? 0 : -1}
             onClick={() => setTab(key)}
             style={{
               flex: 1, background: tab === key ? t.bg : t.bgSecondary,

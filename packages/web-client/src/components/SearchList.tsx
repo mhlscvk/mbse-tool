@@ -20,6 +20,8 @@ interface Props {
   /** What is chosen here, for screen readers and the list. */
   label: string;
   children: React.ReactNode;
+  /** The label also stands before what is chosen. */
+  showLabel?: boolean;
   buttonStyle?: React.CSSProperties;
   /** null: still loading. */
   options: SearchOption[] | null;
@@ -34,7 +36,7 @@ const MARGIN = 8;
 // Without the language, I, İ and ı would not find each other
 const plain = (s: string) => s.toLocaleLowerCase('tr').replace(/ı/g, 'i').normalize('NFD').replace(/\p{M}/gu, '');
 
-export default function SearchList({ label, children, buttonStyle, options, value, error, onOpen, onChoose }: Props) {
+export default function SearchList({ label, children, showLabel, buttonStyle, options, value, error, onOpen, onChoose }: Props) {
   const t = useTheme();
   const { t: tr } = useTranslation();
   const mobile = useIsMobile();
@@ -96,7 +98,7 @@ export default function SearchList({ label, children, buttonStyle, options, valu
         onKeyDown={(e) => { if (e.key === 'ArrowDown' && !open) { e.preventDefault(); show(); } }}
         style={{ display: 'inline-flex', alignItems: 'center', gap: 6, minWidth: 0, cursor: 'pointer', fontFamily: 'inherit', ...buttonStyle }}
       >
-        <span style={{ position: 'absolute', width: 1, height: 1, overflow: 'hidden', clipPath: 'inset(50%)' }}>{label}: </span>
+        <span style={showLabel ? { fontWeight: 400 } : { position: 'absolute', width: 1, height: 1, overflow: 'hidden', clipPath: 'inset(50%)' }}>{label}: </span>
         <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{children}</span>
         <span aria-hidden="true" style={{ fontSize: 9, flexShrink: 0 }}>{open ? '\u25B2' : '\u25BC'}</span>
       </button>

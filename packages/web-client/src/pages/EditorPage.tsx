@@ -10,6 +10,7 @@ import MonacoEditor from '../components/Editor/MonacoEditor.js';
 import type { EditorMarker, EditorMarkerFix, MonacoEditorHandle } from '../components/Editor/MonacoEditor.js';
 import PartNumberNotice from '../components/Editor/PartNumberNotice.js';
 import DiagramViewer from '../components/Diagram/DiagramViewer.js';
+import ViewPicker from '../components/Diagram/ViewPicker.js';
 import ElementPanel from '../components/Diagram/ElementPanel.js';
 import AiAssistant from '../components/AI/AiAssistant.js';
 import Header from '../components/Layout/Header.js';
@@ -372,6 +373,8 @@ function FileEditor({ projectId, fileId }: { projectId?: string; fileId?: string
   const [projectName, setProjectName] = useState('');
   const [siblingFiles, setSiblingFiles] = useState<SysMLFile[]>([]);
   const [fileSwitcherOpen, setFileSwitcherOpen] = useState(false);
+  /** Set by the diagram; null while nothing is drawn. */
+  const exportDiagram = useRef<((format: 'png' | 'svg') => void) | null>(null);
 
   // Element locks
   const [locks, setLocks] = useState<ElementLock[]>([]);
@@ -934,7 +937,7 @@ function FileEditor({ projectId, fileId }: { projectId?: string; fileId?: string
         project={{ id: projectId, name: projectName }}
         beforeLeave={beforeLeave}
         title={`${file.name}${readOnly ? (isStartupProject ? tr('editor.check_out_to_edit_suffix') : tr('editor.read_only_suffix')) : ''}`}
-        titleExtra={siblingFiles.length > 1 ? (
+        titleExtra={(
           <div
             ref={fileSwitcherRef}
             style={{ position: 'relative', display: 'inline-flex' }}
@@ -963,12 +966,12 @@ function FileEditor({ projectId, fileId }: { projectId?: string; fileId?: string
               <div style={{
                 position: 'absolute', top: 28, left: -8, zIndex: 9999,
                 background: t.bgSecondary, border: `1px solid ${t.border}`, borderRadius: 6,
-                boxShadow: t.shadow, minWidth: 220, maxWidth: 340, padding: '4px 0',
+                boxShadow: t.shadow, minWidth: 220, maxWidth: 340, padding: '4px 0', maxHeight: 'calc(100vh - 80px)', overflowY: 'auto',
               }}>
-                <div style={{ padding: '6px 12px', color: t.textMuted, fontSize: 10, textTransform: 'uppercase', letterSpacing: 0.5 }}>
+                {siblingFiles.length > 1 && <div style={{ padding: '6px 12px', color: t.textMuted, fontSize: 11 }}>
                   {tr('editor.project_files_header', { project: projectName })}
-                </div>
-                {siblingFiles.map((sf) => (
+                </div>}
+                {siblingFiles.length > 1 && siblingFiles.map((sf) => (
                   <button
                     type="button"
                     key={sf.id}
@@ -995,10 +998,21 @@ function FileEditor({ projectId, fileId }: { projectId?: string; fileId?: string
                     </span>
                   </button>
                 ))}
+                {siblingFiles.length > 1 && <div style={{ borderTop: `1px solid ${t.border}`, margin: '4px 0' }} />}
+                <div style={{ padding: '6px 12px', color: t.textMuted, fontSize: 11 }}>{tr('diagram.export_title')}</div>
+                {(['png', 'svg'] as const).map((format) => (
+                  <button
+                    key={format} type="button" disabled={!exportDiagram.current}
+                    onClick={() => { exportDiagram.current?.(format); setFileSwitcherOpen(false); }}
+                    onMouseEnter={(e) => { e.currentTarget.style.background = t.bgHover; }}
+                    onMouseLeave={(e) => { e.currentTarget.style.background = 'transparent'; }}
+                    style={{ width: '100%', border: 'none', background: 'transparent', fontFamily: 'inherit', fontSize: 12, textAlign: 'left', padding: '7px 12px', justifyContent: 'flex-start', cursor: exportDiagram.current ? 'pointer' : 'default', color: exportDiagram.current ? t.text : t.textDim }}
+                  >{tr(`diagram.export_as_${format}`)}</button>
+                ))}
               </div>
             )}
           </div>
-        ) : undefined}
+        )}
         status={mobile ? undefined : saveState}
         showSave={!readOnly}
         onSave={handleSave}
@@ -1229,10 +1243,10 @@ function FileEditor({ projectId, fileId }: { projectId?: string; fileId?: string
               display: 'flex', alignItems: 'center', gap: 8, padding: '3px 10px',
               background: t.bgSecondary, borderBottom: `1px solid ${t.border}`, flexShrink: 0,
             }}>
-              <span style={{ fontSize: 11, color: t.text, fontWeight: 600, marginRight: 4 }}>
-                {tr(`editor.view_${viewType.replace('-', '_')}`)}
-              </span>
-              <span style={{ fontSize: 10, color: t.textMuted }}>SysML v2</span>
+              <ViewPicker value={viewType} onChange={(view) => {
+                setViewType(view);
+                if (fileId) diagramClient.sendText(`file://${fileId}`, content, view, showInherited);
+              }} />
               <span style={{ flex: 1 }} />
               <button
                 onClick={() => setAiOpen((v) => !v)}
@@ -1329,10 +1343,6 @@ function FileEditor({ projectId, fileId }: { projectId?: string; fileId?: string
                 showLegend={showLegend}
                 onToggleLegend={() => setShowLegend(!showLegend)}
                 viewType={viewType}
-                onViewTypeChange={(vt) => {
-                  setViewType(vt);
-                  if (fileId) diagramClient.sendText(`file://${fileId}`, content, vt, showInherited);
-                }}
                 showInherited={showInherited}
                 onShowInheritedChange={(v) => {
                   setShowInherited(v);
@@ -1340,6 +1350,7 @@ function FileEditor({ projectId, fileId }: { projectId?: string; fileId?: string
                 }}
                 projectName={projectName}
                 fileName={file?.name || ''}
+                exportRef={exportDiagram}
                 locks={locks}
                 currentUserId={currentUserId}
                 onCheckOut={handleCheckOut}
