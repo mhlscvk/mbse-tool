@@ -1,5 +1,7 @@
 {
   "common": {
+    "search": "Ara",
+    "nothing_found": "Sonuç yok",
     "loading": "Yükleniyor...",
     "please_wait": "Bekleyin...",
     "save": "Kaydet",
@@ -13,6 +15,7 @@
     "saved": "Kaydedildi"
   },
   "editor": {
+    "confirm_leave_unsaved": "{{file}} kaydedilemedi. Şimdi ayrılırsanız metniniz bu sekmede taslak olarak durur; dosyayı yeniden açınca sorulur. Ayrılmak istiyor musunuz?",
     "read_only_suffix": " (Salt Okunur)",
     "check_out_to_edit_suffix": " (Düzenlemek için al)",
     "switch_file_title": "Bu projedeki başka bir dosyaya geç",
@@ -117,19 +120,21 @@
     "failed": "Kimlik doğrulama başarısız"
   },
   "nav": {
+    "all_projects": "Bütün projeler",
+    "choose_project": "Proje seç",
+    "projects": "Projeler",
+    "account_menu": "Hesap menüsü",
+    "sign_in": "Giriş yap",
+    "sign_up": "Hesap aç",
+    "notifications_unread": "Bildirimler, {{count}} okunmamış",
     "recent": "Son açılanlar",
-    "recent_files_title": "Son açılan dosyalar",
-    "recent_files_header": "Son Açılan Dosyalar",
     "notifications": "Bildirimler",
-    "notifications_title": "Bildirimler",
     "notifications_none": "Bildirim yok",
     "mark_all_read": "Tümünü okundu işaretle",
     "someone": "Bir kullanıcı",
     "lock_request_text": "<1>{{requester}}</1> kullanıcısı <2>{{element}}</2> üzerinde kilit istiyor",
     "training": "Eğitim",
-    "training_title": "Etkileşimli SysML v2 eğitimini aç",
     "settings": "Ayarlar",
-    "settings_title": "MCP bağlantı ayarları",
     "confirm_sign_out_drafts": "Bu sekmede kaydedilmemiş metniniz var. Çıkarsanız silinir. Yine de çıkılsın mı?",
     "logout": "Çıkış yap",
     "language_switcher_label": "Dil",
@@ -590,9 +595,9 @@
     "btn_updating": "Güncelleniyor...",
 
     "renderer_beta": {
-      "title": "Render Beta",
-      "state_machine_label": "Durum Makinesi (yeni)",
-      "state_machine_description": "Audit raporunda tanımlı 10 hata için yeni durum makinesi render motoru. Beta — denenmekte."
+      "title": "Diyagram çizimi",
+      "state_machine_label": "Durum diyagramlarında yeni çizim",
+      "state_machine_description": "Durum diyagramlarını yeni yöntemle çizer. Henüz deneniyor: bir diyagram bozuk görünürse kapatın; o zaman Systemodel'in olağan çizimi kullanılır. Modeliniz değişmez."
     },
 
     "mcp_description": "AI istemcinizi (Claude Desktop, Cursor, VS Code, Windsurf) systemodel'e bağlayın. AI kendi aboneliğiniz üzerinden çalışır — sunucumuzda API anahtarı saklanmaz.",
@@ -768,7 +773,6 @@
   "training": {
     "use_computer": "Eğitim geniş ekran için hazırlandı. Bilgisayarda açın.",
     "mode": "Eğitim Modu",
-    "exit": "Eğitimden çık",
     "level_label": "Seviye {{level}}",
     "progress_count": "{{completed}} / {{total}} tamamlandı",
     "tab_task": "Görev",
@@ -1090,7 +1094,7 @@
     "tool_training_text": "Hesap gerektirmeyen, görevlerle ilerleyen SysML v2 alıştırmaları.",
     "ai_eyebrow": "Yapay zeka ile çalışma",
     "ai_title": "Asistan hazırlar, karar sizindir.",
-    "ai_text": "Asistan modeli yazar ve denetler, Payanda'da parçaları ve şüpheli bağları okur, değişiklik emri taslağı hazırlar. Değişiklik onayı, uygulama ve şüphe kararı plm ekranında insanın işidir.",
+    "ai_text": "Asistan modeli yazar ve denetler, Payanda'da parçaları ve değişen bağlantıları okur, değişiklik emri taslağı hazırlar. Değişikliğin onayı, uygulanması ve değişen bağlantı kararı plm ekranında insanın işidir.",
     "footer_payanda": "Payanda araçları",
     "footer_s2p": "System2Product"
   }

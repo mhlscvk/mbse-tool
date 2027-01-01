@@ -885,10 +885,17 @@ function FileEditor({ projectId, fileId }: { projectId?: string; fileId?: string
     diagramClient.sendText(`file://${fileId}`, left.text, viewType, showInherited);
   };
 
+  const saveBeforeLeaving = () =>
+    Promise.race([flush(), new Promise((_, no) => { setTimeout(() => no(new Error('timeout')), SIGN_OUT_SAVE_MS); })]);
+
+  /** Opening another project: save first; text that could not be saved stays in this tab as a draft, if the user goes. */
+  const beforeLeave = () => saveBeforeLeaving().then(() => true, () =>
+    confirmDialog({ message: tr('editor.confirm_leave_unsaved', { file: file?.name }), danger: true }));
+
   /** Signing out: save first; false when the user would rather stay than lose text that could not be saved. */
   const beforeSignOut = async () => {
     try {
-      await Promise.race([flush(), new Promise((_, no) => { setTimeout(() => no(new Error('timeout')), SIGN_OUT_SAVE_MS); })]);
+      await saveBeforeLeaving();
       return true;
     } catch {
       if (!(await confirmDialog({ message: tr('editor.confirm_sign_out_unsaved', { file: file?.name }), danger: true }))) return false;
@@ -908,9 +915,24 @@ function FileEditor({ projectId, fileId }: { projectId?: string; fileId?: string
   }
   if (!file) return <div style={{ padding: 32, color: '#666' }}>{tr('common.loading')}</div>;
 
+  // Next to Save; on phones, where the top bar has no room, in the status bar
+  const saveState = (
+    <span style={{
+      fontSize: 12, whiteSpace: 'nowrap', flexShrink: 0, color: mobile ? '#fff' : t.textSecondary,
+      ...(saveStatus === 'failed' ? { background: t.error, color: '#fff', padding: '2px 6px', borderRadius: 3 } : {}),
+    }}>
+      {saving ? tr('common.saving')
+        : saveStatus === 'failed' ? tr('editor.save_failed')
+        : saveStatus === 'unsaved' ? tr('editor.unsaved')
+        : tr('common.saved')}
+    </span>
+  );
+
   return (
     <div style={{ height: '100%', display: 'flex', flexDirection: 'column', background: t.bg }}>
       <Header
+        project={{ id: projectId, name: projectName }}
+        beforeLeave={beforeLeave}
         title={`${file.name}${readOnly ? (isStartupProject ? tr('editor.check_out_to_edit_suffix') : tr('editor.read_only_suffix')) : ''}`}
         titleExtra={siblingFiles.length > 1 ? (
           <div
@@ -931,7 +953,7 @@ function FileEditor({ projectId, fileId }: { projectId?: string; fileId?: string
               style={{
                 background: 'transparent', border: 'none', color: t.textSecondary,
                 cursor: 'pointer', fontSize: 10, padding: '2px 4px', borderRadius: 3,
-                display: 'flex', alignItems: 'center',
+                display: 'flex', alignItems: 'center', ...(mobile ? { minHeight: 24 } : {}),
               }}
               onMouseEnter={(e) => { e.currentTarget.style.color = t.info; }}
               onMouseLeave={(e) => { e.currentTarget.style.color = t.textSecondary; }}
@@ -977,6 +999,7 @@ function FileEditor({ projectId, fileId }: { projectId?: string; fileId?: string
             )}
           </div>
         ) : undefined}
+        status={mobile ? undefined : saveState}
         showSave={!readOnly}
         onSave={handleSave}
         beforeSignOut={beforeSignOut}
@@ -1344,13 +1367,7 @@ function FileEditor({ projectId, fileId }: { projectId?: string; fileId?: string
       }}>
         <span>SysML v2</span>
         <span style={{ opacity: 0.5 }}>|</span>
-        <span style={saveStatus === 'failed' ? { background: t.error, padding: '0 6px', borderRadius: 3 } : undefined}>
-          {saving ? tr('common.saving')
-            : saveStatus === 'failed' ? tr('editor.save_failed')
-            : saveStatus === 'unsaved' ? tr('editor.unsaved')
-            : tr('common.saved')}
-        </span>
-        <span style={{ opacity: 0.5 }}>|</span>
+        {mobile && <>{saveState}<span style={{ opacity: 0.5 }}>|</span></>}
         <button
           onClick={handleUndo}
           disabled={!undoable}

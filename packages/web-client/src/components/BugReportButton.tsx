@@ -67,7 +67,8 @@ export default function BugReportButton() {
         onClick={() => setOpen(true)}
         title={tr('bug_report.button_title')}
         style={{
-          position: 'fixed', bottom: 20, right: 20, zIndex: 9998,
+          // The AI panel moves it away from its send button (AiAssistant.tsx)
+          position: 'fixed', bottom: 'var(--bug-button-bottom, 20px)', right: 'var(--bug-button-right, 20px)', zIndex: 9998,
           width: 40, height: 40, borderRadius: '50%',
           background: t.accent, border: 'none', color: '#fff',
           fontSize: 18, cursor: 'pointer', display: 'flex',

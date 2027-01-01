@@ -2,6 +2,7 @@ import React, { useEffect, useState, useCallback, useRef, useMemo } from 'react'
 import { useIsMobile } from '../hooks/useIsMobile.js';
 import { useNavigate } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
+import Header from '../components/Layout/Header.js';
 import { diagramClient } from '../services/diagram-client.js';
 import MonacoEditor from '../components/Editor/MonacoEditor.js';
 import type { MonacoEditorHandle } from '../components/Editor/MonacoEditor.js';
@@ -392,65 +393,39 @@ export default function TrainingPage() {
       )}
 
       {/* ── Header ─────────────────────────────────────────────────────────── */}
-      <header style={{
-        height: 48, flexShrink: 0,
-        background: t.bgSecondary, borderBottom: `1px solid ${t.border}`,
-        display: 'flex', alignItems: 'center', padding: '0 16px', gap: 12,
-      }}>
-        <span
-          style={{ fontWeight: 700, color: '#A0522D', cursor: 'pointer', fontSize: 18, fontFamily: 'Georgia, "Times New Roman", serif', fontStyle: 'italic' }}
-          onClick={() => navigate('/projects')}
-        >
-          SysteModel
-        </span>
-        <span style={{ color: t.textDim }}>/</span>
-        <span style={{ color: t.text, fontSize: 14 }}>{tr('training.mode')}</span>
-        <span style={{ color: t.textDim }}>—</span>
-        <span style={{ color: t.textSecondary, fontSize: 12 }}>{task.levelName}</span>
+      <Header
+        title={`${tr('training.mode')} — ${task.levelName}`}
+        titleExtra={mobile ? undefined : (
+          <>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 5, marginLeft: 4 }}>
+              {levelDots.map(({ lvl, state }) => (
+                <div
+                  key={lvl}
+                  title={tr('training.level_label', { level: lvl })}
+                  style={{
+                    width: state === 'active' ? 11 : 7,
+                    height: state === 'active' ? 11 : 7,
+                    borderRadius: '50%',
+                    background:
+                      state === 'done' ? t.success
+                      : state === 'active' ? t.info
+                      : t.btnBg,
+                    border: state === 'active' ? `2px solid ${t.accent}` : `1px solid ${t.border}`,
+                    transition: 'all 0.2s',
+                  }}
+                />
+              ))}
+            </div>
+            <span style={{ fontSize: 11, color: t.textDim }}>
+              {currentLevel} / {TOTAL_LEVELS}
+            </span>
 
-        {/* Level progress dots */}
-        <div style={{ display: 'flex', alignItems: 'center', gap: 5, marginLeft: 4 }}>
-          {levelDots.map(({ lvl, state }) => (
-            <div
-              key={lvl}
-              title={tr('training.level_label', { level: lvl })}
-              style={{
-                width: state === 'active' ? 11 : 7,
-                height: state === 'active' ? 11 : 7,
-                borderRadius: '50%',
-                background:
-                  state === 'done' ? t.success
-                  : state === 'active' ? t.info
-                  : t.btnBg,
-                border: state === 'active' ? `2px solid ${t.accent}` : `1px solid ${t.border}`,
-                transition: 'all 0.2s',
-              }}
-            />
-          ))}
-        </div>
-        <span style={{ fontSize: 11, color: t.textDim }}>
-          {currentLevel} / {TOTAL_LEVELS}
-        </span>
-
-        <span style={{ fontSize: 11, color: t.success }}>
-          {tr('training.progress_count', { completed: completedTasks.size, total: TRAINING_TASKS.length })}
-        </span>
-
-        <div style={{ flex: 1 }} />
-
-        <button
-          onClick={() => navigate('/projects')}
-          style={{
-            background: 'transparent', color: t.textSecondary,
-            border: '1px solid #444', borderRadius: 4,
-            padding: '3px 10px', cursor: 'pointer', fontSize: 12,
-          }}
-          onMouseEnter={(e) => { (e.currentTarget as HTMLButtonElement).style.color = t.text; }}
-          onMouseLeave={(e) => { (e.currentTarget as HTMLButtonElement).style.color = t.textSecondary; }}
-        >
-          {tr('training.exit')}
-        </button>
-      </header>
+            <span style={{ fontSize: 11, color: t.success }}>
+              {tr('training.progress_count', { completed: completedTasks.size, total: TRAINING_TASKS.length })}
+            </span>
+          </>
+        )}
+      />
 
       {/* ── Body ───────────────────────────────────────────────────────────── */}
       <div style={{ flex: 1, display: 'flex', minHeight: 0 }}>

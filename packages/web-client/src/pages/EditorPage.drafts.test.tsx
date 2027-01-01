@@ -13,7 +13,7 @@ let go: (to: string) => void;
 vi.mock('react-i18next', () => { const t = (k: string) => k; return { useTranslation: () => ({ t }), Trans: () => null, initReactI18next: { type: '3rdParty', init: () => {} } }; });
 vi.mock('../services/api-client.js', () => ({
   api: {
-    projects: { get: async () => ({ id: 'p1', name: 'P', projectType: 'USER' }) },
+    projects: { list: async () => [{ id: 'p2', name: 'Öteki' }], get: async () => ({ id: 'p1', name: 'P', projectType: 'USER' }) },
     files: {
       get: async () => ({ ...server.file }),
       list: async () => [],
@@ -52,6 +52,7 @@ const settle = (run: () => void = () => {}) => act(async () => { run(); });
 const wait = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
 const type = (text: string) => settle(() => editor.onChange(text));
 const click = (name: string) => settle(() => fireEvent.click(screen.getByRole('button', { name })));
+const signOut = async () => { await click('nav.account_menu'); await settle(() => fireEvent.click(screen.getByRole('menuitem', { name: 'nav.logout' }))); };
 const text = () => screen.getByTestId('text').textContent;
 const stored = () => Object.values({ ...sessionStorage }).join(' ');
 const signIn = (id: string) => useAuthStore.setState({ token: 't', user: { id, email: `${id}@x.com`, name: id, role: 'editor' } as never });
@@ -161,7 +162,7 @@ describe('EditorPage: signing out', () => {
     await wait(2000);
     await type('iki');
     expect(stored()).toContain('ilk'); // the undo history
-    await click('nav.logout');
+    await signOut();
     expect(server.sent).toEqual(['bir', 'iki']);
     expect(signedOut()).toBe(true);
     expect(sessionStorage.length).toBe(0);
@@ -171,12 +172,12 @@ describe('EditorPage: signing out', () => {
     await open();
     server.answer = refused;
     await type('kaydedilemeyen');
-    await click('nav.logout');
+    await signOut();
     expect(screen.getByRole('alertdialog')).toHaveTextContent('editor.confirm_sign_out_unsaved');
     await click('common.cancel');
     expect(signedOut()).toBe(false);
     expect(text()).toBe('kaydedilemeyen');
-    await click('nav.logout');
+    await signOut();
     await click('common.ok');
     expect(signedOut()).toBe(true);
     expect(sessionStorage.length).toBe(0);
@@ -186,7 +187,7 @@ describe('EditorPage: signing out', () => {
     await open();
     server.answer = () => new Promise(() => {});
     await type('yanıtsız');
-    await click('nav.logout');
+    await signOut();
     await wait(5000);
     await click('common.ok');
     expect(signedOut()).toBe(true);
@@ -198,10 +199,44 @@ describe('EditorPage: signing out', () => {
     server.answer = refused;
     await type('kaydedilemeyen');
     await settle(() => go('/projects'));
-    await click('nav.logout');
+    await signOut();
     expect(screen.getByRole('alertdialog')).toHaveTextContent('nav.confirm_sign_out_drafts');
     await click('common.ok');
     expect(signedOut()).toBe(true);
     expect(sessionStorage.length).toBe(0);
+  });
+});
+
+describe('EditorPage: opening another project from the top bar', () => {
+  const pick = async () => {
+    await settle(() => fireEvent.click(screen.getByRole('button', { name: /^nav\.choose_project/ })));
+    await settle(() => fireEvent.click(screen.getByRole('option', { name: 'Öteki' })));
+  };
+  const here = () => screen.queryByTestId('text') !== null;
+
+  it('saves first, without a question', async () => {
+    await open();
+    await type('bir');
+    await pick();
+    expect(screen.queryByRole('alertdialog')).toBeNull();
+    expect(server.sent).toEqual(['bir']);
+    expect(here()).toBe(false);
+  });
+
+  it('asks when the text cannot be saved: stay keeps it, leave keeps it as a draft', async () => {
+    await open();
+    server.answer = refused;
+    await type('kaydedilemeyen');
+    await pick();
+    expect(screen.getByRole('alertdialog')).toHaveTextContent('editor.confirm_leave_unsaved');
+    await click('common.cancel');
+    expect(text()).toBe('kaydedilemeyen');
+    await pick();
+    await click('common.ok');
+    expect(here()).toBe(false);
+    await settle(() => go('/projects/p1/files/f1'));
+    expect(screen.getByRole('dialog')).toHaveTextContent('editor.draft_found');
+    await choose('editor.draft_restore');
+    expect(text()).toBe('kaydedilemeyen');
   });
 });

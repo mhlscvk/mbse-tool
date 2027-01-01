@@ -45,7 +45,7 @@ vi.mock('../components/Editor/MonacoEditor.js', async () => {
 vi.mock('../components/Diagram/DiagramViewer.js', () => ({ default: () => null }));
 vi.mock('../components/Diagram/ElementPanel.js', () => ({ default: () => null }));
 vi.mock('../components/AI/AiAssistant.js', () => ({ default: () => null }));
-vi.mock('../components/Layout/Header.js', () => ({ default: (p: { onSave: () => void }) => { save = p.onSave; return null; } }));
+vi.mock('../components/Layout/Header.js', () => ({ default: (p: { onSave: () => void; status?: React.ReactNode }) => { save = p.onSave; return <>{p.status}</>; } }));
 
 import EditorPage from './EditorPage';
 import { ConfirmDialogHost } from '../components/ConfirmDialog';

@@ -1,22 +1,15 @@
-import React, { useState, useRef, useEffect, useCallback } from 'react';
+import React, { useState, useRef, useEffect } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useI18nStore } from '../store/i18n.js';
-import { useAuthStore } from '../store/auth.js';
 import { useTheme } from '../store/theme.js';
-import { api } from '../services/api-client.js';
+import { LANGUAGE_LABEL_KEYS, useChooseLanguage } from '../hooks/useChooseLanguage.js';
 import { SUPPORTED_LANGUAGES, type SupportedLanguage } from '../i18n/index.js';
-
-const LANGUAGE_LABEL_KEYS: Record<SupportedLanguage, string> = {
-  tr: 'nav.language_tr',
-  en: 'nav.language_en',
-};
 
 export default function LanguageSwitcher() {
   const { t } = useTranslation();
   const t_ = useTheme();
   const language = useI18nStore((s) => s.language);
-  const setLanguage = useI18nStore((s) => s.setLanguage);
-  const token = useAuthStore((s) => s.token);
+  const chooseLanguage = useChooseLanguage();
   const [open, setOpen] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
 
@@ -36,18 +29,10 @@ export default function LanguageSwitcher() {
     };
   }, [open]);
 
-  const choose = useCallback(
-    (lang: SupportedLanguage) => {
-      setLanguage(lang);
-      setOpen(false);
-      if (token) {
-        api.users.updatePreferences(lang).catch(() => {
-          // Silent: localStorage still persists; surfaced only if user retries
-        });
-      }
-    },
-    [setLanguage, token],
-  );
+  const choose = (lang: SupportedLanguage) => {
+    chooseLanguage(lang);
+    setOpen(false);
+  };
 
   return (
     <div ref={ref} style={{ position: 'relative' }}>
@@ -67,6 +52,7 @@ export default function LanguageSwitcher() {
           cursor: 'pointer',
           fontSize: 12,
           minWidth: 48,
+          whiteSpace: 'nowrap',
         }}
       >
         {language.toUpperCase()} ▾

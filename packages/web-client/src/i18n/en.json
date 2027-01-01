@@ -1,5 +1,7 @@
 {
   "common": {
+    "search": "Search",
+    "nothing_found": "Nothing found",
     "loading": "Loading...",
     "please_wait": "Please wait...",
     "save": "Save",
@@ -13,6 +15,7 @@
     "saved": "Saved"
   },
   "editor": {
+    "confirm_leave_unsaved": "{{file}} could not be saved. If you leave now, your text stays in this tab as a draft, and you are asked about it when you open the file again. Do you want to leave?",
     "read_only_suffix": " (Read Only)",
     "check_out_to_edit_suffix": " (Check out to edit)",
     "switch_file_title": "Switch to another file in this project",
@@ -117,19 +120,21 @@
     "failed": "Authentication failed"
   },
   "nav": {
+    "all_projects": "All projects",
+    "choose_project": "Choose a project",
+    "projects": "Projects",
+    "account_menu": "Account menu",
+    "sign_in": "Sign in",
+    "sign_up": "Sign up",
+    "notifications_unread": "Notifications, {{count}} unread",
     "recent": "Recent",
-    "recent_files_title": "Recent files",
-    "recent_files_header": "Recent Files",
     "notifications": "Notifications",
-    "notifications_title": "Notifications",
     "notifications_none": "No notifications",
     "mark_all_read": "Mark all read",
     "someone": "Someone",
     "lock_request_text": "<1>{{requester}}</1> requests lock on <2>{{element}}</2>",
     "training": "Training",
-    "training_title": "Open interactive SysML v2 training",
     "settings": "Settings",
-    "settings_title": "MCP connection settings",
     "confirm_sign_out_drafts": "You have unsaved text in this tab. It is deleted if you sign out. Sign out anyway?",
     "logout": "Logout",
     "language_switcher_label": "Language",
@@ -590,9 +595,9 @@
     "btn_updating": "Updating...",
 
     "renderer_beta": {
-      "title": "Renderer Beta",
-      "state_machine_label": "State Machine (new)",
-      "state_machine_description": "New state machine renderer addressing 10 bugs catalogued in the audit report. Beta — currently in dogfooding."
+      "title": "Diagram drawing",
+      "state_machine_label": "New drawing for state diagrams",
+      "state_machine_description": "Draws state diagrams in a new way. It is still being tried out: turn it off if a diagram looks wrong, and Systemodel's usual drawing is used. Your model does not change."
     },
 
     "mcp_description": "Connect your AI client (Claude Desktop, Cursor, VS Code, Windsurf) to systemodel. Your AI runs on your own subscription — no API keys stored on our server.",
@@ -768,7 +773,6 @@
   "training": {
     "use_computer": "Training is made for a wide screen. Open it on a computer.",
     "mode": "Training Mode",
-    "exit": "Exit Training",
     "level_label": "Level {{level}}",
     "progress_count": "{{completed}} / {{total}} done",
     "tab_task": "Task",
@@ -1090,7 +1094,7 @@
     "tool_training_text": "Task-based SysML v2 exercises that need no account.",
     "ai_eyebrow": "Working with AI",
     "ai_title": "The assistant prepares, you decide.",
-    "ai_text": "The assistant writes and checks the model, reads parts and suspect links in Payanda, and drafts change orders. Approving a change, applying it and deciding on a suspect link stay with a person on the plm screen.",
+    "ai_text": "The assistant writes and checks the model, reads parts and changed links in Payanda, and drafts change orders. Approving a change, applying it and deciding on a changed link stay with a person on the plm screen.",
     "footer_payanda": "Payanda tools",
     "footer_s2p": "System2Product"
   }

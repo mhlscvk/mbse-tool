@@ -710,7 +710,7 @@ export default function ProjectsPage() {
 
   return (
     <div style={{ height: '100%', display: 'flex', flexDirection: 'column', background: t.bg }}>
-      <Header />
+      <Header project={currentProject ?? undefined} />
       {contextMenu && <ContextMenu menu={contextMenu} onClose={() => setContextMenu(null)} />}
       {shareTarget && (
         <ShareDialog project={shareTarget} onClose={() => setShareTarget(null)} onChanged={() => { refreshProjects(); refreshInvitations(); }} />

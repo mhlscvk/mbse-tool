@@ -23,6 +23,8 @@ interface ChatMessage {
   toolCalls?: ToolCallDisplay[];
 }
 
+const PANEL_WIDTH = 320;
+
 const PROVIDER_LABELS = { anthropic: 'Claude', openai: 'GPT', gemini: 'Gemini' } as const;
 const PROVIDER_COLORS = { anthropic: '#d4a27a', openai: '#74aa9c', gemini: '#4285f4' } as const;
 
@@ -117,6 +119,13 @@ export default function AiAssistant({ onClose, projectId, fileId, fileContent, f
       })));
     });
   }, [fileId]);
+
+  // The round bug report button sits in this corner of the screen: beside the panel, on phones above the text box.
+  useEffect(() => {
+    const [name, value] = mobile ? ['--bug-button-bottom', '140px'] : ['--bug-button-right', `${PANEL_WIDTH + 16}px`];
+    document.documentElement.style.setProperty(name, value);
+    return () => { document.documentElement.style.removeProperty(name); };
+  }, [mobile]);
 
   // Abort in-flight request on unmount
   useEffect(() => {
@@ -230,7 +239,7 @@ export default function AiAssistant({ onClose, projectId, fileId, fileContent, f
 
   return (
     <div style={{
-      ...(mobile ? { position: 'absolute', inset: 0, zIndex: 20 } : { width: 320, flexShrink: 0 }),
+      ...(mobile ? { position: 'absolute', inset: 0, zIndex: 20 } : { width: PANEL_WIDTH, flexShrink: 0 }),
       display: 'flex', flexDirection: 'column',
       background: t.bg, borderLeft: `1px solid ${t.border}`,
       overflow: 'hidden',
