@@ -31,7 +31,8 @@ export type StreamEvent =
   | { type: 'done'; stopReason: string; usage?: TokenUsage };
 
 export interface AiProvider {
-  streamChat(system: string, messages: ChatMessage[]): AsyncGenerator<StreamEvent>;
+  /** `signal` ends the provider's stream; the generator then throws or just ends, depending on the SDK. */
+  streamChat(system: string, messages: ChatMessage[], signal?: AbortSignal): AsyncGenerator<StreamEvent>;
 }
 
 const VALID_TOOL_NAMES = new Set(AI_TOOLS.map(t => t.name));
@@ -68,7 +69,7 @@ class AnthropicProvider implements AiProvider {
     this.model = model || 'claude-sonnet-4-20250514';
   }
 
-  async *streamChat(system: string, messages: ChatMessage[]): AsyncGenerator<StreamEvent> {
+  async *streamChat(system: string, messages: ChatMessage[], signal?: AbortSignal): AsyncGenerator<StreamEvent> {
     // Convert to Anthropic format
     const anthropicMsgs: Anthropic.Messages.MessageParam[] = [];
     for (let i = 0; i < messages.length; i++) {
@@ -106,7 +107,7 @@ class AnthropicProvider implements AiProvider {
       system,
       tools: ANTHROPIC_TOOLS,
       messages: anthropicMsgs,
-    });
+    }, { signal });
 
     let textBuffer = '';
     const toolCalls: ToolCall[] = [];
@@ -175,7 +176,7 @@ class OpenAIProvider implements AiProvider {
     this.model = model || 'gpt-4o';
   }
 
-  async *streamChat(system: string, messages: ChatMessage[]): AsyncGenerator<StreamEvent> {
+  async *streamChat(system: string, messages: ChatMessage[], signal?: AbortSignal): AsyncGenerator<StreamEvent> {
     const openaiMsgs: OpenAI.Chat.Completions.ChatCompletionMessageParam[] = [
       { role: 'system', content: system },
     ];
@@ -209,7 +210,7 @@ class OpenAIProvider implements AiProvider {
       messages: openaiMsgs,
       stream: true,
       stream_options: { include_usage: true },
-    });
+    }, { signal });
 
     const toolCallMap = new Map<number, { id: string; name: string; argsJson: string }>();
     let usage: TokenUsage | undefined;
@@ -272,7 +273,7 @@ class GeminiProvider implements AiProvider {
     this.model = model || 'gemini-2.0-flash';
   }
 
-  async *streamChat(system: string, messages: ChatMessage[]): AsyncGenerator<StreamEvent> {
+  async *streamChat(system: string, messages: ChatMessage[], signal?: AbortSignal): AsyncGenerator<StreamEvent> {
     const contents: Content[] = [];
     for (const m of messages) {
       if (m.role === 'user') {
@@ -302,7 +303,9 @@ class GeminiProvider implements AiProvider {
       tools: GEMINI_TOOLS as never,
     });
 
-    const result = await genModel.generateContentStream({ contents });
+    const result = await genModel.generateContentStream({ contents }, { signal });
+    // The SDK reads the stream twice. When it breaks, this second promise fails too; unhandled, that ends the process.
+    result.response.catch(() => {});
 
     const toolCalls: ToolCall[] = [];
     let callIdx = 0;

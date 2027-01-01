@@ -138,7 +138,7 @@ export default function AiAssistant({ onClose, projectId, fileId, fileContent, f
     setStreaming(true);
     // Abort any in-flight request before starting a new one
     abortControllerRef.current?.abort();
-    abortControllerRef.current = new AbortController();
+    const { signal } = (abortControllerRef.current = new AbortController());
 
     const history = [...messages, userMsg].map(m => ({ role: m.role, content: m.content }));
 
@@ -148,10 +148,11 @@ export default function AiAssistant({ onClose, projectId, fileId, fileContent, f
         model: activeKey?.model,
         messages: history,
         context: { projectId, fileId, fileContent, fileName },
+        signal,
       });
 
       for await (const event of gen) {
-        if (abortControllerRef.current?.signal.aborted) break;
+        if (signal.aborted) break;
 
         if (event.type === 'text') {
           setMessages(prev => {
@@ -204,6 +205,7 @@ export default function AiAssistant({ onClose, projectId, fileId, fileContent, f
           break;
         }
       }
+      if (signal.aborted && isFreeTier) fetchFreeTierStatus().then(setFreeStatus);
     } catch (err) {
       setMessages(prev => {
         const next = [...prev];

@@ -82,6 +82,8 @@ export async function* streamChat(params: {
   model?: string;
   messages: { role: 'user' | 'assistant'; content: string }[];
   context?: { projectId?: string; fileId?: string; fileContent?: string; fileName?: string };
+  /** Stops the answer, on the server too. The generator then just ends: stopping is not an error. */
+  signal?: AbortSignal;
 }): AsyncGenerator<ChatStreamEvent> {
   const token = useAuthStore.getState().token;
 
@@ -89,6 +91,7 @@ export async function* streamChat(params: {
   try {
     response = await fetch('/api/ai/chat', {
       method: 'POST',
+      signal: params.signal,
       headers: {
         'Content-Type': 'application/json',
         ...(token ? { Authorization: `Bearer ${token}` } : {}),
@@ -101,6 +104,7 @@ export async function* streamChat(params: {
       }),
     });
   } catch (err) {
+    if (params.signal?.aborted) return;
     yield { type: 'error', message: noAnswerMessage(err) ?? (err instanceof Error ? err.message : 'Network error') };
     return;
   }
@@ -120,10 +124,12 @@ export async function* streamChat(params: {
 
   while (true) {
     const part = await reader.read().catch((err: unknown) => {
+      if (params.signal?.aborted) return null;
       const text = noAnswerMessage(err);
       if (!text) throw err;
       return text;
     });
+    if (!part) return;
     if (typeof part === 'string') { yield { type: 'error', message: part }; return; }
     const { done, value } = part;
     if (done) break;

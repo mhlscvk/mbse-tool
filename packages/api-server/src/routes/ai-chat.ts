@@ -119,6 +119,11 @@ const chatSchema = z.object({
 router.post('/chat', requireAuth, async (req: AuthRequest, res) => {
   const userId = req.userId!;
 
+  // The user pressed stop or left: end the provider's stream and start no further tool call. A tool call that is
+  // already running finishes, so a file is saved whole or not at all.
+  const stop = new AbortController();
+  res.on('close', () => { if (!res.writableEnded) stop.abort(); });
+
   const parsed = chatSchema.safeParse(req.body);
   if (!parsed.success) {
     res.status(400).json({ error: 'Validation failed', message: parsed.error.issues[0]?.message ?? 'Invalid request', ...inputError(parsed.error.issues) });
@@ -179,6 +184,7 @@ router.post('/chat', requireAuth, async (req: AuthRequest, res) => {
   res.flushHeaders();
 
   const send = (event: string, data: unknown) => {
+    if (stop.signal.aborted) return;
     res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     if (typeof (res as any).flush === 'function') (res as any).flush();
@@ -247,8 +253,10 @@ router.post('/chat', requireAuth, async (req: AuthRequest, res) => {
 
     for (let round = 0; round < maxRounds; round++) {
       let assistantText = '';
+      stop.signal.throwIfAborted();
 
-      for await (const event of aiProvider.streamChat(system, conversation)) {
+      for await (const event of aiProvider.streamChat(system, conversation, stop.signal)) {
+        stop.signal.throwIfAborted();
         if (event.type === 'text_delta') {
           assistantText += event.text;
           fullAssistantText += event.text;
@@ -259,6 +267,7 @@ router.post('/chat', requireAuth, async (req: AuthRequest, res) => {
           conversation.push({ role: 'assistant', content: assistantText, toolCalls: event.calls });
 
           for (const call of event.calls) {
+            stop.signal.throwIfAborted();
             send('tool_call', { id: call.id, name: call.name, args: call.args });
             const result = await executeToolCall(userId, call.name, call.args, req.userRole, seen);
             send('tool_result', { id: call.id, name: call.name, result: result.result, isError: result.isError });
@@ -288,6 +297,7 @@ router.post('/chat', requireAuth, async (req: AuthRequest, res) => {
         }
       }
 
+      stop.signal.throwIfAborted(); // some SDKs end an aborted stream without an error
       if (conversation[conversation.length - 1]?.role !== 'tool_result') {
         await saveHistory();
         send('done', { isFreeTier, usage: { inputTokens: totalInputTokens, outputTokens: totalOutputTokens } });
@@ -300,6 +310,11 @@ router.post('/chat', requireAuth, async (req: AuthRequest, res) => {
     await saveHistory();
     send('done', { isFreeTier, usage: { inputTokens: totalInputTokens, outputTokens: totalOutputTokens } });
   } catch (err) {
+    if (stop.signal.aborted) {
+      // What had arrived stays in the chat; nobody is left to read an error.
+      if (fullAssistantText || collectedToolCalls.length > 0) await saveHistory();
+      return;
+    }
     let msg = 'AI request failed';
     if (err instanceof Error) {
       msg = err.message;
