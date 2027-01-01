@@ -13,7 +13,6 @@ vi.mock('../../services/api-client.js', () => ({ api: {
 
 import { useAuthStore } from '../../store/auth';
 import { useI18nStore } from '../../store/i18n';
-import { useRecentFilesStore } from '../../store/recent-files';
 import en from '../../i18n/en.json';
 import trTexts from '../../i18n/tr.json';
 import Header from './Header';
@@ -34,7 +33,6 @@ beforeEach(async () => {
   updatePreferences.mockReset().mockResolvedValue({});
   listProjects.mockReset().mockResolvedValue([{ id: 'p1', name: 'Isı Kutusu', children: [{ id: 'p2', name: 'Elektronik' }] }, { id: 'p3', name: 'Sıra Çağrı' }]);
   await act(async () => { useI18nStore.getState().setLanguage('tr'); });
-  useRecentFilesStore.setState({ entries: [1, 2, 3, 4, 5, 6].map((n) => ({ projectId: 'p1', projectName: 'Proje', fileId: `f${n}`, fileName: `d${n}.sysml`, accessedAt: n })) });
   signIn('EDITOR');
 });
 afterEach(cleanup);
@@ -44,8 +42,7 @@ describe.each(['tr', 'en'] as const)('what the bar shows (%s)', (lang) => {
 
   it.each(['EDITOR', 'admin'])('signed in as %s: the bell and the account menu, everything else in the menu', async (role) => {
     signIn(role);
-    useRecentFilesStore.setState({ entries: [] });
-    await open('/projects');
+      await open('/projects');
     const bell = nav(lang).notifications_unread.replace('{{count}}', '1');
     expect(screen.getAllByRole('button').map((b) => b.getAttribute('aria-label') ?? b.title)).toEqual([nav(lang).choose_project, bell, nav(lang).account_menu]);
     fireEvent.click(screen.getByRole('button', { name: nav(lang).account_menu }));
@@ -97,12 +94,11 @@ describe('account menu with the keyboard', () => {
     expect(screen.queryByRole('menu')).toBeNull();
   });
 
-  it('opens a recent file (five are shown), changes the language, signs out', async () => {
+  it('opens another page, changes the language, signs out', async () => {
     await open();
     fireEvent.click(account());
-    expect(screen.getAllByRole('menuitem', { name: /sysml/ })).toHaveLength(5);
-    fireEvent.click(screen.getByRole('menuitem', { name: /d2\.sysml/ }));
-    expect(screen.getByTestId('where')).toHaveTextContent('/projects/p1/files/f2');
+    fireEvent.click(screen.getByRole('menuitem', { name: nav().settings }));
+    expect(screen.getByTestId('where')).toHaveTextContent('/settings');
     fireEvent.click(account());
     await act(async () => { fireEvent.click(screen.getByRole('menuitemradio', { name: 'English' })); });
     expect(updatePreferences).toHaveBeenCalledWith('en');

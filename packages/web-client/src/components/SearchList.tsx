@@ -34,7 +34,7 @@ interface Props {
 const WIDTH = 340;
 const MARGIN = 8;
 // Without the language, I, İ and ı would not find each other
-const plain = (s: string) => s.toLocaleLowerCase('tr').replace(/ı/g, 'i').normalize('NFD').replace(/\p{M}/gu, '');
+export const plain = (s: string) => s.toLocaleLowerCase('tr').replace(/ı/g, 'i').normalize('NFD').replace(/\p{M}/gu, '');
 
 export default function SearchList({ label, children, showLabel, buttonStyle, options, value, error, onOpen, onChoose }: Props) {
   const t = useTheme();

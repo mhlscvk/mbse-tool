@@ -1,4 +1,4 @@
-/** The account menu of the top bar: who is signed in, the last files, the other pages, the language and signing out. */
+/** The account menu of the top bar: who is signed in, the other pages, the language and signing out. */
 import React, { useEffect, useId, useRef, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
@@ -6,11 +6,9 @@ import { LANGUAGE_LABEL_KEYS, useChooseLanguage } from '../../hooks/useChooseLan
 import { useIsMobile } from '../../hooks/useIsMobile.js';
 import { SUPPORTED_LANGUAGES } from '../../i18n/index.js';
 import { useI18nStore } from '../../store/i18n.js';
-import { useRecentFilesStore } from '../../store/recent-files.js';
 import { useTheme } from '../../store/theme.js';
 import { iconButton, panelPlace } from './top-bar-styles.js';
 
-const RECENT_SHOWN = 5;
 const PAGES = [['/projects', 'nav.projects'], ['/training', 'nav.training'], ['/settings', 'nav.settings']] as const;
 
 export default function AccountMenu({ user, onSignOut }: { user: { name?: string; email: string }; onSignOut: () => void }) {
@@ -21,7 +19,6 @@ export default function AccountMenu({ user, onSignOut }: { user: { name?: string
   const mobile = useIsMobile();
   const language = useI18nStore((s) => s.language);
   const chooseLanguage = useChooseLanguage();
-  const recent = useRecentFilesStore((s) => s.entries).slice(0, RECENT_SHOWN);
   const [open, setOpen] = useState(false);
   const root = useRef<HTMLDivElement>(null);
   const button = useRef<HTMLButtonElement>(null);
@@ -86,18 +83,6 @@ export default function AccountMenu({ user, onSignOut }: { user: { name?: string
             <div style={{ ...cut, color: t.textSecondary, fontSize: 12 }}>{user.email}</div>
           </div>
           {PAGES.filter(([path]) => path !== pathname).map(([path, key]) => item(path, tr(key), () => navigate(path)))}
-          {recent.length > 0 && (
-            <div role="group" aria-labelledby={`${id}recent`}>
-              {line}
-              {heading('recent', tr('nav.recent'))}
-              {recent.map((f) => item(f.fileId, (
-                <>
-                  <span style={{ ...cut, flexShrink: 1 }}>{f.fileName}</span>
-                  <span style={{ ...cut, color: t.textMuted, fontSize: 11, maxWidth: '50%' }}>{f.projectName}</span>
-                </>
-              ), () => navigate(`/projects/${f.projectId}/files/${f.fileId}`)))}
-            </div>
-          )}
           <div role="group" aria-labelledby={`${id}language`}>
             {line}
             {heading('language', tr('nav.language_switcher_label'))}
