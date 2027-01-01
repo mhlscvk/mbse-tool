@@ -17,9 +17,25 @@ const BY_STATUS: Record<number, string> = {
 /** What to show for an error answer: our text for its code, in the user's language; else the server's own message. */
 export function serverMessage(body: ErrorBody | null, status: number, signedIn = false): { text: string; known: boolean } {
   const key = `errors.codes.${body?.messageCode}`;
-  if (body?.messageCode && i18n.exists(key)) return { text: i18n.t(key, body.messageParams ?? {}), known: true };
+  if (body?.messageCode && i18n.exists(key)) {
+    const params = body.messageParams ?? {};
+    if (!('field' in params)) return { text: i18n.t(key, params), known: true };
+    const label = `errors.fields.${params.field}`;
+    return i18n.exists(label)
+      ? { text: i18n.t(key, { ...params, field: i18n.t(label) }), known: true }
+      : { text: i18n.t('errors.codes.input_invalid'), known: true };
+  }
   const own = body?.message ?? body?.error;
   const byStatus = BY_STATUS[status];
   if (byStatus && (!own || (status === 401 && signedIn)) && i18n.exists(byStatus)) return { text: i18n.t(byStatus), known: true };
   return { text: own ?? `Request failed: ${status}`, known: false };
+}
+
+/** What to show when no answer came: the browser's own error ("Failed to fetch") is English and says little. */
+export function noAnswerMessage(err: unknown): string | null {
+  const name = (err as { name?: string } | null)?.name;
+  const key = name === 'AbortError' || name === 'TimeoutError' ? 'errors.Timeout'
+    : name === 'TypeError' ? 'errors.Network'
+      : name === 'SyntaxError' ? 'errors.Unavailable' : null;
+  return key && i18n.exists(key) ? i18n.t(key) : null;
 }

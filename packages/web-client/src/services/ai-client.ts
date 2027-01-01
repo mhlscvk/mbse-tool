@@ -1,4 +1,4 @@
-import { serverMessage, type ErrorBody } from '../utils/server-message.js';
+import { noAnswerMessage, serverMessage, type ErrorBody } from '../utils/server-message.js';
 import { useAuthStore } from '../store/auth.js';
 import type { AiProvider } from '../store/ai-settings.js';
 
@@ -101,7 +101,7 @@ export async function* streamChat(params: {
       }),
     });
   } catch (err) {
-    yield { type: 'error', message: err instanceof Error ? err.message : 'Network error' };
+    yield { type: 'error', message: noAnswerMessage(err) ?? (err instanceof Error ? err.message : 'Network error') };
     return;
   }
 
@@ -119,7 +119,13 @@ export async function* streamChat(params: {
   let buffer = '';
 
   while (true) {
-    const { done, value } = await reader.read();
+    const part = await reader.read().catch((err: unknown) => {
+      const text = noAnswerMessage(err);
+      if (!text) throw err;
+      return text;
+    });
+    if (typeof part === 'string') { yield { type: 'error', message: part }; return; }
+    const { done, value } = part;
     if (done) break;
 
     buffer += decoder.decode(value, { stream: true });

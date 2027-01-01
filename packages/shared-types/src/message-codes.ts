@@ -25,6 +25,8 @@ export const MESSAGE_CODES = [
   // AI chat and bug reports
   'ai_key_missing', 'ai_key_unreadable', 'ai_free_limit', 'ai_rate_limit', 'bug_screenshot_too_large', 'bug_report_limit',
   // general
+  // `messageParams.field` is the name of the field in the request; the client has a label for it (`errors.fields.*`)
+  'field_required', 'field_too_short', 'field_too_long', 'field_invalid',
   'input_invalid', 'too_many_attempts', 'server_error',
 ] as const;
 

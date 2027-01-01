@@ -1,5 +1,5 @@
 import { useAuthStore } from '../store/auth.js';
-import { serverMessage } from '../utils/server-message.js';
+import { noAnswerMessage, serverMessage } from '../utils/server-message.js';
 
 const BASE_URL = '/api';
 const REQUEST_TIMEOUT_MS = 30_000;
@@ -60,6 +60,9 @@ async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
       throw new ApiError(code, text, res.status, json.currentVersion, known);
     }
     return json.data as T;
+  } catch (err) {
+    const text = err instanceof ApiError ? null : noAnswerMessage(err);
+    throw text ? new ApiError('Network', text, 0, undefined, true) : err;
   } finally {
     clearTimeout(timeoutId);
   }

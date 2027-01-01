@@ -5,6 +5,7 @@ import tr from '../i18n/tr.json';
 import { MESSAGE_CODES } from '@systemodel/shared-types';
 import { serverMessage } from './server-message';
 import { api, ApiError } from '../services/api-client';
+import { streamChat } from '../services/ai-client';
 
 const answer = (status: number, body: unknown) => vi.stubGlobal('fetch', async () => new Response(typeof body === 'string' ? body : JSON.stringify(body), { status }));
 const refused = async () => { try { await api.projects.list(); } catch (e) { return e as ApiError; } throw new Error('not refused'); };
@@ -48,5 +49,29 @@ describe('messages of the server in the language of the user', () => {
     expect(serverMessage({ message: 'Invalid or expired token' }, 401, true).text).toBe(tr.errors.Unauthorized);
     expect(serverMessage({ message: 'Invalid credentials', messageCode: 'login_failed' }, 401).text).toBe(tr.errors.codes.login_failed);
     expect(serverMessage({ message: 'Invalid credentials' }, 401).text).toBe('Invalid credentials');
+  });
+
+  it('a wrong field is named; a field we have no label for is not shown by its internal name', async () => {
+    const short = { message: 'Validation failed', messageCode: 'field_too_short', messageParams: { field: 'newPassword', min: 8 } };
+    expect(serverMessage(short, 400).text).toBe('Yeni parola: en az 8 karakter olmalı.');
+    expect(serverMessage({ ...short, messageParams: { field: 'pageUrl', min: 8 } }, 400).text).toBe(tr.errors.codes.input_invalid);
+    await i18n.changeLanguage('en');
+    expect(serverMessage(short, 400).text).toBe('New password: must have at least 8 characters.');
+  });
+
+  it.each([
+    ['no connection', new TypeError('Failed to fetch'), 'Network'],
+    ['no answer in time', new DOMException('signal is aborted without reason', 'AbortError'), 'Timeout'],
+  ] as const)('%s: said in both languages', async (_name, thrown, key) => {
+    vi.stubGlobal('fetch', async () => { throw thrown; });
+    expect(await refused()).toMatchObject({ message: tr.errors[key], status: 0, translated: true });
+    await i18n.changeLanguage('en');
+    expect((await refused()).message).toBe(en.errors[key]);
+    expect(await streamChat({ provider: 'anthropic', messages: [] }).next()).toMatchObject({ value: { type: 'error', message: en.errors[key] } });
+  });
+
+  it('the chat says so when the connection breaks in the middle of an answer', async () => {
+    vi.stubGlobal('fetch', async () => new Response(new ReadableStream({ pull(c) { c.error(new TypeError('network error')); } })));
+    expect(await streamChat({ provider: 'anthropic', messages: [] }).next()).toMatchObject({ value: { type: 'error', message: tr.errors.Network } });
   });
 });

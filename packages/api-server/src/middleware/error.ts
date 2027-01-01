@@ -1,5 +1,6 @@
 import { Request, Response, NextFunction } from 'express';
 import { AppError } from '../lib/errors.js';
+import { inputError } from '../lib/input-error.js';
 
 export function errorHandler(
   err: Error,
@@ -13,7 +14,7 @@ export function errorHandler(
       error: 'ValidationError',
       message: 'Validation failed',
       statusCode: 400,
-      messageCode: 'input_invalid',
+      ...inputError((err as Error & { issues?: Parameters<typeof inputError>[0] }).issues),
     });
     return;
   }
@@ -45,6 +46,7 @@ export function errorHandler(
       error: err.name ?? 'Error',
       message: err.message,
       statusCode,
+      ...(statusCode === 413 ? { messageCode: 'file_too_large' } : {}),
     });
   }
 }

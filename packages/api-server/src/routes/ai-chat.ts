@@ -1,3 +1,4 @@
+import { inputError } from '../lib/input-error.js';
 import { Router, type IRouter } from 'express';
 import { z } from 'zod';
 import { requireAuth, type AuthRequest } from '../middleware/auth.js';
@@ -120,7 +121,7 @@ router.post('/chat', requireAuth, async (req: AuthRequest, res) => {
 
   const parsed = chatSchema.safeParse(req.body);
   if (!parsed.success) {
-    res.status(400).json({ error: 'Validation failed', message: parsed.error.issues[0]?.message ?? 'Invalid request' });
+    res.status(400).json({ error: 'Validation failed', message: parsed.error.issues[0]?.message ?? 'Invalid request', ...inputError(parsed.error.issues) });
     return;
   }
 

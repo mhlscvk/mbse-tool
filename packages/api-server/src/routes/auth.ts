@@ -7,6 +7,7 @@ import nodemailer from 'nodemailer';
 import { OAuth2Client } from 'google-auth-library';
 import { requireAuth, type AuthRequest } from '../middleware/auth.js';
 import { prisma } from '../db.js';
+import { inputError } from '../lib/input-error.js';
 import { asyncHandler, BadRequest } from '../lib/errors.js';
 import { email as emailSchema, password as passwordSchema } from '../config/schemas.js';
 import { isResetEligible, resetEmailContent } from '../services/password-reset.js';
@@ -374,7 +375,8 @@ const resetPasswordSchema = z.object({
 router.post('/reset-password', asyncHandler(async (req, res) => {
   const parsed = resetPasswordSchema.safeParse(req.body);
   if (!parsed.success) {
-    res.status(400).json({ error: 'Validation', message: parsed.error.issues[0].message });
+    res.status(400).json({ error: 'Validation', message: parsed.error.issues[0].message,
+      ...(parsed.error.issues[0].path[0] === 'token' ? { messageCode: 'reset_link_invalid' } : inputError(parsed.error.issues)) });
     return;
   }
   const { token, newPassword } = parsed.data;
