@@ -7,12 +7,13 @@ import { diagramClient } from '../services/diagram-client.js';
 import MonacoEditor from '../components/Editor/MonacoEditor.js';
 import type { MonacoEditorHandle } from '../components/Editor/MonacoEditor.js';
 import DiagramViewer from '../components/Diagram/DiagramViewer.js';
+import ViewPicker from '../components/Diagram/ViewPicker.js';
 import ElementPanel from '../components/Diagram/ElementPanel.js';
 import LegendPanel from '../components/Training/LegendPanel.js';
 import TaskCard from '../components/Training/TaskCard.js';
 import { TRAINING_TASKS as TRAINING_TASKS_EN, TOTAL_LEVELS, getTrainingTasks, getCompletedCode } from '../training/tasks.js';
 import { useI18nStore } from '../store/i18n.js';
-import type { SModelRoot, SNode, SEdge } from '@systemodel/shared-types';
+import type { SModelRoot, SNode, SEdge, ViewType } from '@systemodel/shared-types';
 import type { ValidationResult } from '../training/tasks.js';
 import { useTheme } from '../store/theme.js';
 
@@ -163,13 +164,22 @@ export default function TrainingPage() {
   useEffect(() => {
     setDiagramSelectedNodeId(null);
     setDiagramSelectedEdgeId(null);
+    setSolutionOpen(false);
+    setViewType('general');
   }, [taskIndex]);
 
   // Left sidebar tab: legend vs elements
+  const [solutionOpen, setSolutionOpen] = useState(false);
+  const [showLegend, setShowLegend] = useState(false);
+  const [notationOpen, setNotationOpen] = useState(false);
+  const [viewType, setViewType] = useState<ViewType>('general');
   const [leftTab, setLeftTab] = useState<'task' | 'elements'>('task');
 
   const task = TRAINING_TASKS[Math.min(taskIndex, TRAINING_TASKS.length - 1)];
   const currentLevel = task.level;
+  const isLast = taskIndex + 1 >= TRAINING_TASKS.length;
+  /** Only in a lesson about views can the diagram be changed to another one. */
+  const aboutViews = /view/.test(task.concept);
 
   // Extract nodes and edges from diagram model
   const allNodes = useMemo(
@@ -303,13 +313,13 @@ export default function TrainingPage() {
   // ── Editor change ───────────────────────────────────────────────────────────
   const handleCodeChange = useCallback((value: string) => {
     setCode(value);
-    diagramClient.sendText(TRAINING_URI, value);
+    diagramClient.sendText(TRAINING_URI, value, viewType);
     setLastResult(null);
     setTaskCodes((prev) => {
       const next = { ...prev, [taskIndex]: value };
       return next;
     });
-  }, [taskIndex]);
+  }, [taskIndex, viewType]);
 
   // ── Validate ────────────────────────────────────────────────────────────────
   const handleValidate = useCallback(() => {
@@ -375,6 +385,8 @@ export default function TrainingPage() {
     };
   });
 
+  const bar: React.CSSProperties = { minHeight: 30, boxSizing: 'border-box', flexShrink: 0, display: 'flex', alignItems: 'center', gap: 8, padding: '3px 12px', background: t.bgTertiary, borderBottom: `1px solid ${t.borderLight}`, color: t.textSecondary, fontSize: 12 };
+
   const highestUnlocked = Math.max(
     taskIndex,
     ...Array.from(completedTasks).map((i) => i + 1),
@@ -428,11 +440,11 @@ export default function TrainingPage() {
       />
 
       {/* ── Body ───────────────────────────────────────────────────────────── */}
-      <div style={{ flex: 1, display: 'flex', minHeight: 0 }}>
+      <div style={{ flex: 1, display: 'flex', minHeight: 0, ...(mobile ? { flexDirection: 'column', overflowY: 'auto' } : {}) }}>
 
         {/* ── Left sidebar: Task/Legend + Elements/Relations ────────────────── */}
         <div style={{
-          width: 260, flexShrink: 0,
+          width: mobile ? '100%' : 300, flexShrink: 0,
           display: 'flex', flexDirection: 'column',
           borderRight: `1px solid ${t.border}`, overflow: 'hidden',
         }}>
@@ -461,26 +473,25 @@ export default function TrainingPage() {
           {/* Task tab: Legend (top) + TaskCard (bottom) */}
           {leftTab === 'task' && (
             <>
-              <div style={{
-                flex: '0 0 35%', minHeight: 0,
-                borderBottom: `1px solid ${t.border}`, overflow: 'hidden',
-              }}>
-                <LegendPanel currentLevel={currentLevel} />
-              </div>
               <div style={{ flex: 1, minHeight: 0, overflow: 'hidden' }}>
                 <TaskCard
                   task={task}
                   taskIndex={taskIndex}
                   totalTasks={TRAINING_TASKS.length}
-                  onValidate={handleValidate}
+                  solutionOpen={solutionOpen}
+                  onToggleSolution={() => setSolutionOpen((v) => !v)}
                   onNext={handleNext}
                   onPrev={handlePrev}
-                  lastResult={lastResult}
                   isCompleted={completedTasks.has(taskIndex)}
                   canGoNext={taskIndex + 1 <= highestUnlocked || completedTasks.has(taskIndex)}
                   canGoPrev={taskIndex > 0}
                 />
               </div>
+              <button type="button" aria-expanded={notationOpen} onClick={() => setNotationOpen((v) => !v)}
+                style={{ flexShrink: 0, padding: mobile ? '12px' : '8px 12px', border: 'none', borderTop: `1px solid ${t.border}`, background: t.bgSecondary, color: t.textSecondary, fontSize: 12, fontFamily: 'inherit', textAlign: 'left', cursor: 'pointer' }}>
+                <span aria-hidden="true" style={{ fontSize: 9 }}>{notationOpen ? '\u25BC' : '\u25B6'}</span> {tr('training_ui.notation_reference')}
+              </button>
+              {notationOpen && <div style={{ flex: '0 0 40%', minHeight: 0, overflow: 'hidden', ...(mobile ? { flexBasis: 240 } : {}) }}><LegendPanel currentLevel={currentLevel} /></div>}
             </>
           )}
 
@@ -529,27 +540,39 @@ export default function TrainingPage() {
           )}
         </div>
 
-        {/* ── Center: Diagram (top) + Editor (bottom) ──────────────────────── */}
-        <div style={{
-          flex: 1, display: 'flex', flexDirection: 'column', minWidth: 0,
-        }}>
-          {/* Diagram panel label */}
-          <div style={{
-            height: 26, flexShrink: 0, background: t.bgTertiary,
-            borderBottom: `1px solid ${t.borderLight}`,
-            display: 'flex', alignItems: 'center', padding: '0 12px', gap: 6,
-          }}>
-            <span style={{ fontSize: 10, color: t.textMuted, textTransform: 'uppercase', letterSpacing: 0.8 }}>
-              {tr('training.diagram_label')}
-            </span>
-            <span style={{ fontSize: 10, color: t.border }}>— {tr('training.diagram_subtitle')}</span>
+        {/* ── Centre: the editor; the solution under it, when asked for ─────── */}
+        <div style={{ display: 'flex', flexDirection: 'column', minWidth: 0, ...(mobile ? { height: solutionOpen ? 480 : 280, flexShrink: 0 } : { flex: '0 1 38%' }) }}>
+          <div style={bar}>{tr('training.editor_label')}</div>
+          <div style={{ flex: 1, minHeight: 0 }}>
+            <MonacoEditor ref={monacoRef} value={code} onChange={handleCodeChange} />
           </div>
+          {solutionOpen && (
+            <section aria-label={tr('training.solution_label')} style={{ flex: '0 0 45%', minHeight: 0, display: 'flex', flexDirection: 'column', borderTop: `1px solid ${t.border}` }}>
+              <div style={bar}>
+                <span style={{ flex: 1 }}>{tr('training.solution_label')}</span>
+                <button type="button" onClick={() => setSolutionOpen(false)} style={{ background: 'none', border: 'none', color: t.info, fontSize: 12, cursor: 'pointer', padding: 0 }}>{tr('training_ui.btn_hide_solution')}</button>
+              </div>
+              <div style={{ flex: 1, minHeight: 0 }}>
+                <MonacoEditor value={task.targetCode} onChange={() => {/* read-only */}} readOnly />
+              </div>
+            </section>
+          )}
+        </div>
 
-          {/* Diagram viewer */}
+        {/* ── Right: what the code draws ───────────────────────────────────── */}
+        <div style={{ display: 'flex', flexDirection: 'column', minWidth: 0, borderLeft: `1px solid ${t.border}`, ...(mobile ? { height: 360, flexShrink: 0 } : { flex: 1 }) }}>
+          <div style={bar}>
+            {aboutViews
+              ? <ViewPicker value={viewType} onChange={(view) => { setViewType(view); diagramClient.sendText(TRAINING_URI, code, view); }} />
+              : tr('training.diagram_label')}
+          </div>
           <div style={{ flex: 1, minHeight: 0 }}>
             <DiagramViewer
               // Bug-RENDER-01 W2: remount on task switch to clear reconciliation-leftover nodes.
-              key={taskIndex}
+              key={`${taskIndex}:${viewType}`}
+              viewType={viewType}
+              showLegend={showLegend}
+              onToggleLegend={() => setShowLegend((v) => !v)}
               model={diagram}
               hiddenNodeIds={hiddenNodeIds}
               hiddenEdgeIds={hiddenEdgeIds}
@@ -568,59 +591,13 @@ export default function TrainingPage() {
               onSelectedEdgeChange={setDiagramSelectedEdgeId}
             />
           </div>
-
-          {/* Editor panel */}
-          <div style={{
-            height: 210, flexShrink: 0,
-            display: 'flex', flexDirection: 'column',
-            borderTop: `1px solid ${t.border}`,
-          }}>
-            <div style={{
-              height: 26, flexShrink: 0, background: t.bgTertiary,
-              borderBottom: `1px solid ${t.borderLight}`,
-              display: 'flex', alignItems: 'center', padding: '0 12px', gap: 6,
-            }}>
-              <span style={{ fontSize: 10, color: t.textMuted, textTransform: 'uppercase', letterSpacing: 0.8 }}>
-                {tr('training.editor_label')}
-              </span>
-              <span style={{ fontSize: 10, color: t.border }}>— {tr('training.editor_subtitle')}</span>
-            </div>
-            <div style={{ flex: 1, minHeight: 0 }}>
-              <MonacoEditor ref={monacoRef} value={code} onChange={handleCodeChange} />
-            </div>
-          </div>
-        </div>
-
-        {/* ── Right: Notation mirror (read-only reference) ─────────────────── */}
-        <div style={{
-          width: 272, flexShrink: 0,
-          display: 'flex', flexDirection: 'column',
-          borderLeft: `1px solid ${t.border}`,
-        }}>
-          <div style={{
-            height: 26, flexShrink: 0, background: t.bgTertiary,
-            borderBottom: `1px solid ${t.borderLight}`,
-            display: 'flex', alignItems: 'center', padding: '0 12px', gap: 6,
-          }}>
-            <span style={{ fontSize: 10, color: t.textMuted, textTransform: 'uppercase', letterSpacing: 0.8 }}>
-              {tr('training.target_label')}
-            </span>
-            <span style={{ fontSize: 10, color: t.border }}>— {tr('training.target_subtitle')}</span>
-          </div>
-          <div style={{ flex: 1, minHeight: 0 }}>
-            <MonacoEditor
-              value={task.targetCode}
-              onChange={() => {/* read-only */}}
-              readOnly
-            />
-          </div>
         </div>
       </div>
 
       {/* ── Feedback bar ───────────────────────────────────────────────────── */}
       <div style={{
-        height: 36, flexShrink: 0,
-        display: 'flex', alignItems: 'center', padding: '0 16px', gap: 8,
+        minHeight: 48, flexShrink: 0,
+        display: 'flex', alignItems: 'center', padding: mobile ? '8px 64px 8px 12px' : '6px 72px 6px 16px', gap: 12,
         borderTop: '1px solid',
         background: lastResult
           ? lastResult.severity === 'success' ? '#e8f8f0'
@@ -634,6 +611,11 @@ export default function TrainingPage() {
           : t.border,
         transition: 'background 0.25s, border-color 0.25s',
       }}>
+        <button
+          type="button" onClick={lastResult?.passed ? handleNext : handleValidate}
+          style={{ flexShrink: 0, background: lastResult?.passed ? '#0a6e37' : t.accent, color: '#fff', border: 'none', borderRadius: 4, fontSize: 13, fontWeight: 600, padding: '9px 16px', cursor: 'pointer' }}
+        >{tr(!lastResult?.passed ? 'training_ui.btn_check_answer' : isLast ? 'training_ui.btn_complete_training' : 'training_ui.btn_next_task')}</button>
+        <div role="status" style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0 }}>
         {lastResult ? (
           <>
             <span style={{ fontSize: 13, flexShrink: 0 }}>
@@ -655,6 +637,7 @@ export default function TrainingPage() {
             {tr('training.feedback_hint')}
           </span>
         )}
+        </div>
       </div>
     </div>
   );

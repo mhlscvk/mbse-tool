@@ -253,14 +253,6 @@ export default function LegendPanel({ currentLevel }: LegendPanelProps) {
 
   return (
     <div style={{ height: '100%', overflowY: 'auto' }}>
-      <div style={{
-        fontSize: 10, fontWeight: 600, color: '#666',
-        textTransform: 'uppercase', letterSpacing: 0.8,
-        padding: '8px 12px 4px',
-      }}>
-        {tr('training_ui.notation_reference')}
-      </div>
-
       {visible.map((item: LegendItem) => {
         const expanded = expandedLabel === item.label;
         return (
