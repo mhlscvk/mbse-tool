@@ -8,6 +8,7 @@ import {
   MAX_SEARCH_RESULTS,
   MAX_SEARCH_FILES,
   MAX_LINE_PREVIEW_LENGTH,
+  DIAGRAM_CONTEXT_MAX_BYTES, DIAGRAM_CONTEXT_MAX_FILES,
 } from '../config/constants.js';
 import { NotFound, BadRequest, PayloadTooLarge, Forbidden, Conflict, FileChanged } from '../lib/errors.js';
 import { contentVersion } from '../lib/content-version.js';
@@ -122,6 +123,21 @@ export async function listFiles(projectId: string) {
     where: { projectId },
     select: { id: true, name: true, size: true, createdAt: true, updatedAt: true },
   });
+}
+
+/** The project's other files with their text, in one answer: what the diagram service needs to resolve imports. */
+export async function siblingContents(projectId: string, fileId: string) {
+  const others = await prisma.sysMLFile.findMany({
+    where: { projectId, id: { not: fileId } }, select: { id: true, size: true }, orderBy: { name: 'asc' }, take: DIAGRAM_CONTEXT_MAX_FILES,
+  });
+  const ids: string[] = [];
+  let total = 0;
+  for (const f of others) {
+    total += f.size;
+    if (total > DIAGRAM_CONTEXT_MAX_BYTES) break;
+    ids.push(f.id);
+  }
+  return prisma.sysMLFile.findMany({ where: { id: { in: ids } }, select: { name: true, content: true }, orderBy: { name: 'asc' } });
 }
 
 export async function getFile(fileId: string, projectId: string) {

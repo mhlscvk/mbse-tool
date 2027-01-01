@@ -3,6 +3,8 @@ import { noAnswerMessage, serverMessage } from '../utils/server-message.js';
 
 const BASE_URL = '/api';
 const REQUEST_TIMEOUT_MS = 30_000;
+/** A read refused for too many requests is sent once more when the server asks for a wait no longer than this. */
+const RETRY_MAX_WAIT_S = 10;
 
 export class ApiError extends Error {
   constructor(
@@ -25,7 +27,7 @@ function inWords(err: unknown): never {
   throw text ? new ApiError('Network', text, 0, undefined, true) : err;
 }
 
-async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
+async function request<T>(path: string, options: RequestInit = {}, retry = true): Promise<T> {
   const token = useAuthStore.getState().token;
   const headers: Record<string, string> = {
     'Content-Type': 'application/json',
@@ -48,6 +50,11 @@ async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
     const json = res.status === 204 ? {} : res.ok ? await res.json().catch(inWords) : await res.json().catch(() => ({}));
 
     if (!res.ok) {
+      const wait = Number(res.headers.get('Retry-After') ?? NaN);
+      if (res.status === 429 && retry && !options.method && wait <= RETRY_MAX_WAIT_S) {
+        await new Promise((r) => setTimeout(r, wait * 1000));
+        return await request<T>(path, options, false);
+      }
       // Auto-logout on expired/invalid token (use store flag to prevent multiple redirects)
       if (res.status === 401 && token) {
         const store = useAuthStore.getState();
@@ -164,6 +171,9 @@ export const api = {
   files: {
     list: (projectId: string) =>
       request<import('@systemodel/shared-types').SysMLFile[]>(`/projects/${projectId}/files`),
+    /** The project's other files with their text. */
+    context: (projectId: string, fileId: string) =>
+      request<{ name: string; content: string }[]>(`/projects/${projectId}/files/context/${fileId}`),
     create: (projectId: string, name: string, content: string) =>
       request<import('@systemodel/shared-types').SysMLFile>(`/projects/${projectId}/files`, {
         method: 'POST', body: JSON.stringify({ name, content }),

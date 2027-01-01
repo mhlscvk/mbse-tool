@@ -3,6 +3,7 @@ import { useTranslation } from 'react-i18next';
 import { findNodeByName, getNodeSourceRange } from '../utils/sysml-helpers.js';
 import { useParams, useNavigate } from 'react-router-dom';
 import { api, type ApiError } from '../services/api-client.js';
+import { pollWhileVisible } from '../utils/poll.js';
 import { diagramClient } from '../services/diagram-client.js';
 import MonacoEditor from '../components/Editor/MonacoEditor.js';
 import type { EditorMarker, EditorMarkerFix, MonacoEditorHandle } from '../components/Editor/MonacoEditor.js';
@@ -24,10 +25,7 @@ import type { SysMLFile, SModelRoot, SNode, SEdge, DiagramDiagnostic, ViewType, 
 import { computeDiffHunks, type DiffHunk } from '../utils/line-diff.js';
 
 const MIN_PANE_PCT = 15; // minimum pane width as % of container
-// Sibling files sent to the diagram service (its message cap is 10 MB).
 const SIGN_OUT_SAVE_MS = 5000; // signing out waits this long for the last save
-const DIAGRAM_CONTEXT_MAX_FILES = 200;
-const DIAGRAM_CONTEXT_MAX_CHARS = 8_000_000;
 
 /** Every file gets an editor of its own: text, access and late answers of one file cannot reach another. */
 export default function EditorPage() {
@@ -43,6 +41,7 @@ function FileEditor({ projectId, fileId }: { projectId?: string; fileId?: string
   const [content, setContent] = useState('');
   const [diagram, setDiagram] = useState<SModelRoot | null>(null);
   const [error, setError] = useState(''); // the file could not be opened
+  const [attempt, setAttempt] = useState(0); // opening it again after that
   const [notice, setNotice] = useState(''); // an action was refused; the editor stays
   const [readOnly, setReadOnly] = useState(false);
   const monacoRef = useRef<MonacoEditorHandle>(null);
@@ -510,7 +509,7 @@ function FileEditor({ projectId, fileId }: { projectId?: string; fileId?: string
     api.files.list(projectId)
       .then((list) => setSiblingFiles(list.sort((a, b) => a.name.localeCompare(b.name))))
       .catch(() => {});
-  }, [projectId, fileId]);
+  }, [projectId, fileId, attempt]);
 
   // Set of element names locked by the current user
   const myLockedElements = useMemo(() => {
@@ -544,8 +543,7 @@ function FileEditor({ projectId, fileId }: { projectId?: string; fileId?: string
 
   useEffect(() => {
     fetchLocks();
-    const interval = setInterval(fetchLocks, 15_000);
-    return () => clearInterval(interval);
+    return pollWhileVisible(fetchLocks, 15_000);
   }, [fetchLocks]);
 
   const handleCheckOut = async (elementName: string) => {
@@ -587,7 +585,7 @@ function FileEditor({ projectId, fileId }: { projectId?: string; fileId?: string
   // Poll for changes by other users, also while elements are checked out: unsaved text stays, see reread
   useEffect(() => {
     if (!projectId || !fileId || !isStartupProject) return;
-    const poll = setInterval(async () => {
+    return pollWhileVisible(async () => {
       try {
         const known = versionRef.current;
         const latest = await api.files.get(projectId, fileId);
@@ -603,8 +601,6 @@ function FileEditor({ projectId, fileId }: { projectId?: string; fileId?: string
         }
       } catch { /* ignore */ }
     }, 10_000); // poll every 10 seconds
-
-    return () => clearInterval(poll);
   }, [projectId, fileId, isStartupProject, viewType, showInherited]);
 
   // Record recent file visit once both file and project name are loaded
@@ -638,16 +634,7 @@ function FileEditor({ projectId, fileId }: { projectId?: string; fileId?: string
     if (!projectId || !fileId) return;
     let cancelled = false;
     (async () => {
-      const list = await api.files.list(projectId);
-      const others = list.filter((f) => f.id !== fileId).slice(0, DIAGRAM_CONTEXT_MAX_FILES);
-      const files = await Promise.all(others.map((f) => api.files.get(projectId, f.id)));
-      const context: { name: string; content: string }[] = [];
-      let total = 0;
-      for (const f of files) {
-        total += f.content.length;
-        if (total > DIAGRAM_CONTEXT_MAX_CHARS) break;
-        context.push({ name: f.name, content: f.content });
-      }
+      const context = await api.files.context(projectId, fileId);
       if (cancelled) return;
       diagramClient.setContext(context);
       if (contentRef.current) {
@@ -656,7 +643,7 @@ function FileEditor({ projectId, fileId }: { projectId?: string; fileId?: string
       }
     })().catch(() => { /* no context: sibling imports stay unresolved */ });
     return () => { cancelled = true; diagramClient.setContext(null); };
-  }, [projectId, fileId]);
+  }, [projectId, fileId, attempt]);
 
   const handleAiFileEdited = useCallback(async () => {
     if (!projectId || !fileId) return;
@@ -933,7 +920,15 @@ function FileEditor({ projectId, fileId }: { projectId?: string; fileId?: string
     }
   };
 
-  if (error) return <div style={{ padding: 32, color: '#f48771' }}>{error}</div>;
+  if (error) {
+    return (
+      <div style={{ padding: 32, color: '#f48771' }}>
+        <div role="alert">{error}</div>
+        <button type="button" onClick={() => { setError(''); setAttempt((n) => n + 1); }}
+          style={{ marginTop: 12, padding: '8px 14px', fontSize: 13, borderRadius: 4, cursor: 'pointer', border: `1px solid ${t.btnBorder}`, background: t.btnBg, color: t.text }}>{tr('project_address.retry')}</button>
+      </div>
+    );
+  }
   if (!file) return <div style={{ padding: 32, color: '#666' }}>{tr('common.loading')}</div>;
 
   return (

@@ -150,6 +150,7 @@ export default function ProjectsPage() {
   const [creating, setCreating] = useState(false);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
+  const [listFailed, setListFailed] = useState(false);
   const [notice, setNotice] = useState('');
   const [contextMenu, setContextMenu] = useState<ContextMenuState | null>(null);
   const [collapsed, setCollapsed] = useState<Record<string, boolean>>({});
@@ -167,7 +168,9 @@ export default function ProjectsPage() {
     try {
       const list = await api.projects.list();
       setProjects(list);
+      setListFailed(false);
     } catch (e) {
+      setListFailed(true);
       setError(e instanceof Error ? e.message : tr('projects.err_load_projects'));
     }
   };
@@ -753,6 +756,10 @@ export default function ProjectsPage() {
             {error && (
               <div style={{ marginTop: 8, color: t.error, fontSize: 11, wordBreak: 'break-word' }}>
                 {error}
+                {listFailed && (
+                  <button type="button" onClick={() => { setError(''); void refreshProjects(); }}
+                    style={{ display: 'block', marginTop: 6, padding: '4px 10px', fontSize: 11, borderRadius: 4, cursor: 'pointer', border: `1px solid ${t.btnBorder}`, background: t.btnBg, color: t.text }}>{tr('project_address.retry')}</button>
+                )}
               </div>
             )}
           </div>

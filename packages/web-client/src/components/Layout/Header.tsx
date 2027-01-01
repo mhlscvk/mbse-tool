@@ -8,6 +8,7 @@ import { useI18nStore } from '../../store/i18n.js';
 import { clearEditorTexts, hasDrafts } from '../../utils/editor-texts.js';
 import { confirmDialog } from '../ConfirmDialog.js';
 import { api } from '../../services/api-client.js';
+import { pollWhileVisible } from '../../utils/poll.js';
 import { formatRelative } from '../../utils/locale.js';
 import LanguageSwitcher from '../LanguageSwitcher.js';
 import { useIsMobile } from '../../hooks/useIsMobile.js';
@@ -77,8 +78,7 @@ export default function Header({ title, titleExtra, showSave, onSave, saving, be
 
   useEffect(() => {
     fetchNotifications();
-    const interval = setInterval(fetchNotifications, 30_000);
-    return () => clearInterval(interval);
+    return pollWhileVisible(fetchNotifications, 30_000);
   }, [fetchNotifications]);
 
   const markRead = async (id: string) => {

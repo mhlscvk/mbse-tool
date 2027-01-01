@@ -43,12 +43,23 @@ export const RESET_TOKEN_TTL_MS = 60 * 60 * 1000;         // 1 hour
 export const RATE_LIMIT = {
   auth:     { windowMs: 15 * 60 * 1000, max: 10 },
   register: { windowMs: 60 * 60 * 1000, max: 5 },
-  api:      { windowMs: 60 * 1000,      max: 100 },
+  api:      { windowMs: 60 * 1000,      max: 100 },   // per user on the screens, per IP without a valid token
+  // Other platforms' reads, per user. Payanda's sync asks 2 requests per linked project every 30 s (up to 51
+  // projects: 204 a minute) plus 6 long event reads; the rest is room for reading changed models.
+  platform: { windowMs: 60 * 1000,      max: 300 },
   aiChat:   { windowMs: 60 * 1000,      max: 20 },
   mcp:      { windowMs: 60 * 1000,      max: 200 },
   bugReport: { windowMs: 60 * 60 * 1000, max: 10 },
   diagram:  { windowMs: 60 * 1000,      max: 240 },   // per IP; the client debounces and keeps one request in flight
 } as const;
+
+/** How long a stored token's user is remembered when counting requests (middleware/rate-limit.ts). */
+export const RATE_LIMIT_CALLER_CACHE_MS = 60 * 1000;
+export const RATE_LIMIT_CALLER_CACHE_MAX = 5000;
+
+/** Sibling files the editor hands to the diagram service (its message cap is 10 MB). */
+export const DIAGRAM_CONTEXT_MAX_FILES = 200;
+export const DIAGRAM_CONTEXT_MAX_BYTES = 8_000_000;
 
 // ── Project ──────────────────────────────────────────────────────────────────
 export const MAX_PROJECT_DEPTH = 2;

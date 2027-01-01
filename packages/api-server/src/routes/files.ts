@@ -96,6 +96,13 @@ router.get('/', asyncHandler(async (req: AuthRequest, res) => {
   res.json({ data: files });
 }));
 
+// The other files of the project with their text (read — as the list above)
+router.get('/context/:fileId', asyncHandler(async (req: AuthRequest, res) => {
+  const access = await assertProjectAccess(req.params.projectId, req.userId!, req.userRole);
+  if (!access.allowed) throw NotFound('Project');
+  res.json({ data: await fileOps.siblingContents(req.params.projectId, req.params.fileId) });
+}));
+
 // Create file (blocked for system projects unless admin)
 router.post('/', asyncHandler(async (req: AuthRequest, res) => {
   const access = await assertProjectAccess(req.params.projectId, req.userId!, req.userRole);
